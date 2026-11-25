@@ -164,3 +164,25 @@
 - **更正 015：** 015 中“修改后 `make test` 全部通过”仅在 root 下成立。此后提交前的本地验证增加一次普通用户全量运行。
 - **边界：** 未向上游提交该修复；同步上游时需保留或确认上游已修。CI 结果以本次推送后的运行为准。
 - **对应提交：** 本次提交；前序 `30a8b59`。
+
+## 2026-11-25 · 017 · P0 依赖漏洞清零、最低 Go 版本升至 1.26、漏洞扫描改为阻塞
+
+- **目标：** 完成 015 遗留的 P0 下一步：处理 `govulncheck` 报告的可达已知漏洞，并把 CI 漏洞扫描改为阻塞。
+- **修改前扫描（本机，`govulncheck@latest`）：** Hub 9 项，涉及 4 个模块：`golang.org/x/net@v0.41.0`（GO-2026-5026、6603、6611、6612、6617，其中 4 项为 HTTP/2 服务端 DoS/崩溃）、`golang.org/x/text@v0.33.0`（GO-2026-5970、6629）、`github.com/klauspost/compress@v1.17.11`（GO-2026-6865）、`github.com/gorilla/websocket@v1.5.3`（GO-2026-6278，客户端帧掩码使用弱随机数）。Agent 3 项：`x/net@v0.38.0`（GO-2026-5026）、`x/text@v0.26.0`（GO-2026-5970）、`gorilla/websocket@v1.5.3`（GO-2026-6278）。与 015 记录相比新增了 compress、websocket 及多项 x/net 漏洞。
+- **改动：**
+  - `hub/go.mod`、`hub/go.sum`：`x/net` → v0.63.0，`x/text` → v0.44.0，`klauspost/compress` → v1.20.5，`gorilla/websocket` → `v1.5.4-0.20240701034025-d67f41855da4`；连带升级 `x/crypto` v0.59.0、`x/sys` v0.50.0、`x/sync` v0.25.0。
+  - `agent/go.mod`、`agent/go.sum`：`x/net` v0.63.0、`x/text` v0.44.0、`gorilla/websocket` 同上；连带 `x/sys` v0.50.0、`x/sync` v0.25.0。
+  - 两个模块及 `go.work` 的 `go` 指令 1.25.0 → 1.26.0；`Dockerfile.hub` 构建镜像改为 `golang:1.26-alpine`；`README.md`、`docs/AGENT-POLICY.md` 的版本要求同步改为 Go 1.26+。
+  - `.github/workflows/ci.yml`：两项任务改用 `go-version: 1.26.x` 加 `check-latest`（此前取自 `go.mod`，会安装 x.y.0 版本）；漏洞扫描任务去掉 `continue-on-error`，改为阻塞。
+- **关键决定：**
+  - 修复 HTTP/2 漏洞的最低版本 `x/net@v0.60.0` 本身要求 Go 1.26.0（`x/crypto`、`x/sys` 新版同样如此），留在 1.25 就无法修复。核对 go.dev 发布列表：当前受支持的是 1.27.4 与 1.26.11，1.25 已停止维护，因此把最低版本升到仍受支持的 1.26，而不是 1.27。
+  - `gorilla/websocket` 没有包含修复的正式标签，按漏洞库给出的修复提交使用伪版本。已逐文件核对与 v1.5.3 的差异：掩码改为 `crypto/rand`；代理拨号改用 `golang.org/x/net/proxy`；服务端改用 `http.NewResponseController` 劫持连接；`Upgrade` 头缺少 `websocket` 时返回 426（原为 400）；子协议改为优先客户端顺序。仓库测试不依赖 400 状态码。上游发布正式版本后应改回标签。
+  - 不在 `go.mod` 中写 `toolchain` 行；CI 和 Docker 都取 1.26 的最新补丁版本。本机若用 1.26.0 运行 `make vuln`，可能报告标准库中已修复的漏洞，需要使用最新补丁版本。
+- **验证（macOS arm64，`GOTOOLCHAIN=go1.26.11`，普通用户）：**
+  - `make vuln`：Hub、Agent 均为 “No vulnerabilities found”。
+  - `make fmt-check`、`make protocol-check`、`make vet`（含 Agent `GOOS=windows`）通过。
+  - `make test`：Hub 34 个包通过，`pkg/jsruntime` 2 项失败：`TestNodeOSAndProcessMetrics`（“process metrics are unsupported on darwin”）和 `TestRequireLoadsAndCachesCommonJSModule`（macOS 临时目录 `/var` 是 `/private/var` 的符号链接，触发 “path escapes BaseDir”）。初始化工作区时在升级前的 `14070b7` 上以相同信息失败，属于 macOS 平台差异，与本次升级无关。`make test` 在 Hub 失败后停止，因此另行运行 Agent `go test ./...`，全部通过。
+  - 先前沙箱内大批 “connect: operation not permitted” 失败是本机回环连接被禁止造成的；本次在允许回环的环境下，`web/router`、`web/filemanager`、`web/connection`、`web/api/client`、`internal/plugin`、`outboundhttp`、`utils/geoip`、`agent/server`、`agent/update` 均通过。
+- **失败与处理：** 第一次直接 `go get x/net@latest` 时，`go` 自动把 `go` 指令改成 1.26.0。当时先恢复原文件、逐个核对修复版本对 Go 的要求，确认无法留在 1.25 后才正式升级。
+- **边界：** 本轮没有 Linux 运行记录：本机 Docker 守护进程（colima）未运行，未构建 Hub 镜像，Linux 上的全量测试以推送后的 CI 结果为准。依赖升级未经真实 Agent–Hub 端到端或 VPS 运行验证；上述两项 macOS 测试失败未修复（Linux CI 上不出现）。
+- **对应提交：** 本次提交；前序 `14070b7`。

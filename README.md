@@ -23,7 +23,7 @@ Hub 与 Agent 暂时保留上游 Go 模块名和主要接口，避免架构基�
 
 ## 本地构建
 
-需要 Go 1.25+、Node.js 22+、npm、zstd。首次运行 npm 会安装前端依赖。
+需要 Go 1.26+、Node.js 22+、npm、zstd。首次运行 npm 会安装前端依赖。
 
 ```bash
 make all

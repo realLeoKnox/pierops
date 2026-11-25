@@ -12,6 +12,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# go.mod declares the minimum language version (go 1.26.0). CI builds with the
+# newest 1.26 patch release so standard library fixes are always included and
+# govulncheck does not report vulnerabilities already fixed upstream.
+env:
+  GO_VERSION: "1.26.x"
+
 jobs:
   test:
     name: Test, vet and repository checks
@@ -25,7 +31,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: hub/go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
           cache-dependency-path: |
             hub/go.sum
             agent/go.sum
@@ -41,19 +48,18 @@ jobs:
         run: make test
 
   vulnerabilities:
-    name: Known vulnerabilities (advisory)
+    name: Known vulnerabilities
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Advisory until the inherited dependency findings recorded in
-    # docs/DEVLOG.md are resolved; then this job becomes required.
-    continue-on-error: true
+    # Blocking since DEVLOG 017 resolved the inherited dependency findings.
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: hub/go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
           cache-dependency-path: |
             hub/go.sum
             agent/go.sum
