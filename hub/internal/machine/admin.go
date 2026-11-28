@@ -159,6 +159,15 @@ func (s *Service) ManageIdentity(ctx context.Context, node, actor string, req Ad
 		}
 		// Fence first: PKI ledger failure cannot leave any machine channel open.
 		if s.pki != nil && s.pki.Enabled() {
+			var registered int64
+			if err := s.db.WithContext(ctx).Model(&pki.NodeIdentity{}).Where("node_uuid = ?", node).Count(&registered).Error; err != nil {
+				return nil, err
+			}
+			// Legacy nodes have no PKI row yet. Their permanent external mode
+			// fence is sufficient and must not be reported as a failed action.
+			if registered == 0 {
+				return nil, nil
+			}
 			return nil, s.pki.RevokeNodeIdentity(ctx, node, actor, req.Reason, "", now)
 		}
 		return nil, nil

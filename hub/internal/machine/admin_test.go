@@ -45,6 +45,14 @@ func TestIdentityCenterProjectionAndControlledActions(t *testing.T) {
 	if _, err = svc.ManageIdentity(ctx, node, "owner", revoke, now); err != nil {
 		t.Fatal(err)
 	}
+	revoke.Action = "revoke-node"
+	if _, err = svc.ManageIdentity(ctx, node, "owner", revoke, now); err != nil {
+		t.Fatal("legacy permanent fence falsely reported as failure", err)
+	}
+	if svc.AllowLegacy(ctx, node) {
+		t.Fatal("legacy node survived permanent revocation")
+	}
+
 }
 func TestFrozenIdentityResumesOnlyMTLSAndRevokedIdentityNeverResumes(t *testing.T) {
 	svc, _, old, now := renewalFixture(t)
