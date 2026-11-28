@@ -56,7 +56,7 @@ var RootCmd = &cobra.Command{
 		if flags.PreferIPVersion != "" && flags.PreferIPVersion != "4" && flags.PreferIPVersion != "6" {
 			return fmt.Errorf("invalid --prefer-ip-version value %q: expected 4 or 6", flags.PreferIPVersion)
 		}
-		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec {
+		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec || flags.EnableDockerRead {
 			if flags.NodeUUID == "" || strings.TrimSpace(flags.HubPublicKey) == "" {
 				return fmt.Errorf("operational capabilities require --node-uuid and --hub-public-key")
 			}
@@ -66,6 +66,7 @@ var RootCmd = &cobra.Command{
 				return fmt.Errorf("invalid --hub-public-key: %w", err)
 			}
 		}
+		server.ConfigureDocker(flags.DockerSocket)
 		if flags.EnableFileRead || flags.EnableFileWrite {
 			if strings.TrimSpace(flags.FileRoots) == "" {
 				return fmt.Errorf("file capabilities require --file-roots")
@@ -197,6 +198,8 @@ func init() {
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableFileWrite, "enable-file-write", false, "Allow remote writes inside configured roots")
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableTerminal, "enable-terminal", false, "Allow remote terminal as execution-user")
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableExec, "enable-exec", false, "Allow remote commands as execution-user")
+	RootCmd.PersistentFlags().BoolVar(&flags.EnableDockerRead, "enable-docker-read", false, "Allow read-only Docker Engine inspection via local socket")
+	RootCmd.PersistentFlags().StringVar(&flags.DockerSocket, "docker-socket", "/var/run/docker.sock", "Local Docker Engine Unix socket path")
 	RootCmd.PersistentFlags().StringVar(&flags.FileRoots, "file-roots", "", "Semicolon-separated allowed absolute directories")
 	RootCmd.PersistentFlags().StringVar(&flags.ExecutionUser, "execution-user", "", "Non-root local user for commands and terminals")
 	RootCmd.PersistentFlags().StringVar(&flags.NodeUUID, "node-uuid", "", "Hub node UUID bound to operation tickets")

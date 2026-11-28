@@ -11,6 +11,8 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
 | `file_roots` | `AGENT_FILE_ROOTS` | 空；以分号分隔的绝对、已存在目录；禁止整个文件系统根目录 |
 | `enable_terminal` | `AGENT_ENABLE_TERMINAL` | `false` |
 | `enable_exec` | `AGENT_ENABLE_EXEC` | `false` |
+| `enable_docker_read` | `AGENT_ENABLE_DOCKER_READ` | `false`，通过本机 Docker Unix socket 只读查询引擎、容器、详情、有限日志与指标 |
+| `docker_socket` | `AGENT_DOCKER_SOCKET` | `/var/run/docker.sock`，本机 Docker Engine Unix socket 路径 |
 | `execution_user` | `AGENT_EXECUTION_USER` | 空；开启终端/命令必须指定已有非 root 用户 |
 | `node_uuid` | `AGENT_NODE_UUID` | 空；开启运维能力必须填写 Hub 中该节点的 UUID |
 | `hub_public_key` | `AGENT_HUB_PUBLIC_KEY` | 空；开启运维能力必须填写 Hub 固定的 Ed25519 公钥（`ed25519:<base64>`） |
@@ -30,7 +32,8 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
   "file_roots": "/srv/pierops-workspace",
   "enable_file_write": false,
   "enable_terminal": false,
-  "enable_exec": false
+  "enable_exec": false,
+  "enable_docker_read": false
 }
 ```
 

@@ -99,8 +99,18 @@ func FileAction(op string) string {
 	return ""
 }
 
+// DockerAction classifies supported read-only Docker operations; any write or
+// unknown operation fails closed.
+func DockerAction(op string) string {
+	switch op {
+	case "info", "containers", "inspect", "logs", "stats":
+		return "docker.read"
+	}
+	return ""
+}
+
 func IsControlledMethod(method string) bool {
-	return method == MethodAgentExec || method == MethodAgentTerminal || method == MethodAgentFile
+	return method == MethodAgentExec || method == MethodAgentTerminal || method == MethodAgentFile || method == MethodAgentDocker
 }
 
 // operationBody strips the ticket and normalizes the JSON field representation
@@ -141,6 +151,16 @@ func operationBody(method string, params any) (body any, ticket *OperationTicket
 		p.Ticket = nil
 		body = p
 		action = FileAction(p.Op)
+		id = p.RequestID
+	case MethodAgentDocker:
+		var p DockerOperation
+		if err = json.Unmarshal(raw, &p); err != nil {
+			return
+		}
+		ticket = p.Ticket
+		p.Ticket = nil
+		body = p
+		action = DockerAction(p.Op)
 		id = p.RequestID
 	default:
 		err = errors.New("method is not a controlled operation")
@@ -196,6 +216,9 @@ func SignOperation(node, epoch, actor string, privateKey ed25519.PrivateKey, met
 	if p, ok := body.(FileOperation); ok && p.UUID != node {
 		return nil, errors.New("file target differs from ticket node")
 	}
+	if p, ok := body.(DockerOperation); ok && p.UUID != node {
+		return nil, errors.New("docker target differs from ticket node")
+	}
 	digest, e := digestBody(body)
 	if e != nil {
 		return nil, e
@@ -231,6 +254,9 @@ func SignOperation(node, epoch, actor string, privateKey ed25519.PrivateKey, met
 	case FileOperation:
 		p.Ticket = t
 		return p, nil
+	case DockerOperation:
+		p.Ticket = t
+		return p, nil
 	}
 	return nil, errors.New("unknown operation body")
 }
@@ -259,6 +285,9 @@ func VerifyOperation(node string, publicKey ed25519.PublicKey, method string, pa
 	}
 	if p, ok := body.(FileOperation); ok && p.UUID != node {
 		return nil, errors.New("file target differs from local node")
+	}
+	if p, ok := body.(DockerOperation); ok && p.UUID != node {
+		return nil, errors.New("docker target differs from local node")
 	}
 	if t.IssuedAt <= minIssued || t.IssuedAt > now.Add(5*time.Second).UnixMilli() || t.ExpiresAt <= now.UnixMilli() || t.ExpiresAt <= t.IssuedAt || t.ExpiresAt-t.IssuedAt > MaxTicketLifetime.Milliseconds() {
 		return nil, errors.New("expired or invalid operation ticket time")

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PierOps · Docker 只读视图</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    header h1 { margin:0; font-size:16px; }
+    .badge { font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
+    .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    select, button, input { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; }
+    button { cursor:pointer; }
+    button:hover { border-color:var(--accent); }
+    main { max-width:1280px; margin:0 auto; padding:16px 20px; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .card h2 { margin:0 0 10px; font-size:14px; color:var(--muted); font-weight:600; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+    .stat { background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:10px; }
+    .stat .k { font-size:12px; color:var(--muted); }
+    .stat .v { font-size:16px; font-weight:600; margin-top:2px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+    th { color:var(--muted); font-weight:600; }
+    tr.selectable:hover { background:rgba(88,166,255,0.08); cursor:pointer; }
+    tr.selected { background:rgba(88,166,255,0.16); }
+    .pill { display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; }
+    .pill.running { background:rgba(63,185,80,.15); color:var(--ok); }
+    .pill.other { background:rgba(139,148,158,.15); color:var(--muted); }
+    pre { margin:0; background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:12px; overflow:auto; max-height:360px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; word-break:break-all; }
+    .err { color:var(--err); }
+    .muted { color:var(--muted); }
+    .detail-grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    @media (max-width: 900px) { .detail-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="controls">
+      <h1>PierOps · Docker 只读视图</h1>
+      <span class="badge">仅只读（docker.read · Ed25519 票据 · 不含写操作）</span>
+    </div>
+    <div class="controls">
+      <select id="nodeSelect" aria-label="选择节点"></select>
+      <label class="muted"><input type="checkbox" id="showAll" checked> 包含已停止</label>
+      <button id="refreshBtn" type="button">刷新</button>
+    </div>
+  </header>
+  <main>
+    <div id="statusBox" class="card muted">正在加载节点列表...</div>
+    <section id="infoCard" class="card" hidden>
+      <h2>Docker 引擎概览</h2>
+      <div id="infoGrid" class="grid"></div>
+    </section>
+    <section id="listCard" class="card" hidden>
+      <h2>容器列表（点击行查看详情、指标与有限日志）</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>名称</th><th>短 ID</th><th>镜像</th><th>状态</th><th>端口</th></tr></thead>
+          <tbody id="containerRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="detailCard" class="card" hidden>
+      <div class="controls" style="justify-content:space-between;margin-bottom:10px">
+        <h2 id="detailTitle" style="margin:0">容器详情</h2>
+        <div class="controls">
+          <label class="muted">日志行数 <input id="tailInput" type="number" min="1" max="500" value="100" style="width:76px"></label>
+          <button id="reloadDetailBtn" type="button">重新读取</button>
+        </div>
+      </div>
+      <div class="detail-grid">
+        <div>
+          <h2>配置与状态（已剔除环境变量）</h2>
+          <pre id="inspectPre"></pre>
+        </div>
+        <div>
+          <h2>实时资源快照（stats）</h2>
+          <pre id="statsPre"></pre>
+        </div>
+      </div>
+      <div style="margin-top:14px">
+        <h2 id="logsHeading">有限日志（上限 64 KiB）</h2>
+        <pre id="logsPre"></pre>
+      </div>
+    </section>
+  </main>
+  <script src="/api/admin/docker/ui.js"></script>
+</body>
+</html>

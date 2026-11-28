@@ -20,6 +20,7 @@ import (
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
 	"github.com/komari-monitor/komari/web/connection"
+	docker_relay "github.com/komari-monitor/komari/web/docker"
 	"github.com/komari-monitor/komari/web/filemanager"
 )
 
@@ -114,6 +115,16 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		params.UUID = uuid
 		if !filemanager.Resolve(params) {
 			return v2.Error(req.ID, -32004, "unknown or expired file operation", nil)
+		}
+		return v2.Success(req.ID, gin.H{"status": "success"})
+	case v2.MethodAgentDockerResult:
+		var params v2.DockerResult
+		if err := bindV2Params(req.Params, &params); err != nil {
+			return v2.Error(req.ID, -32602, "invalid docker result params", err.Error())
+		}
+		params.UUID = uuid
+		if !docker_relay.Resolve(params) {
+			return v2.Error(req.ID, -32004, "unknown or expired docker operation", nil)
 		}
 		return v2.Success(req.ID, gin.H{"status": "success"})
 	case v2.MethodAgentStartupConfigResult:

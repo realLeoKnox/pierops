@@ -5,9 +5,11 @@ import v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 type Config struct {
 	EnableFileRead  bool   `json:"enable_file_read" env:"AGENT_ENABLE_FILE_READ"`
 	EnableFileWrite bool   `json:"enable_file_write" env:"AGENT_ENABLE_FILE_WRITE"`
-	EnableTerminal  bool   `json:"enable_terminal" env:"AGENT_ENABLE_TERMINAL"`
-	EnableExec      bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
-	FileRoots       string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
+	EnableTerminal   bool   `json:"enable_terminal" env:"AGENT_ENABLE_TERMINAL"`
+	EnableExec       bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
+	EnableDockerRead bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
+	DockerSocket     string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
+	FileRoots        string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
 	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
 	NodeUUID        string `json:"node_uuid" env:"AGENT_NODE_UUID"`
 	HubPublicKey    string `json:"hub_public_key" env:"AGENT_HUB_PUBLIC_KEY"`
@@ -60,6 +62,8 @@ func (c *Config) Allows(action string) bool {
 		return c.EnableTerminal
 	case "command.exec":
 		return c.EnableExec
+	case "docker.read":
+		return c.EnableDockerRead
 	}
 	return false
 }
@@ -80,10 +84,13 @@ func (c *Config) Capabilities() []string {
 	if c.Allows("file.read") || c.Allows("file.write") {
 		out = append(out, "file")
 	}
+	if c.Allows("docker.read") {
+		out = append(out, "docker.read")
+	}
 
 	return out
 }
 
 func (c *Config) RemoteControlEnabled() bool {
-	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec")
+	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read")
 }

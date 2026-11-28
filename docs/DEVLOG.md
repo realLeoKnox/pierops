@@ -293,3 +293,29 @@
   - **Agent 机（systemd 以 root 启动、`execution_user=pierops-exec`）：** 更新为 P2 构建并配置固定 `hub_public_key` 后，`Basic info uploaded successfully` 且建立 WSS v2 连接；`enable_exec: false` 时面板明确提示 `Agent must report PierOps Ed25519 ticket support (policy v3) matching this Hub key and enable the requested local capability` 并拒绝执行；开启 `enable_exec: true` 重启后，面板下发远程命令 `id` 经 Ed25519 票据签发/验签成功执行，返回 `uid=1000(pierops-exec) gid=1000(pierops-exec) groups=1000(pierops-exec)`（Exit Code 0）。
 - **边界：** 本轮实机未单独再测“修改为错误公钥被拒绝”（该路径已由 021 的双端单元测试覆盖）；接下来进入 P4 Docker 只读能力开发。
 - **对应提交：** 本次提交；前序 `1aa5590`。
+
+## 2026-11-28 · 024 · P4（原 M3）Docker 只读能力：Agent 本机只读适配器、Hub 授权转发与只读页面
+
+- **目标：** 落地第一条新增业务链路（Docker 只读），完全建立在 P2 的 Ed25519 操作票据与 M1 授权层之上，不引入新第三方依赖，Hub 容器不挂载 Docker socket。
+- **改动：**
+  - **双端协议与票据（`hub/protocol/v2/`、`agent/protocol/v2/`）：**
+    - `jsonrpc.go` 新增 `agent.docker`、`agent.docker.result` 方法及 `DockerOperation`、`DockerResult` 结构。
+    - `ticket.go`（双端逐字节一致）新增 `DockerAction(op)` 仅放行 `info`/`containers`/`inspect`/`logs`/`stats` → `docker.read`，所有写操作（`start`/`stop`/`restart`/`rm`/`exec`/`pull` 等）与未知操作默认拒绝；纳入 `IsControlledMethod`、`SignOperation` 与 `VerifyOperation`；`ticket_test.go` 补充测试。
+  - **Agent 本机只读适配器（`agent/internal/docker/`、`agent/cmd/`、`agent/server/docker.go`、`agent/server/websocket.go`）：**
+    - 新增 `agent/internal/docker/adapter.go`（纯标准库 `net/http` + Unix socket，零新增依赖）：仅允许 `GET` 访问白名单端点 `/version`、`/info`、`/containers/json`、`/containers/{id}/json`、`/containers/{id}/logs`、`/containers/{id}/stats`；容器 ID 严格校验 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`；`inspect` 显式剔除 `Config.Env`；`logs` 限制 `tail <= 500` 且上限 64 KiB（自动解复用 Docker 8 字节多路帧头并标注 `truncated`）；socket 不存在或无权限时返回清晰可解释错误。
+    - `agent/cmd/flags/flag.go`、`agent/cmd/root.go` 新增 `enable_docker_read` / `AGENT_ENABLE_DOCKER_READ` / `--enable-docker-read`（默认 `false`）与 `docker_socket` / `AGENT_DOCKER_SOCKET` / `--docker-socket`（默认 `/var/run/docker.sock`）；开启 `enable_docker_read` 时强制要求 `--node-uuid` 与 `--hub-public-key`。
+    - `agent/server/docker.go`、`agent/server/websocket.go`：先经 `operationVerifier.Consume` 校验 Ed25519 票据，再校验本地策略开关并执行只读查询，通过 `agent.docker.result` 回传。
+  - **Hub 授权、转发、审计与只读页面（`hub/web/docker/`、`hub/web/agent/operations.go`、`hub/web/api/`、`hub/web/platform/docker.*`、`hub/web/router/router.go`）：**
+    - 新增 `hub/web/docker/client.go`：按 `request_id` 关联请求与结果，经 `PrepareOperation` 校验 `access.DockerRead`、节点范围与 Ed25519 票据，写入含 `op` 与 `duration_ms` 的结构化审计。
+    - `hub/web/api/access.go` 与 `hub/web/router/router.go` 注册 5 个只读 REST 端点 `/api/admin/client/:uuid/docker/{info,containers,containers/:id,containers/:id/logs,containers/:id/stats}` 及独立只读页面 `/api/admin/docker/ui`（严格 CSP，无任何写操作按钮）。
+    - `Makefile` 将 `hub/web/docker` 加入 `PIEROPS_GO_DIRS`；同步更新 `README.md`、`docs/AGENT-POLICY.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`。
+- **关键决定：**
+  - 不暴露通用 Docker Engine 代理，只提供 5 个强类型只读动作；容器详情剔除环境变量避免随手泄露容器内密钥；日志同时限制行数和字节上限防止大日志撑爆内存或传输通道。
+  - 独立页面 `/api/admin/docker/ui` 沿用 `/api/admin/access/ui` 的内嵌静态资源模式，不依赖无许可上游 Web UI。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `make protocol-check fmt-check vet`（含 Agent `GOOS=windows`）与 `make check-public` 通过。
+  - `go -C hub build` 与 `go -C agent build` 均编译通过。
+  - `go -C hub test -v ./protocol/v2 ./web/docker ./web/agent ./web/router ./web/api/client ./internal/access` 全部通过（覆盖 `docker.read` 授权/拒绝、写操作拒绝、Ed25519 票据签发与关联回传）。
+  - `go -C agent test -v ./protocol/v2 ./internal/docker ./internal/localpolicy ./server ./terminal` 全部通过（覆盖 mock Unix socket 引擎信息、容器列表、详情剔除环境变量、多路日志解复用、64 KiB 截断、stats、非法容器 ID 防穿越与缺失 socket 报错）。
+- **未完成事项与边界：** P4 尚未在两台 Debian 13 测试机上针对真实 Docker Engine 29.9.3 做端到端验收；验证通过后进入 P5（原 M4 审计与交付）。
+- **对应提交：** 本次提交；前序 `eb83d37`。

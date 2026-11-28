@@ -32,16 +32,23 @@ func AuthorizeOperation(c *gin.Context, action, node string) bool {
 // Each listed handler performs its own node/action check before doing any work.
 func RequirePlatformAccess() gin.HandlerFunc {
 	operations := map[string]bool{
-		"GET /api/admin/client/:uuid/terminal":           true,
-		"POST /api/admin/client/:uuid/file/upload":       true,
-		"GET /api/admin/client/:uuid/file/download":      true,
-		"HEAD /api/admin/client/:uuid/file/download":     true,
-		"GET /api/admin/client/:uuid/file/preview-token": true,
-		"POST /api/admin/task/exec":                      true,
-		"GET /api/admin/task/:task_id/result/:uuid":      true,
-		"GET /api/admin/client/list":                     true,
-		"GET /api/admin/client/:uuid":                    true,
-		"GET /api/admin/access/self":                     true,
+		"GET /api/admin/client/:uuid/terminal":                    true,
+		"POST /api/admin/client/:uuid/file/upload":                true,
+		"GET /api/admin/client/:uuid/file/download":               true,
+		"HEAD /api/admin/client/:uuid/file/download":              true,
+		"GET /api/admin/client/:uuid/file/preview-token":          true,
+		"POST /api/admin/task/exec":                               true,
+		"GET /api/admin/task/:task_id/result/:uuid":               true,
+		"GET /api/admin/client/list":                              true,
+		"GET /api/admin/client/:uuid":                             true,
+		"GET /api/admin/access/self":                              true,
+		"GET /api/admin/docker/ui":                                true,
+		"GET /api/admin/docker/ui.js":                             true,
+		"GET /api/admin/client/:uuid/docker/info":                 true,
+		"GET /api/admin/client/:uuid/docker/containers":           true,
+		"GET /api/admin/client/:uuid/docker/containers/:id":       true,
+		"GET /api/admin/client/:uuid/docker/containers/:id/logs":  true,
+		"GET /api/admin/client/:uuid/docker/containers/:id/stats": true,
 	}
 	return func(c *gin.Context) {
 		if !operations[c.Request.Method+" "+c.FullPath()] && !AuthorizeOperation(c, access.Manage, "") {

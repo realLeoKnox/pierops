@@ -19,6 +19,8 @@ const (
 	MethodAgentPull                = "agent.pull"
 	MethodAgentFile                = "agent.file"
 	MethodAgentFileResult          = "agent.file.result"
+	MethodAgentDocker              = "agent.docker"
+	MethodAgentDockerResult        = "agent.docker.result"
 	MethodAgentStartupConfig       = "agent.startupConfig"
 	MethodAgentStartupConfigResult = "agent.startupConfig.result"
 	MethodAgentSwitchVersion       = "agent.switchVersion"
@@ -215,6 +217,24 @@ type FileOperation struct {
 }
 
 type FileResult struct {
+	UUID      string          `json:"uuid"`
+	RequestID string          `json:"request_id"`
+	OK        bool            `json:"ok"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// DockerOperation represents a read-only Docker Engine inspection request
+// dispatched from Hub to Agent over the authenticated v2 control channel.
+type DockerOperation struct {
+	Ticket    *OperationTicket `json:"ticket,omitempty"`
+	UUID      string           `json:"uuid"`
+	RequestID string           `json:"request_id"`
+	Op        string           `json:"op"`
+	Args      map[string]any   `json:"args,omitempty"`
+}
+
+type DockerResult struct {
 	UUID      string          `json:"uuid"`
 	RequestID string          `json:"request_id"`
 	OK        bool            `json:"ok"`

@@ -9,6 +9,7 @@ import (
 	"github.com/komari-monitor/komari/web/api/client"
 	public_api "github.com/komari-monitor/komari/web/api/public"
 	"github.com/komari-monitor/komari/web/api/terminal"
+	docker_relay "github.com/komari-monitor/komari/web/docker"
 	"github.com/komari-monitor/komari/web/filemanager"
 	"github.com/komari-monitor/komari/web/platform"
 	"github.com/komari-monitor/komari/web/public"
@@ -88,6 +89,8 @@ func registerAdminRoutes(r *gin.Engine) {
 	g.GET("/access/ui", platform.AccessPage)
 	g.GET("/access/ui.js", platform.AccessScript)
 	g.GET("/access/signing-key", platform.SigningKeyInfo)
+	g.GET("/docker/ui", platform.DockerPage)
+	g.GET("/docker/ui.js", platform.DockerScript)
 	g.GET("/access/self", jsonRpc.Bind("admin:accessGetSelf"))
 	g.GET("/access/users", jsonRpc.Bind("admin:accessListUsers"))
 	g.POST("/access/users", api.RequireSensitive2FA(), jsonRpc.Bind("admin:accessCreateUser"))
@@ -188,6 +191,11 @@ func registerAdminRoutes(r *gin.Engine) {
 		// requests are authenticated against the existing session owner so a short
 		// network flap does not depend on the current TOTP window.
 		clientGroup.GET("/:uuid/terminal", terminal.RequestTerminal)
+		clientGroup.GET("/:uuid/docker/info", docker_relay.HandleInfo)
+		clientGroup.GET("/:uuid/docker/containers", docker_relay.HandleContainers)
+		clientGroup.GET("/:uuid/docker/containers/:id", docker_relay.HandleInspect)
+		clientGroup.GET("/:uuid/docker/containers/:id/logs", docker_relay.HandleLogs)
+		clientGroup.GET("/:uuid/docker/containers/:id/stats", docker_relay.HandleStats)
 		clientGroup.POST("/:uuid/file/upload", filemanager.Upload)
 		clientGroup.GET("/:uuid/file/download", filemanager.Download)
 		clientGroup.HEAD("/:uuid/file/download", filemanager.Download)

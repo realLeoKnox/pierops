@@ -1,0 +1,227 @@
+// Package docker correlates Hub read-only Docker requests with Agent responses,
+// enforces docker.read authorization, and records structured audit entries.
+package docker
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/komari-monitor/komari/internal/access"
+	"github.com/komari-monitor/komari/pkg/rpc"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
+	agent_runtime "github.com/komari-monitor/komari/web/agent"
+	"github.com/komari-monitor/komari/web/api"
+)
+
+const defaultTimeout = 25 * time.Second
+
+var (
+	ErrOffline     = errors.New("agent is not connected")
+	ErrLocalPolicy = agent_runtime.ErrLocalPolicy
+	ErrUnsupported = errors.New("agent does not support docker read operations")
+	ErrTimeout     = errors.New("docker operation timed out")
+
+	pendingMu sync.Mutex
+	pending   = make(map[string]pendingCall)
+)
+
+type pendingCall struct {
+	uuid     string
+	response chan v2.DockerResult
+}
+
+func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMessage, error) {
+	if v2.DockerAction(op) != access.DockerRead {
+		return nil, errors.New("unsupported or write docker operation rejected")
+	}
+	if !agent_runtime.IsV2Client(uuid) {
+		return nil, ErrUnsupported
+	}
+	requestID, err := newRequestID()
+	if err != nil {
+		return nil, err
+	}
+
+	started := time.Now()
+	responses := make(chan v2.DockerResult, 1)
+	pendingMu.Lock()
+	pending[requestID] = pendingCall{uuid: uuid, response: responses}
+	pendingMu.Unlock()
+	defer removePending(requestID)
+
+	operation, err := agent_runtime.PrepareOperation(ctx, uuid, v2.MethodAgentDocker, v2.DockerOperation{
+		UUID:      uuid,
+		RequestID: requestID,
+		Op:        op,
+		Args:      args,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer operation.CancelQueued()
+	if !operation.Dispatch() {
+		return nil, ErrOffline
+	}
+
+	timer := time.NewTimer(defaultTimeout)
+	defer timer.Stop()
+	meta := rpc.MetaFromContext(ctx)
+	select {
+	case result := <-responses:
+		durationMs := time.Since(started).Milliseconds()
+		if !result.OK {
+			msg := result.Error
+			if msg == "" {
+				msg = "docker read operation failed"
+			}
+			_ = access.Default().Audit(meta, access.DockerRead, uuid, "error", fmt.Sprintf("op=%s duration_ms=%d err=%s", op, durationMs, truncateDetail(msg)))
+			return nil, errors.New(msg)
+		}
+		_ = access.Default().Audit(meta, access.DockerRead, uuid, "ok", fmt.Sprintf("op=%s duration_ms=%d", op, durationMs))
+		return result.Result, nil
+	case <-timer.C:
+		_ = access.Default().Audit(meta, access.DockerRead, uuid, "timeout", fmt.Sprintf("op=%s duration_ms=%d", op, time.Since(started).Milliseconds()))
+		return nil, ErrTimeout
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func Resolve(result v2.DockerResult) bool {
+	if result.RequestID == "" || result.UUID == "" {
+		return false
+	}
+	pendingMu.Lock()
+	wait, ok := pending[result.RequestID]
+	if ok && wait.uuid != result.UUID {
+		pendingMu.Unlock()
+		return false
+	}
+	delete(pending, result.RequestID)
+	pendingMu.Unlock()
+	if !ok {
+		return false
+	}
+	wait.response <- result
+	return true
+}
+
+func removePending(requestID string) {
+	pendingMu.Lock()
+	delete(pending, requestID)
+	pendingMu.Unlock()
+}
+
+func newRequestID() (string, error) {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return "dkr-" + hex.EncodeToString(raw[:]), nil
+}
+
+func truncateDetail(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 160 {
+		return s[:160]
+	}
+	return s
+}
+
+func HandleInfo(c *gin.Context) {
+	handleDockerRead(c, "info", nil)
+}
+
+func HandleContainers(c *gin.Context) {
+	all := true
+	if raw := strings.TrimSpace(c.Query("all")); raw != "" {
+		if parsed, err := strconv.ParseBool(raw); err == nil {
+			all = parsed
+		}
+	}
+	handleDockerRead(c, "containers", map[string]any{"all": all})
+}
+
+func HandleInspect(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		api.RespondError(c, http.StatusBadRequest, "container id is required")
+		return
+	}
+	handleDockerRead(c, "inspect", map[string]any{"id": id})
+}
+
+func HandleLogs(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		api.RespondError(c, http.StatusBadRequest, "container id is required")
+		return
+	}
+	tail := 100
+	if raw := strings.TrimSpace(c.Query("tail")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			tail = parsed
+		}
+	}
+	timestamps := false
+	if raw := strings.TrimSpace(c.Query("timestamps")); raw != "" {
+		if parsed, err := strconv.ParseBool(raw); err == nil {
+			timestamps = parsed
+		}
+	}
+	handleDockerRead(c, "logs", map[string]any{"id": id, "tail": tail, "timestamps": timestamps})
+}
+
+func HandleStats(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		api.RespondError(c, http.StatusBadRequest, "container id is required")
+		return
+	}
+	handleDockerRead(c, "stats", map[string]any{"id": id})
+}
+
+func handleDockerRead(c *gin.Context, op string, args map[string]any) {
+	uuid := strings.TrimSpace(c.Param("uuid"))
+	if uuid == "" {
+		api.RespondError(c, http.StatusBadRequest, "node uuid is required")
+		return
+	}
+	if !api.AuthorizeOperation(c, access.DockerRead, uuid) {
+		return
+	}
+	raw, err := Call(c.Request.Context(), uuid, op, args)
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, access.ErrDenied):
+			status = http.StatusForbidden
+		case errors.Is(err, ErrLocalPolicy):
+			status = http.StatusForbidden
+		case errors.Is(err, ErrOffline), errors.Is(err, ErrUnsupported):
+			status = http.StatusServiceUnavailable
+		case errors.Is(err, ErrTimeout):
+			status = http.StatusGatewayTimeout
+		case strings.Contains(err.Error(), "invalid container identifier"):
+			status = http.StatusBadRequest
+		}
+		api.RespondError(c, status, err.Error())
+		return
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		api.RespondError(c, http.StatusBadGateway, "invalid docker response from agent")
+		return
+	}
+	api.RespondSuccess(c, decoded)
+}

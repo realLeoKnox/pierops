@@ -446,6 +446,11 @@ func processV2Event(conn *ws.SafeConn, method string, params interface{}, eventI
 				if v2.BindParams(params, &p) == nil && p.RequestID != "" {
 					go postFileResult(v2.FileResult{UUID: flags.NodeUUID, RequestID: p.RequestID, Error: "Operation ticket rejected by local policy."})
 				}
+			case v2.MethodAgentDocker:
+				var p v2.DockerOperation
+				if v2.BindParams(params, &p) == nil && p.RequestID != "" {
+					go postDockerResult(v2.DockerResult{UUID: flags.NodeUUID, RequestID: p.RequestID, Error: "Operation ticket rejected by local policy."})
+				}
 			}
 			log.Print("controlled operation rejected: invalid or expired ticket")
 			return true
@@ -495,6 +500,14 @@ func processV2Event(conn *ws.SafeConn, method string, params interface{}, eventI
 			return true
 		} else {
 			log.Printf("bad v2 file params: %v", err)
+		}
+	case v2.MethodAgentDocker:
+		var operation v2.DockerOperation
+		if err := v2.BindParams(params, &operation); err == nil {
+			go HandleDockerOperation(operation)
+			return true
+		} else {
+			log.Printf("bad v2 docker params: %v", err)
 		}
 	case v2.MethodAgentStartupConfig:
 		var p v2.StartupConfigParams
