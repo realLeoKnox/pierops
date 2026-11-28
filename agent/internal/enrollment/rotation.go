@@ -2,12 +2,16 @@ package enrollment
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -218,7 +222,7 @@ func (r *Rotation) Activate(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	current, _, _, err := r.store.loadGeneration(strings.TrimSuffix(string(pointer), "\n"))
+	current, currentPair, _, err := r.store.loadGeneration(strings.TrimSuffix(string(pointer), "\n"))
 	if err != nil {
 		return err
 	}
@@ -228,7 +232,7 @@ func (r *Rotation) Activate(now time.Time) error {
 		}
 		// The cleanup schedule is durable before pointer activation, and only ever
 		// targets the exact prior generation. Keep it through the bounded overlap.
-		cleanup, err := json.Marshal(retiredGeneration{Generation: r.state.PreviousGeneration, After: now.Add(6 * time.Minute)})
+		cleanup, err := json.Marshal(retiredGeneration{Generation: r.state.PreviousGeneration, PublicKeyFingerprint: rotationKeyFingerprint(currentPair.PrivateKey.(ed25519.PrivateKey)), After: now.Add(6 * time.Minute)})
 		if err != nil {
 			return err
 		}
@@ -249,8 +253,9 @@ func (r *Rotation) Activate(now time.Time) error {
 }
 
 type retiredGeneration struct {
-	Generation string    `json:"generation"`
-	After      time.Time `json:"after"`
+	PublicKeyFingerprint string    `json:"public_key_fingerprint"`
+	Generation           string    `json:"generation"`
+	After                time.Time `json:"after"`
 }
 
 // CleanupRetiredKey deletes only the known prior generation's secret key after
@@ -269,7 +274,7 @@ func CleanupRetiredKey(dir string, now time.Time) error {
 		return err
 	}
 	var rec retiredGeneration
-	if json.Unmarshal(raw, &rec) != nil || !identityGenerationRE.MatchString(rec.Generation) || rec.After.IsZero() {
+	if json.Unmarshal(raw, &rec) != nil || !identityGenerationRE.MatchString(rec.Generation) || rec.After.IsZero() || len(rec.PublicKeyFingerprint) != 64 {
 		return errors.New("invalid retired generation record")
 	}
 	if now.Before(rec.After) {
@@ -282,18 +287,58 @@ func CleanupRetiredKey(dir string, now time.Time) error {
 	if strings.TrimSuffix(string(pointer), "\n") == rec.Generation {
 		return errors.New("cannot delete active private key")
 	}
-	path := "generations/" + rec.Generation + "/node.key"
-	if _, err = s.read(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	entries, err := fs.ReadDir(s.root.FS(), "generations")
+	if err != nil {
 		return err
 	}
-	if err = s.root.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	active := strings.TrimSuffix(string(pointer), "\n")
+	paths := []string{"node.key"} // interrupted first enrollment cleanup
+	for _, entry := range entries {
+		if identityGenerationRE.MatchString(entry.Name()) && entry.Name() != active {
+			paths = append(paths, "generations/"+entry.Name()+"/node.key")
+		}
 	}
-	if err = s.syncDir("generations/" + rec.Generation); err != nil {
-		return err
+	for _, keyPath := range paths {
+		raw, e := s.read(keyPath)
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		block, rest := pem.Decode(raw)
+		if block == nil || block.Type != "PRIVATE KEY" || strings.TrimSpace(string(rest)) != "" {
+			return errors.New("invalid retired private key")
+		}
+		parsed, e := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if e != nil {
+			return e
+		}
+		key, ok := parsed.(ed25519.PrivateKey)
+		if !ok {
+			return errors.New("invalid retired key algorithm")
+		}
+		if rotationKeyFingerprint(key) != rec.PublicKeyFingerprint {
+			continue
+		}
+		if e = s.root.Remove(keyPath); e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if e = s.syncDir(path.Dir(keyPath)); e != nil {
+			return e
+		}
 	}
 	if err = s.root.Remove("retired_generation.json"); err != nil {
 		return err
 	}
 	return s.syncDir(".")
+}
+
+func rotationKeyFingerprint(key ed25519.PrivateKey) string {
+	der, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
 }

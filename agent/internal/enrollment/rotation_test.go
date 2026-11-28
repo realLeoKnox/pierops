@@ -28,6 +28,10 @@ func testRotationRecovery(t *testing.T, base *PersistedIdentity, old *enrollResp
 			if err = store.activate(old, pin, oldKey, base); err != nil {
 				t.Fatal(err)
 			}
+			orphan, e := store.stage(old, pin, oldKey, base)
+			if e != nil {
+				t.Fatal(e)
+			}
 			store.close()
 			rotation, err := OpenRotation(dir, "https://hub.example.invalid", true, now)
 			if err != nil {
@@ -130,6 +134,9 @@ func testRotationRecovery(t *testing.T, base *PersistedIdentity, old *enrollResp
 			}
 			if _, err = os.Stat(priorKey); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("retired private key retained")
+			}
+			if _, err = os.Stat(filepath.Join(dir, "generations", orphan, "node.key")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("retired key copy in interrupted generation retained")
 			}
 			pointer, _ := os.ReadFile(filepath.Join(dir, "active_generation"))
 			if _, err = os.Stat(filepath.Join(dir, "generations", strings.TrimSpace(string(pointer)), "node.key")); err != nil {

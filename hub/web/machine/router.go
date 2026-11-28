@@ -62,8 +62,8 @@ func NewRouter(service *identity.Service) *gin.Engine {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32*1024)
 		decoder := json.NewDecoder(c.Request.Body)
 		decoder.DisallowUnknownFields()
-		var request identity.RenewalRequest
-		if decoder.Decode(&request) != nil {
+		var request *identity.RenewalRequest
+		if decoder.Decode(&request) != nil || request == nil {
 			c.AbortWithStatus(400)
 			return
 		}
@@ -73,7 +73,7 @@ func NewRouter(service *identity.Service) *gin.Engine {
 			return
 		}
 		verified := identity.FromContext(c.Request.Context())
-		result, err := service.Renew(c.Request.Context(), verified.ChainPEM(), request, time.Now().UTC())
+		result, err := service.Renew(c.Request.Context(), verified.ChainPEM(), *request, time.Now().UTC())
 		if err != nil {
 			c.JSON(403, gin.H{"status": "error", "message": "certificate renewal rejected"})
 			return

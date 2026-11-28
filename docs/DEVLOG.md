@@ -892,3 +892,12 @@
 - 验证：`go test -race ./web/router ./internal/machine -count=1` 通过；覆盖 owner/operator、CSRF/媒体类型、严格单对象与未知字段、2FA、查询无凭证、跨节点 Grant、冻结后仅恢复 mTLS、永久撤销不可恢复和审计。独立临时 Playwright + 本机 Chrome 验证桌面/390px 手机布局、恶意节点名按文字渲染、UUID 绑定提交、一次性凭证清除；首次检测到手机横向溢出，修复容器最小宽度后复验通过并检查截图。浏览器采用动态合成 API 数据，不冒充真实生产管理操作。
 - 未完成：最终 Docker 示例、文档与远端完整阶段 CI；没有部署正式服务。
 - 对应提交：本次提交。
+
+### 065 — 2026-11-29 — P10.4 正式 Agent 自动轮换与跨节点传输验收（Codex）
+
+- 目标：将自动续期推进到正式 Agent 子进程，并验证真实已登记 transfer 的节点身份隔离。
+- 模块：`hub/web/machine/agent_integration_test.go`、`web/filemanager/mtls_transfer_test.go`、续期 CA 故障回归、Agent 私钥退役清理。
+- 决定：测试环境使用提前生成的测试 CA 与真实 PKI 登记的 40 小时证书，让未修改时钟、无额外绕过开关的正式 Agent 自动进入续期；Hub 确认事务早于 Agent 本地指针提交，测试必须同时等待双方提交后再判定。真实 TLS transfer 用已知正确一次性凭证攻击另一个节点的真实待传输会话，不能用未知 ID 的 404 冒充隔离验证。私钥清理按退役公钥指纹检查所有非活动 Generation，兼顾写盘中断产生的同密钥副本；活动与待用不同密钥不会删除。
+- 验证：`go test -race ./internal/machine ./web/machine ./web/filemanager ./web/router -count=1` 通过；正式 Agent 完成 HTTPS 注册、自动生成新密钥/CSR、续期签发/确认/本地切换、WSS 重连、签名文件查询。CA 轮换 overlap 中恢复同一续期证书及原签发链，退役旧 CA 后拒绝恢复。真实 mTLS 跨节点 transfer 401、正确节点完整内容 200；Agent enrollment/transport race 回归通过，覆盖孤立旧密钥副本清理。严格续期 JSON 同时拒绝 null/尾随对象/未知字段。
+- 未完成：最终全量检查、Linux CI 与阶段文档交接；测试均为临时环境，不代表真实 VPS 或 Docker 运行验收。
+- 对应提交：本次提交。

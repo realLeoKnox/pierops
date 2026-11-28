@@ -63,7 +63,7 @@ func newTLSFixture(t *testing.T) *tlsFixture {
 		t.Fatal(err)
 	}
 	sql.SetMaxOpenConns(1)
-	root, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now})
+	root, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now.Add(-48 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func newTLSFixture(t *testing.T) *tlsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, csr, pki.IssueCAOptions{Now: now})
+	issuer, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, csr, pki.IssueCAOptions{Now: now.Add(-48 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

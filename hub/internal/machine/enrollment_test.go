@@ -16,6 +16,10 @@ import (
 )
 
 func identityFixture(t *testing.T) (*Service, *pki.Service, time.Time) {
+	svc, pk, now, _, _ := identityFixtureWithCA(t)
+	return svc, pk, now
+}
+func identityFixtureWithCA(t *testing.T) (*Service, *pki.Service, time.Time, *pki.GeneratedRootCA, string) {
 	t.Helper()
 	now := time.Now().UTC()
 	dir := t.TempDir()
@@ -68,7 +72,7 @@ func identityFixture(t *testing.T) (*Service, *pki.Service, time.Time) {
 	if err = svc.ConfigureEnrollment(func() (string, string, bool) { return encoded, v2.PublicKeyID(pub), true }); err != nil {
 		t.Fatal(err)
 	}
-	return svc, pk, now
+	return svc, pk, now, root, caDir
 }
 func redeemFixture(t *testing.T, svc *Service, grant *enroll.CreatedGrant, now time.Time) *enroll.EnrollmentResult {
 	t.Helper()

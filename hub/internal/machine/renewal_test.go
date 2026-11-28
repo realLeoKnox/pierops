@@ -4,6 +4,7 @@ import (
 	"context"
 	enroll "github.com/komari-monitor/komari/internal/enrollment"
 	"github.com/komari-monitor/komari/internal/pki"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -145,5 +146,62 @@ func TestRenewalRejectsEarlyCrossNodeAndAuditFailure(t *testing.T) {
 	svc.db.Model(&Renewal{}).Count(&count)
 	if count != 0 {
 		t.Fatal("audit failure left renewal intent")
+	}
+}
+
+func TestRenewalRecoveryKeepsOriginalIssuerAcrossCARotation(t *testing.T) {
+	svc, _, now, root, dir := identityFixtureWithCA(t)
+	ctx := context.Background()
+	before := now.Add(-40 * time.Hour)
+	grant, err := svc.Enrollment().CreateGrant(ctx, enroll.CreateGrantRequest{NodeName: "CA rotation renewal", Now: before})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := redeemFixture(t, svc, grant, before)
+	if _, err = svc.Confirm(ctx, []byte(old.ChainPEM), now); err != nil {
+		t.Fatal(err)
+	}
+	_, csr, err := pki.GenerateNodeCSR(old.NodeUUID, old.TrustDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := RenewalRequest{"renew-ca-rotation-001", string(csr)}
+	next, err := svc.Renew(ctx, []byte(old.ChainPEM), req, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, err := pki.InitIssuingSlot(dir, "next", "next test CA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCSR, err := os.ReadFile(slot.CSRPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, caCSR, pki.IssueCAOptions{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pki.ActivateIssuingSlot(dir, "next", issuer.CertificatePEM, root.CertificatePEM, now); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := svc.Renew(ctx, []byte(old.ChainPEM), req, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.ChainPEM != next.ChainPEM || recovered.IssuingCAID != next.IssuingCAID {
+		t.Fatal("CA rotation changed recovered renewal certificate or issuer")
+	}
+	if _, err = svc.Confirm(ctx, []byte(next.ChainPEM), now); err != nil {
+		t.Fatal(err)
+	}
+	if err = pki.RetireIssuingSlot(dir, "test", "test overlap finished", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.Renew(ctx, []byte(old.ChainPEM), req, now); err == nil {
+		t.Fatal("retired issuing CA authorized renewal recovery")
+	}
+	if _, err = svc.Verify(ctx, []byte(next.ChainPEM), false, now); err == nil {
+		t.Fatal("retired CA renewal certificate authenticated")
 	}
 }

@@ -2,9 +2,13 @@ package machine
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"github.com/komari-monitor/komari/internal/pki"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -78,6 +82,10 @@ func (f *tlsFixture) runFormalAgent(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("actual Agent enrollment failed: %v\n%s", err, output)
 	}
+	// The test CA starts 48 hours earlier. Replace only this isolated test
+	// identity with an administrator-registered 40-hour-old certificate, so the
+	// real unmodified Agent reaches its automatic renewal point immediately.
+	retiringSerial, retiringKey := f.prepareAgedAgentIdentity(t, stateDir, grant.Grant.NodeUUID)
 	if err = config.Set(metricstore.MetricDBDSNKey, filepath.Join(dir, "metrics.db")); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +132,37 @@ func (f *tlsFixture) runFormalAgent(t *testing.T) {
 			<-done
 		}
 	})
+	renewalDeadline := time.Now().Add(20 * time.Second)
+	for {
+		mode, e := f.s.Mode(context.Background(), grant.Grant.NodeUUID)
+		if e == nil && mode.LastRenewedAt != nil {
+			pointer, e := os.ReadFile(filepath.Join(stateDir, "active_generation"))
+			if e == nil {
+				key, e := os.ReadFile(filepath.Join(stateDir, "generations", strings.TrimSpace(string(pointer)), "node.key"))
+				if e == nil && string(key) != string(retiringKey) {
+					break
+				}
+			}
+		}
+		if time.Now().After(renewalDeadline) {
+			raw, _ := os.ReadFile(logPath)
+			t.Fatalf("formal Agent did not automatically renew: %v\n%s", e, raw)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	generationRaw, e := os.ReadFile(filepath.Join(stateDir, "active_generation"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	activeDir := filepath.Join(stateDir, "generations", strings.TrimSpace(string(generationRaw)))
+	rotatedKey, e := os.ReadFile(filepath.Join(activeDir, "node.key"))
+	if e != nil || string(rotatedKey) == string(retiringKey) {
+		t.Fatal("formal Agent did not rotate its local private key", e)
+	}
+	var latest pki.NodeIdentity
+	if e = f.db.Where("node_uuid = ?", grant.Grant.NodeUUID).First(&latest).Error; e != nil || latest.ActiveSerial == retiringSerial {
+		t.Fatal("formal Agent did not persist a new certificate", e)
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	for !agent.CanControl(grant.Grant.NodeUUID, access.FileRead) {
 		select {
@@ -158,4 +197,74 @@ func (f *tlsFixture) runFormalAgent(t *testing.T) {
 		t.Fatalf("actual Agent did not use exclusive machine transport: %v", modes)
 	}
 	t.Log(fmt.Sprintf("formal Agent UUID=%s authenticated via HTTPS enrollment and TLS 1.3 WSS; signed file stat returned %d bytes", grant.Grant.NodeUUID, result.Size))
+}
+
+// Test-only preparation uses actual PKI issuance and the Agent's documented
+// immutable generation format. No runtime bypass or production flag is added.
+func (f *tlsFixture) prepareAgedAgentIdentity(t *testing.T, stateDir, node string) (string, []byte) {
+	t.Helper()
+	ctx := context.Background()
+	pointer, err := os.ReadFile(filepath.Join(stateDir, "active_generation"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(stateDir, "generations", strings.TrimSpace(string(pointer)))
+	chain, err := os.ReadFile(filepath.Join(dir, "chain.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.s.Confirm(ctx, chain, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]any
+	if err = json.Unmarshal(raw, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	original := metadata["serial_number"].(string)
+	key, csr, err := pki.GenerateNodeCSR(node, pki.DefaultTrustDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := f.pk.IssueAndRegister(ctx, pki.IssueAndRegisterRequest{NodeUUID: node, CSRPEM: csr, Now: time.Now().UTC().Add(-40 * time.Hour), Actor: "test-only-renewal-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.pk.RevokeCertificate(ctx, original, "test-only", "replace isolated fixture certificate", "", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	metadata["serial_number"] = issued.SerialNumber
+	metadata["issuing_ca_id"] = issued.IssuingCAID
+	metadata["not_before"] = issued.NotBefore
+	metadata["not_after"] = issued.NotAfter
+	raw, err = json.Marshal(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"node.key": key, "certificate.crt": issued.CertificatePEM, "chain.crt": issued.ChainPEM, "identity.json": raw}
+	for name, body := range files {
+		if err = os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hashes := map[string]string{}
+	for _, name := range []string{"node.key", "certificate.crt", "chain.crt", "identity.json", "client-ca-roots.crt"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		hashes[name] = hex.EncodeToString(sum[:])
+	}
+	manifest, _ := json.Marshal(map[string]any{"version": 1, "sha256": hashes})
+	if err = os.WriteFile(filepath.Join(dir, "generation.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if block, _ := pem.Decode(issued.CertificatePEM); block == nil {
+		t.Fatal("missing fixture certificate")
+	}
+	return issued.SerialNumber, key
 }
