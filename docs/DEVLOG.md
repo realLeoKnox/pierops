@@ -217,3 +217,16 @@
     - 本地配置将 `enable_exec` 改为 `false` 并重启后，Hub 面板执行命令被明确拒绝（`Agent must report PierOps M2 support and enable the requested local capability`）。
 - **未完成事项与边界：** 本次修复尚未在 Debian 13 Hub 机重建镜像并复验基础信息展示；票据过期、重放与重启会话边界在 Debian 13 上的实测，以及终端 `exit` 后进程回收确认待下一轮补全。
 - **对应提交：** 本次提交；前序 `e903997`。
+
+## 2026-11-28 · 020 · P1 M2 Debian 13 实机验收完成与复验闭环
+
+- **目标：** 复验 019 的 `basic_info` 白名单修复在 Debian 13 Hub 上的效果，并在 Debian 13 Agent 机补齐票据过期/重放、目录边界与 PTY 测试，正式完成 P1 验收。
+- **改动：** 更新 `docs/ROADMAP.md` 当前进度（标记 P0、P1 完成，下一阶段为 P2 Ed25519 票据签名 / P3 裁剪攻击面）；追加本条开发日志。无业务代码改动。
+- **验证：**
+  - **Hub 修复复验（Debian 13 x86_64，Docker Hub `23f6140` + Caddy 网关）：** 重建 `hub` 并重启 Agent 后，面板完整展示节点基础信息（CPU 型号与 2 核、amd64、kvm、Debian GNU/Linux 13、内核版本、内存 1.93 GB、磁盘 14.69 GB、GeoIP 区域与实时监控曲线）。
+  - **Debian 13 Agent 测试（`golang:1.26` 容器，uid 1000）：**
+    - `protocol/v2`、`internal/localpolicy`、`terminal` 全部通过（覆盖票据过期、重放、重启 epoch 边界、`os.Root` 符号链接越界与 PTY）。
+    - `server` 的 `TestFileStreamClientUsesHTTP11`、`TestFileOperationsRoundTrip`、`TestFileOperationsRejectedWhenWebControlDisabled` 与 `TestLocalReceiverRequiresTicketBeforeFileOperation` 全部通过（拒绝无票据/过期、越界路径与禁用能力）。
+    - `server` 的 `TestRunTaskCommand*` 2 项在容器内因 uid 1000 在容器 `/etc/passwd` 无对应用户名而失败；对应远程命令与非 root 用户切换已在真机宿主机（`pierops-exec`）端到端实测通过。
+- **验收结论与边界：** P1 验收清单逐项完成；两台 Debian 13 测试环境按用户要求保留供后续阶段验证。本轮未对终端显式 `exit` 后的即时进程回收做二次实测，也未做多账户（受限账户）真机回归（计划纳入 P5 界面与交付前验收）。
+- **对应提交：** 本次提交；前序 `23f6140`。
