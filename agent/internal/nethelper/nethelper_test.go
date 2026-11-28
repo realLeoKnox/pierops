@@ -424,6 +424,7 @@ func TestP10AntiSpoofingACLValidationNftRendererAndRotateKey(t *testing.T) {
 
 	// Valid ACL rules pass and render default-deny isolated nftables script.
 	validACL := baseSpec
+	validACL.EnableForwarding = true
 	validACL.ACLRules = []ACLRuleSpec{
 		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "tcp", Ports: []int{443, 8443}},
 		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "icmp"},
@@ -438,13 +439,23 @@ func TestP10AntiSpoofingACLValidationNftRendererAndRotateKey(t *testing.T) {
 	for _, mustContain := range []string{
 		"table inet pierops_fabric_pf0",
 		`iifname "pf0" ip saddr 10.66.0.2/32 ip daddr 10.66.0.1/32 tcp dport { 443, 8443 } accept`,
+		`iifname "pf0" oifname "pf0" ip saddr 10.66.0.2/32 ip daddr 10.66.0.1/32 tcp dport { 443, 8443 } accept`,
 		`iifname "pf0" ip saddr 10.66.0.2/32 ip daddr 10.66.0.1/32 icmp type { echo-request, echo-reply } accept`,
+		`oifname "pf0" ip daddr 10.66.0.0/24 accept`,
 		`iifname "pf0" drop`,
 		`oifname "pf0" drop`,
 	} {
 		if !strings.Contains(script, mustContain) {
 			t.Fatalf("nftables script missing %q:\n%s", mustContain, script)
 		}
+	}
+
+	// Spoke (EnableForwarding=false) must NOT emit forward allow rules.
+	spokeACL := validACL
+	spokeACL.EnableForwarding = false
+	spokeScript := RenderNftablesScript(spokeACL)
+	if strings.Contains(spokeScript, `iifname "pf0" oifname "pf0" ip saddr`) {
+		t.Fatalf("spoke nftables script must not allow forwarding:\n%s", spokeScript)
 	}
 
 	// Invalid ACL rules must fail closed.
@@ -484,5 +495,99 @@ func TestP10AntiSpoofingACLValidationNftRendererAndRotateKey(t *testing.T) {
 	if strings.Contains(string(rotJSON), strings.TrimSpace(string(origPriv))) ||
 		strings.Contains(string(rotJSON), strings.TrimSpace(string(newPriv))) {
 		t.Fatal("private key leaked into RotateKeyResult JSON")
+	}
+}
+
+func TestP101SymlinkDefensePersistentReplayAndCommittedRestore(t *testing.T) {
+	// 1. Symlink defense on key file.
+	symState := t.TempDir()
+	keysDir := filepath.Join(symState, "keys")
+	if err := os.MkdirAll(keysDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decoy := filepath.Join(t.TempDir(), "decoy.txt")
+	_ = os.WriteFile(decoy, []byte("decoy"), 0o600)
+	if err := os.Symlink(decoy, filepath.Join(keysDir, "pf0.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureKeypair(symState, "pf0"); err == nil {
+		t.Fatal("EnsureKeypair must reject symlinked key file")
+	}
+	if _, err := RotateKeypair(symState, "pf0"); err == nil {
+		t.Fatal("RotateKeypair must reject symlinked key file")
+	}
+
+	// 2. Persistent replay cache survives net-helper restart.
+	stateDir := t.TempDir()
+	_, priv, pubEncoded := fixtureHubKeys(88)
+	policy := Policy{
+		NodeUUID:     "node-a",
+		HubPublicKey: pubEncoded,
+		StateDir:     stateDir,
+		AllowedCIDRs: []string{"10.66.0.0/16"},
+	}
+	backend := &mockBackend{}
+	mgr, err := NewManager(policy, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv1, err := NewServer(policy, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	signedAny, err := v2.SignOperation("node-a", "00112233445566778899aabbccddeeff", "owner", priv, v2.MethodAgentFabric, v2.FabricOperation{
+		UUID:      "node-a",
+		RequestID: "fab-persist-1",
+		Op:        "keygen",
+		Args:      map[string]any{"interface": "pf0"},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedOp := signedAny.(v2.FabricOperation)
+	res1 := srv1.HandleOperation(context.Background(), signedOp)
+	if !res1.OK {
+		t.Fatalf("initial keygen failed: %+v", res1)
+	}
+
+	// Simulate helper restart: brand new Server instance reading the same stateDir.
+	srv2, err := NewServer(policy, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2 := srv2.HandleOperation(context.Background(), signedOp)
+	if res2.OK {
+		t.Fatal("consumed ticket was replayed after net-helper restart")
+	}
+
+	// 3. Committed interface restore after host/helper reboot.
+	spec := InterfaceSpec{
+		Interface:        "pf0",
+		AddressCIDR:      "10.66.0.1/24",
+		ListenPort:       51820,
+		RouteTable:       51820,
+		AllowedRoutes:    []string{"10.66.0.0/24"},
+		EnableForwarding: true,
+		Revision:         1,
+		OperationID:      "op-restore-1",
+	}
+	if _, err := mgr.Apply(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Commit("pf0", "op-restore-1"); err != nil {
+		t.Fatal(err)
+	}
+	freshBackend := &mockBackend{}
+	rebootedMgr, err := NewManager(policy, freshBackend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := rebootedMgr.RestoreCommitted(context.Background())
+	if err != nil || restored != 1 {
+		t.Fatalf("expected 1 committed interface restored, got restored=%d err=%v", restored, err)
+	}
+	if len(freshBackend.calls) != 2 || freshBackend.calls[0] != "apply_fw:pf0" || freshBackend.calls[1] != "apply_iface:pf0" {
+		t.Fatalf("unexpected restore call order: %v", freshBackend.calls)
 	}
 }

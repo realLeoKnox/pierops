@@ -47,6 +47,11 @@ func main() {
 	} else if rolled > 0 {
 		log.Printf("startup recovery automatically rolled back %d expired pending transaction(s)", rolled)
 	}
+	if restored, resErr := mgr.RestoreCommitted(ctx); resErr != nil {
+		log.Printf("startup committed restore encountered error (restored=%d): %v", restored, resErr)
+	} else if restored > 0 {
+		log.Printf("startup restored %d committed Fabric interface(s)", restored)
+	}
 
 	log.Printf("pierops-net-helper listening on %s (state_dir=%s)", policy.SocketPath, policy.StateDir)
 	if err := srv.Serve(ctx); err != nil {

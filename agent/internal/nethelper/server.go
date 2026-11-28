@@ -19,17 +19,21 @@ import (
 const (
 	maxHelperRequestBytes = 64 * 1024
 	connDeadline          = 10 * time.Second
+	rejectDrainDeadline   = 2 * time.Second
+	maxConcurrentConns    = 16
 )
 
 // Server listens on a restricted Unix domain socket, verifies peer UID via
 // SO_PEERCRED, independently verifies Hub Ed25519 operation tickets and replay
-// nonces, and dispatches allowlisted P8 foundation operations to Manager.
+// nonces (persisted across restarts), and dispatches allowlisted operations.
 type Server struct {
 	policy       Policy
 	hubPublicKey ed25519.PublicKey
 	manager      *Manager
 	peerUIDFn    func(*net.UnixConn) (int, error)
 	now          func() time.Time
+	connSem      chan struct{}
+	replayPath   string
 
 	replayMu  sync.Mutex
 	seenNonce map[string]int64
@@ -48,15 +52,19 @@ func NewServer(policy Policy, manager *Manager) (*Server, error) {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	return &Server{
+	s := &Server{
 		policy:       policy,
 		hubPublicKey: pub,
 		manager:      manager,
 		peerUIDFn:    peerCredUID,
 		now:          func() time.Time { return time.Now().UTC() },
+		connSem:      make(chan struct{}, maxConcurrentConns),
+		replayPath:   filepath.Join(policy.StateDir, "replay.json"),
 		seenNonce:    make(map[string]int64),
 		lastNow:      now.UnixMilli(),
-	}, nil
+	}
+	s.loadReplayCache()
+	return s, nil
 }
 
 // Serve binds the Unix socket with 0660 permissions and handles requests until
@@ -94,7 +102,17 @@ func (s *Server) Serve(ctx context.Context) error {
 			}
 			continue
 		}
-		go s.handleConn(ctx, conn)
+		select {
+		case s.connSem <- struct{}{}:
+			go func(c net.Conn) {
+				defer func() { <-s.connSem }()
+				s.handleConn(ctx, c)
+			}(conn)
+		default:
+			_ = conn.SetDeadline(time.Now().Add(rejectDrainDeadline))
+			writeResult(conn, v2.FabricResult{Error: "helper busy: too many concurrent connections"})
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -123,10 +141,11 @@ func (s *Server) handleConn(ctx context.Context, rawConn net.Conn) {
 
 	uid, err := s.peerUIDFn(uconn)
 	if err != nil || !s.uidAllowed(uid) {
+		_ = uconn.SetDeadline(time.Now().Add(rejectDrainDeadline))
 		writeResult(uconn, v2.FabricResult{Error: "unauthorized unix socket peer"})
 		_ = uconn.CloseWrite()
-		// Drain buffered client bytes so Linux does not send ECONNRESET before
-		// the peer reads the rejection response.
+		// Drain buffered client bytes with a strict byte cap & short deadline
+		// so Linux does not send ECONNRESET before the peer reads the response.
 		_, _ = io.Copy(io.Discard, io.LimitReader(uconn, maxHelperRequestBytes+1))
 		return
 	}
@@ -243,7 +262,52 @@ func (s *Server) verifyAndConsumeTicket(op v2.FabricOperation) error {
 		return errors.New("helper replay cache is full")
 	}
 	s.seenNonce[t.Nonce] = t.ExpiresAt
+	if err := s.saveReplayCacheLocked(); err != nil {
+		delete(s.seenNonce, t.Nonce)
+		return errors.New("failed to persist replay cache")
+	}
 	return nil
+}
+
+type persistedReplayCache struct {
+	LastNow int64            `json:"last_now"`
+	Seen    map[string]int64 `json:"seen"`
+}
+
+func (s *Server) loadReplayCache() {
+	if err := ensureNoSymlinkPath(s.replayPath); err != nil {
+		return
+	}
+	raw, err := os.ReadFile(s.replayPath)
+	if err != nil {
+		return
+	}
+	var cache persistedReplayCache
+	if err := json.Unmarshal(raw, &cache); err != nil {
+		return
+	}
+	if cache.LastNow > s.lastNow {
+		s.lastNow = cache.LastNow
+	}
+	for nonce, exp := range cache.Seen {
+		if exp > s.lastNow {
+			s.seenNonce[nonce] = exp
+		}
+	}
+}
+
+func (s *Server) saveReplayCacheLocked() error {
+	if err := os.MkdirAll(filepath.Dir(s.replayPath), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(persistedReplayCache{
+		LastNow: s.lastNow,
+		Seen:    s.seenNonce,
+	})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic0600(s.replayPath, raw)
 }
 
 func (s *Server) uidAllowed(uid int) bool {

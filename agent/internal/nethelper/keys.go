@@ -28,12 +28,92 @@ func keyFilePath(stateDir, iface string) (string, error) {
 	return filepath.Join(stateDir, "keys", iface+".key"), nil
 }
 
+func ensureNoSymlinkPath(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("symlink rejected in protected key store")
+	}
+	return nil
+}
+
+func ensureKeyDir(stateDir, keyPath string) error {
+	keysDir := filepath.Dir(keyPath)
+	if err := os.MkdirAll(keysDir, 0o700); err != nil {
+		return errors.New("failed to create local key directory")
+	}
+	if err := ensureNoSymlinkPath(stateDir); err != nil {
+		return err
+	}
+	if err := ensureNoSymlinkPath(keysDir); err != nil {
+		return err
+	}
+	if err := os.Chmod(stateDir, 0o700); err != nil {
+		return errors.New("failed to enforce 0700 permissions on state directory")
+	}
+	if err := os.Chmod(keysDir, 0o700); err != nil {
+		return errors.New("failed to enforce 0700 permissions on key directory")
+	}
+	return nil
+}
+
+// writeFileAtomic0600 writes sensitive key/state bytes via a newly created
+// exclusive temp file (0600), fsyncs it, refuses symlinks, and atomically
+// renames it into place.
+func writeFileAtomic0600(targetPath string, data []byte) error {
+	if err := ensureNoSymlinkPath(targetPath); err != nil {
+		return err
+	}
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return errors.New("failed to allocate temp filename")
+	}
+	tmpPath := targetPath + "." + hex.EncodeToString(suffix[:]) + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return errors.New("failed to create temp file")
+	}
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
+		return errors.New("failed to write file")
+	}
+	if err := f.Chmod(0o600); err != nil {
+		cleanup()
+		return errors.New("failed to enforce 0600 permissions")
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return errors.New("failed to sync file")
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return errors.New("failed to close file")
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return errors.New("failed to atomically replace file")
+	}
+	return nil
+}
+
 // EnsureKeypair loads an existing WireGuard X25519 keypair from stateDir or
 // generates a new one locally with strict 0600 permissions. It returns only
 // the public key metadata.
 func EnsureKeypair(stateDir, iface string) (KeyInfo, error) {
 	keyPath, err := keyFilePath(stateDir, iface)
 	if err != nil {
+		return KeyInfo{}, err
+	}
+	if err := ensureNoSymlinkPath(keyPath); err != nil {
 		return KeyInfo{}, err
 	}
 	if raw, err := os.ReadFile(keyPath); err == nil {
@@ -50,45 +130,17 @@ func EnsureKeypair(stateDir, iface string) (KeyInfo, error) {
 		return KeyInfo{}, errors.New("failed to access local key store")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
-		return KeyInfo{}, errors.New("failed to create local key directory")
+	if err := ensureKeyDir(stateDir, keyPath); err != nil {
+		return KeyInfo{}, err
 	}
-	_ = os.Chmod(stateDir, 0o700)
-	_ = os.Chmod(filepath.Dir(keyPath), 0o700)
 
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return KeyInfo{}, errors.New("failed to generate local X25519 keypair")
 	}
-	encodedPriv := base64.StdEncoding.EncodeToString(priv.Bytes()) + "\n"
-
-	tmpPath := keyPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return KeyInfo{}, errors.New("failed to write local key file")
-	}
-	if _, err := f.WriteString(encodedPriv); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return KeyInfo{}, errors.New("failed to write local key file")
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return KeyInfo{}, errors.New("failed to enforce 0600 permissions on key file")
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return KeyInfo{}, errors.New("failed to sync local key file")
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return KeyInfo{}, errors.New("failed to close local key file")
-	}
-	if err := os.Rename(tmpPath, keyPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return KeyInfo{}, errors.New("failed to commit local key file")
+	encodedPriv := []byte(base64.StdEncoding.EncodeToString(priv.Bytes()) + "\n")
+	if err := writeFileAtomic0600(keyPath, encodedPriv); err != nil {
+		return KeyInfo{}, err
 	}
 	return buildKeyInfo(iface, priv.PublicKey().Bytes(), true), nil
 }
@@ -104,8 +156,8 @@ type RotateKeyResult struct {
 }
 
 // RotateKeypair generates a fresh WireGuard X25519 private key locally (0600),
-// backing up any previous key to `<iface>.key.prev` (0600) before atomic
-// replacement. Because a single WireGuard interface holds only one local
+// atomically backing up any previous key to `<iface>.key.prev` (0600) before
+// atomic replacement. Because a single WireGuard interface holds only one local
 // private key, callers must re-apply the network plan to distribute the new
 // public key to peers (brief cutover window).
 func RotateKeypair(stateDir, iface string) (RotateKeyResult, error) {
@@ -113,6 +165,13 @@ func RotateKeypair(stateDir, iface string) (RotateKeyResult, error) {
 	if err != nil {
 		return RotateKeyResult{}, err
 	}
+	if err := ensureKeyDir(stateDir, keyPath); err != nil {
+		return RotateKeyResult{}, err
+	}
+	if err := ensureNoSymlinkPath(keyPath); err != nil {
+		return RotateKeyResult{}, err
+	}
+
 	var prevKeyID string
 	if raw, err := os.ReadFile(keyPath); err == nil {
 		if prevBytes, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw))); decErr == nil && len(prevBytes) == 32 {
@@ -120,56 +179,22 @@ func RotateKeypair(stateDir, iface string) (RotateKeyResult, error) {
 				prevKeyID = buildKeyInfo(iface, prevPriv.PublicKey().Bytes(), false).KeyID
 			}
 		}
-		// Keep a 0600 local backup of the previous key for emergency out-of-band recovery.
+		// Keep an atomic 0600 local backup of the previous key for emergency out-of-band recovery.
 		prevPath := keyPath + ".prev"
-		if err := os.WriteFile(prevPath, raw, 0o600); err != nil {
-			return RotateKeyResult{}, errors.New("failed to write previous key backup")
-		}
-		if err := os.Chmod(prevPath, 0o600); err != nil {
-			return RotateKeyResult{}, errors.New("failed to enforce 0600 permissions on previous key backup")
+		if err := writeFileAtomic0600(prevPath, raw); err != nil {
+			return RotateKeyResult{}, errors.New("failed to atomically write previous key backup")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return RotateKeyResult{}, errors.New("failed to access local key store")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
-		return RotateKeyResult{}, errors.New("failed to create local key directory")
-	}
-	_ = os.Chmod(stateDir, 0o700)
-	_ = os.Chmod(filepath.Dir(keyPath), 0o700)
-
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return RotateKeyResult{}, errors.New("failed to generate rotated X25519 keypair")
 	}
-	encodedPriv := base64.StdEncoding.EncodeToString(priv.Bytes()) + "\n"
-	tmpPath := keyPath + ".rot.tmp"
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return RotateKeyResult{}, errors.New("failed to write rotated key file")
-	}
-	if _, err := f.WriteString(encodedPriv); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return RotateKeyResult{}, errors.New("failed to write rotated key file")
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return RotateKeyResult{}, errors.New("failed to enforce 0600 permissions on rotated key")
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return RotateKeyResult{}, errors.New("failed to sync rotated key file")
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return RotateKeyResult{}, errors.New("failed to close rotated key file")
-	}
-	if err := os.Rename(tmpPath, keyPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return RotateKeyResult{}, errors.New("failed to commit rotated key file")
+	encodedPriv := []byte(base64.StdEncoding.EncodeToString(priv.Bytes()) + "\n")
+	if err := writeFileAtomic0600(keyPath, encodedPriv); err != nil {
+		return RotateKeyResult{}, err
 	}
 
 	info := buildKeyInfo(iface, priv.PublicKey().Bytes(), true)
@@ -187,8 +212,8 @@ func hasLocalKeypair(stateDir, iface string) bool {
 	if err != nil {
 		return false
 	}
-	info, err := os.Stat(keyPath)
-	return err == nil && !info.IsDir()
+	info, err := os.Lstat(keyPath)
+	return err == nil && !info.IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
 func buildKeyInfo(iface string, pubBytes []byte, created bool) KeyInfo {

@@ -622,3 +622,30 @@
   - `go -C hub test -race ./internal/fabric ./web/fabric ./internal/access ./web/router ./protocol/v2 ./web/agent` 全部通过（0 data race）。
 - **边界：** 推送后以 GitHub Actions `ubuntu-24.04` 实测 CI 全绿为准；如 CI 仍有其他失败项将按实际日志继续修复。
 - **对应提交：** 本次提交；前序 `3088d55`。
+
+## 2026-11-28 · 042 · P10.1 加固 `pierops-net-helper` 策略路由、nftables 隔离、持久防重放与内核态收敛校验
+
+- **目标：** 响应 P10.1 网络执行层与路由/防火墙审计，关闭 `backend_linux.go` 中的高风险错误忽略、补齐专用路由表策略路由与核心节点按接口转发、强化 nftables 三链隔离、持久化防重放缓存与重启已提交配置恢复。
+- **发现与修复：**
+  - **`agent/internal/nethelper/backend_linux.go`（高危）：**
+    - 拒绝误接管同名非 WireGuard 接口（先查 `ip -d link show` 确认类型为 `wireguard`）。
+    - 查询现有 Peer 或删除已撤销 Peer 失败时不再忽略错误，确保撤销公钥不会残留访问权限。
+    - `ip address replace` 启用 `noprefixroute`（避免污染宿主 `main` 路由表），并为专用路由表 `51800..51899` 同步创建/清理固定优先级 `ip rule`（`10000..10099`），确保数据包真正走专用路由表。
+    - 仅在 `spec.EnableForwarding == true`（星型 `hub` 节点）时设置 `/proc/sys/net/ipv4/conf/<iface>/forwarding=1`，绝不无条件修改全局 `ip_forward` 或 `eth0`。
+    - 删除接口、清理路由表/策略规则、删除 nftables 表区分“资源不存在（幂等）”与真实执行失败，避免回滚掩盖错误。
+    - `ApplyFirewall` 与 `ApplyInterface` 完成后重新读取内核实际状态（`nft list table`、`wg show peers`、`ip -4 addr show`）校验收敛。
+  - **`agent/internal/nethelper/nftables.go` & `hub/internal/fabric/planner.go`（高危）：**
+    - `forward` 链允许规则仅在 `EnableForwarding == true` 时生成，且强制同时匹配 `iifname "<iface>" oifname "<iface>"`，彻底阻断跨 Fabric 网络与宿主网卡转发。
+    - 新增 `output` 链，仅允许发往 `spec.AllowedRoutes` 的出站流量通过 `<iface>`，其余默认 `drop`。
+    - 星型规划器仅对 `hub` 节点下发 `EnableForwarding: true` 并纳入 `plan_digest`。
+  - **`agent/internal/nethelper/keys.go`（中高危）：**
+    - 新增 `ensureNoSymlinkPath` 与 `writeFileAtomic0600`（`O_CREATE|O_EXCL` 临时文件 + `0600` + `Sync` + 原子 `Rename`），对私钥、`.prev` 备份及状态文件全面防符号链接与非原子写入。
+  - **`agent/internal/nethelper/server.go` & `state.go` & `agent/cmd/net-helper/main.go`（中高危）：**
+    - Unix socket 服务增加并发上限信号量（16）与拒绝连接排空短超时（2 秒）。
+    - 防重放 nonce 缓存原子持久化至 `<state_dir>/replay.json`（`0600`），`net-helper` 进程重启后仍拒绝 90 秒有效期内的已消费票据。
+    - 新增 `Manager.RestoreCommitted`，重启恢复过期 pending 事务后自动重放已提交配置（先防火墙后接口）。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `make protocol-check fmt-check vet` 与 `GOOS=linux GOARCH=amd64 go -C agent vet ./...` 通过。
+  - 全部 12 个核心安全包 `-race` 测试通过（新增 `TestP101SymlinkDefensePersistentReplayAndCommittedRestore` 及 `spoke` 无转发规则、`output` 链限制断言）。
+- **边界：** 真实 Linux 内核 `ip rule` / `noprefixroute` / `wg` / `nft` 数据平面实测将在下一提交的 3 节点 `ip netns` 自动化集成测试与 GitHub Actions CI 中验证。
+- **对应提交：** 本次提交；前序 `be594d7`。

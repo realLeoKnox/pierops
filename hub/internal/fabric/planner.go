@@ -39,6 +39,7 @@ type NodePlanSpec struct {
 	AllowedRoutes     []string      `json:"allowed_routes,omitempty"`
 	Peers             []PeerSpec    `json:"peers,omitempty"`
 	ACLRules          []ACLRuleSpec `json:"acl_rules,omitempty"`
+	EnableForwarding  bool          `json:"enable_forwarding,omitempty"`
 	Revision          int64         `json:"revision"`
 	OperationID       string        `json:"operation_id"`
 	ConfirmTimeoutSec int           `json:"confirm_timeout_sec,omitempty"`
@@ -198,15 +199,16 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 			Address:  hub.Address,
 			Endpoint: hub.Endpoint,
 			Spec: NodePlanSpec{
-				Interface:     netItem.InterfaceName,
-				AddressCIDR:   fmt.Sprintf("%s/%d", hub.Address, maskBits),
-				ListenPort:    hubPort,
-				RouteTable:    netItem.RouteTable,
-				AllowedRoutes: []string{netItem.CIDR},
-				Peers:         hubPeers,
-				ACLRules:      allCompiledACLs,
-				Revision:      plan.TargetRevision,
-				OperationID:   plan.PlanID + "-hub",
+				Interface:        netItem.InterfaceName,
+				AddressCIDR:      fmt.Sprintf("%s/%d", hub.Address, maskBits),
+				ListenPort:       hubPort,
+				RouteTable:       netItem.RouteTable,
+				AllowedRoutes:    []string{netItem.CIDR},
+				Peers:            hubPeers,
+				ACLRules:         allCompiledACLs,
+				EnableForwarding: true,
+				Revision:         plan.TargetRevision,
+				OperationID:      plan.PlanID + "-hub",
 			},
 		})
 
@@ -261,16 +263,17 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 // identical state yield the exact same digest.
 func computeCanonicalDigest(plan *CanonicalPlan) string {
 	type canonicalNode struct {
-		NodeUUID   string        `json:"node_uuid"`
-		Role       string        `json:"role"`
-		Interface  string        `json:"interface"`
-		Address    string        `json:"address_cidr"`
-		ListenPort int           `json:"listen_port"`
-		RouteTable int           `json:"route_table"`
-		Routes     []string      `json:"allowed_routes"`
-		Peers      []PeerSpec    `json:"peers"`
-		ACLRules   []ACLRuleSpec `json:"acl_rules"`
-		Revision   int64         `json:"revision"`
+		NodeUUID         string        `json:"node_uuid"`
+		Role             string        `json:"role"`
+		Interface        string        `json:"interface"`
+		Address          string        `json:"address_cidr"`
+		ListenPort       int           `json:"listen_port"`
+		RouteTable       int           `json:"route_table"`
+		Routes           []string      `json:"allowed_routes"`
+		Peers            []PeerSpec    `json:"peers"`
+		ACLRules         []ACLRuleSpec `json:"acl_rules"`
+		EnableForwarding bool          `json:"enable_forwarding"`
+		Revision         int64         `json:"revision"`
 	}
 	payload := struct {
 		NetworkID uint            `json:"network_id"`
@@ -287,16 +290,17 @@ func computeCanonicalDigest(plan *CanonicalPlan) string {
 	}
 	for _, n := range plan.Nodes {
 		payload.Nodes = append(payload.Nodes, canonicalNode{
-			NodeUUID:   n.NodeUUID,
-			Role:       n.Role,
-			Interface:  n.Spec.Interface,
-			Address:    n.Spec.AddressCIDR,
-			ListenPort: n.Spec.ListenPort,
-			RouteTable: n.Spec.RouteTable,
-			Routes:     n.Spec.AllowedRoutes,
-			Peers:      n.Spec.Peers,
-			ACLRules:   n.Spec.ACLRules,
-			Revision:   n.Spec.Revision,
+			NodeUUID:         n.NodeUUID,
+			Role:             n.Role,
+			Interface:        n.Spec.Interface,
+			Address:          n.Spec.AddressCIDR,
+			ListenPort:       n.Spec.ListenPort,
+			RouteTable:       n.Spec.RouteTable,
+			Routes:           n.Spec.AllowedRoutes,
+			Peers:            n.Spec.Peers,
+			ACLRules:         n.Spec.ACLRules,
+			EnableForwarding: n.Spec.EnableForwarding,
+			Revision:         n.Spec.Revision,
 		})
 	}
 	raw, _ := json.Marshal(payload)

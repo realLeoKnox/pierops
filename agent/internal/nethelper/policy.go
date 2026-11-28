@@ -83,6 +83,7 @@ type InterfaceSpec struct {
 	AllowedRoutes     []string      `json:"allowed_routes,omitempty"`
 	Peers             []PeerSpec    `json:"peers,omitempty"`
 	ACLRules          []ACLRuleSpec `json:"acl_rules,omitempty"`
+	EnableForwarding  bool          `json:"enable_forwarding,omitempty"`
 	Revision          int64         `json:"revision"`
 	OperationID       string        `json:"operation_id"`
 	ConfirmTimeoutSec int           `json:"confirm_timeout_sec,omitempty"`

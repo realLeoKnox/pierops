@@ -59,7 +59,9 @@ func NewManager(policy Policy, backend Backend) (*Manager, error) {
 	if err := os.MkdirAll(filepath.Join(policy.StateDir, "state"), 0o700); err != nil {
 		return nil, fmt.Errorf("failed to initialize state directory: %w", err)
 	}
-	_ = os.Chmod(policy.StateDir, 0o700)
+	if err := os.Chmod(policy.StateDir, 0o700); err != nil {
+		return nil, fmt.Errorf("failed to enforce 0700 permissions on state directory: %w", err)
+	}
 	return &Manager{
 		policy:  policy,
 		backend: backend,
@@ -290,6 +292,58 @@ func (m *Manager) RecoverExpired(ctx context.Context) (int, error) {
 	return rolledCount, firstErr
 }
 
+// RestoreCommitted re-applies every persisted committed interface after a host
+// or helper restart so committed Fabric data-plane state converges cleanly.
+func (m *Manager) RestoreCommitted(ctx context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	stateDir := filepath.Join(m.policy.StateDir, "state")
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	restored := 0
+	var firstErr error
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		iface := strings.TrimSuffix(entry.Name(), ".json")
+		if m.policy.ValidateInterfaceName(iface) != nil {
+			continue
+		}
+		st, loadErr := m.loadStateLocked(iface)
+		if loadErr != nil || st.Status != StateCommitted || st.Committed == nil {
+			continue
+		}
+		keyPath, kErr := keyFilePath(m.policy.StateDir, iface)
+		if kErr != nil {
+			if firstErr == nil {
+				firstErr = kErr
+			}
+			continue
+		}
+		if err := m.backend.ApplyFirewall(ctx, *st.Committed); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := m.backend.ApplyInterface(ctx, *st.Committed, keyPath); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		restored++
+	}
+	return restored, firstErr
+}
+
 func (m *Manager) rollbackLocked(ctx context.Context, st InterfaceState, reason string) (InterfaceState, error) {
 	now := m.now()
 	var prev *InterfaceSpec
@@ -372,10 +426,5 @@ func (m *Manager) saveStateLocked(st InterfaceState) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	_ = os.Chmod(tmp, 0o600)
-	return os.Rename(tmp, path)
+	return writeFileAtomic0600(path, raw)
 }
