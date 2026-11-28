@@ -121,3 +121,13 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 ## P10.3 安全收尾：注册 HTTP 边界（Codex，2026-11-28）
 
 注册 Endpoint 必须是纯 HTTPS origin（例如 `https://hub.example.invalid`）；禁止 userinfo、query、fragment、非根路径与无效端口，默认 443 与域名大小写规范化。所有 Enrollment HTTP 重定向一律拒绝，包括同源、跨源 HTTPS、307/308 POST 重放与 HTTPS 降级；注册凭证不随重定向传递。失败只返回本地固定错误与 HTTP 状态码，不回显远端错误正文或解析异常中的响应数据，防止凭证反射与终端控制字符注入。这只是 Section 0.1 的收尾，不代表其他 Enrollment 收尾或 P10.4 已完成。
+
+## P10.3 公网入口收尾（Codex，2026-11-28）
+
+- 注册正文在进入 Gin/全局身份识别前限制为 32 KiB，真实连接读取 deadline 为 10 秒；正文关闭/排空也在 deadline 内完成，避免错误响应被慢客户端拖住。只接受单个完整 JSON 对象，拒绝 null、数组、未知字段和尾随数据。
+- Enrollment 的一次性凭证不经过 Legacy Agent token 查询，不会被该 SQL 查询的慢日志/错误日志反射。私有站点仅对四个明确的 POST 注册/恢复入口放行，入口自身继续校验 Grant。全局日志本来即不记录 query 值；注册 handler 不记录正文或凭证。
+- 默认不信任 `X-Forwarded-For`；确需反代时由 `PIEROPS_TRUSTED_PROXIES` 指定代理源 IP/CIDR（逗号分隔），不允许全网 `/0`。必须让 Hub 只接受可信代理来源连接，并由代理重建来源头；不能将公网网段加入信任列表。否则按实际 TCP 对端限流。
+- 每 IP 每分钟 30 次、全局每分钟 300 次、并发 16、最多 4096 个来源桶；过期桶会清理，满容量拒绝新来源。Hub 监听器最多 512 个并发连接（含空闲连接和 WebSocket；`PIEROPS_MAX_CONNECTIONS` 可显式设置 16–65536），公网上应再配置代理连接上限、TLS/请求超时与访问日志脱敏。
+- 非成功注册审计保留最近约 10000 条（按分钟清理，允许当前一分钟的有限增量）；成功的注册、签发、撤销与恢复生命周期审计不受此清理影响。过期挑战记录保留 24 小时后清理。限流拒绝发生在签发/审计事务之前，不逐条写入数据库。
+- Grant 创建与撤销要求 owner、JSON 内容类型、同源 Origin/非跨站 Fetch Metadata，并执行已有敏感操作 2FA；管理页面增加验证码输入。含一次性凭证的响应显式 `Cache-Control: no-store`。
+- Hub 原监听器仍是 HTTP，生产注册只允许经已验证 HTTPS 反代到回环/隔离网络；本次没有启用 mTLS。示例 Caddy 对四个注册入口免除浏览器 BasicAuth，但仍受 Grant 校验保护。PKI 未配置时接口为 503，不能靠部署示例自动生成生产 CA。

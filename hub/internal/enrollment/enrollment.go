@@ -218,6 +218,8 @@ type Service struct {
 	hubPubKeyFn    func() (string, string, bool)
 	recoveryWindow time.Duration
 	mu             sync.Mutex
+	auditMu        sync.Mutex
+	auditPrunedAt  time.Time
 }
 
 // NewService migrates enrollment tables and binds `pkiSvc`.
@@ -876,6 +878,22 @@ func (s *Service) recordAudit(ctx context.Context, grantID, nodeUUID, actor, eve
 	}
 	if len(detail) > 500 {
 		detail = detail[:500]
+	}
+	// Public rejection traffic has finite retention. Successful lifecycle events
+	// remain intact; pruning is serialized separately from issuance transactions.
+	s.auditMu.Lock()
+	prune := s.auditPrunedAt.IsZero() || !now.Before(s.auditPrunedAt.Add(time.Minute))
+	if prune {
+		s.auditPrunedAt = now
+	}
+	s.auditMu.Unlock()
+	if prune {
+		var boundary EnrollmentAuditEvent
+		query := s.db.WithContext(ctx).Model(&EnrollmentAuditEvent{}).Where("outcome = ?", "rejected").Order("id DESC").Offset(9998).Limit(1).Select("id").Find(&boundary)
+		if query.Error == nil && boundary.ID > 0 {
+			_ = s.db.WithContext(ctx).Where("outcome = ? AND id < ?", "rejected", boundary.ID).Delete(&EnrollmentAuditEvent{}).Error
+		}
+		_ = s.db.WithContext(ctx).Where("expires_at < ?", now.Add(-24*time.Hour)).Delete(&EnrollmentRecoveryChallenge{}).Error
 	}
 	_ = s.db.WithContext(ctx).Create(&EnrollmentAuditEvent{
 		AuditRef:  fmt.Sprintf("enr-%d", now.UnixNano()),

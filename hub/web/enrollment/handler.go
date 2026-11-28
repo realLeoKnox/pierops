@@ -4,6 +4,7 @@
 package enrollment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,10 +20,13 @@ import (
 	"github.com/komari-monitor/komari/internal/pki"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
+	"github.com/komari-monitor/komari/web/security"
 )
 
 const (
 	maxConcurrentAgentRequests = 16
+	maxRateBuckets             = 4096
+	maxGlobalRequests          = 300
 	rateLimitWindow            = time.Minute
 	rateLimitMaxPerIP          = 30
 	requestTimeout             = 10 * time.Second
@@ -31,10 +35,12 @@ const (
 // Handler serves both the Agent-facing enrollment endpoints and the
 // owner-only Admin enrollment management endpoints.
 type Handler struct {
-	svc     *enrollsvc.Service
-	sem     chan struct{}
-	rateMu  sync.Mutex
-	buckets map[string][]time.Time
+	svc          *enrollsvc.Service
+	sem          chan struct{}
+	rateMu       sync.Mutex
+	buckets      map[string][]time.Time
+	globalWindow time.Time
+	globalCount  int
 }
 
 var (
@@ -75,6 +81,21 @@ func (h *Handler) acquireSlotAndRate(c *gin.Context) (release func(), ok bool) {
 	now := time.Now().UTC()
 
 	h.rateMu.Lock()
+	for key, events := range h.buckets {
+		if len(events) == 0 || !events[len(events)-1].After(now.Add(-rateLimitWindow)) {
+			delete(h.buckets, key)
+		}
+	}
+	if h.globalWindow.IsZero() || !now.Before(h.globalWindow.Add(rateLimitWindow)) {
+		h.globalWindow = now
+		h.globalCount = 0
+	}
+	if h.globalCount >= maxGlobalRequests || (h.buckets[ip] == nil && len(h.buckets) >= maxRateBuckets) {
+		h.rateMu.Unlock()
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"status": "error", "message": "enrollment rate limit exceeded"})
+		return nil, false
+	}
+	h.globalCount++
 	hist := h.buckets[ip]
 	cutoff := now.Add(-rateLimitWindow)
 	kept := hist[:0]
@@ -105,12 +126,21 @@ func (h *Handler) acquireSlotAndRate(c *gin.Context) (release func(), ok bool) {
 func decodeStrictJSON(c *gin.Context, dst any) error {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, enrollsvc.MaxEnrollmentBodyLen)
 	dec := json.NewDecoder(c.Request.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
-	if dec.More() {
-		return errors.New("trailing JSON data prohibited")
+	if err := requireJSONEOF(dec); err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("JSON object required")
+	}
+	object := json.NewDecoder(bytes.NewReader(trimmed))
+	object.DisallowUnknownFields()
+	if err := object.Decode(dst); err != nil {
+		return err
 	}
 	return nil
 }
@@ -256,7 +286,7 @@ func (h *Handler) HandleAdminListGrants(c *gin.Context) {
 }
 
 func (h *Handler) HandleAdminCreateGrant(c *gin.Context) {
-	if !api.AuthorizeOperation(c, access.Manage, "") {
+	if !authorizeAdminMutation(c) {
 		return
 	}
 	if !h.svc.Enabled() {
@@ -269,7 +299,7 @@ func (h *Handler) HandleAdminCreateGrant(c *gin.Context) {
 		AllowedInitialCapabilities []string `json:"allowed_initial_capabilities"`
 		TTLMinutes                 int      `json:"ttl_minutes"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := decodeStrictJSON(c, &req); err != nil {
 		api.RespondError(c, http.StatusBadRequest, "invalid enrollment grant payload")
 		return
 	}
@@ -297,13 +327,16 @@ func (h *Handler) HandleAdminCreateGrant(c *gin.Context) {
 }
 
 func (h *Handler) HandleAdminRevokeGrant(c *gin.Context) {
-	if !api.AuthorizeOperation(c, access.Manage, "") {
+	if !authorizeAdminMutation(c) {
 		return
 	}
 	var req struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	if err := decodeStrictJSON(c, &req); err != nil {
+		api.RespondError(c, http.StatusBadRequest, "invalid enrollment grant payload")
+		return
+	}
 	meta := api.OperationMeta(c)
 	actor := "admin"
 	if meta != nil && meta.Principal != nil && meta.Principal.UserUUID != "" {
@@ -367,3 +400,28 @@ func HandleAdminCreateGrant(c *gin.Context)    { withDefault(c, (*Handler).Handl
 func HandleAdminRevokeGrant(c *gin.Context)    { withDefault(c, (*Handler).HandleAdminRevokeGrant) }
 func HandleAdminListIdentities(c *gin.Context) { withDefault(c, (*Handler).HandleAdminListIdentities) }
 func HandleAdminListAudits(c *gin.Context)     { withDefault(c, (*Handler).HandleAdminListAudits) }
+
+func authorizeAdminMutation(c *gin.Context) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, enrollsvc.MaxEnrollmentBodyLen)
+	c.Header("Cache-Control", "no-store")
+	if !api.AuthorizeOperation(c, access.Manage, "") {
+		return false
+	}
+	if c.ContentType() != "application/json" {
+		api.RespondError(c, http.StatusUnsupportedMediaType, "JSON content type required")
+		return false
+	}
+	if origin := c.GetHeader("Origin"); origin != "" && !security.OriginMatchesHost(origin, c.Request.Host) {
+		api.RespondError(c, http.StatusForbidden, "cross-origin enrollment administration denied")
+		return false
+	}
+	if c.GetHeader("Sec-Fetch-Site") == "cross-site" {
+		api.RespondError(c, http.StatusForbidden, "cross-site enrollment administration denied")
+		return false
+	}
+	if err := api.VerifySensitive2FA(c); err != nil {
+		api.RespondError(c, http.StatusUnauthorized, "sensitive operation verification required")
+		return false
+	}
+	return true
+}

@@ -10,11 +10,18 @@
   }
 
   async function apiJSON(url, opts) {
+    opts = Object.assign({}, opts || {});
+    if (opts.method && opts.method !== "GET") {
+      opts.headers = Object.assign({}, opts.headers || {});
+      const code = $("sensitiveCode").value.trim();
+      if (code) opts.headers["X-2FA-Code"] = code;
+    }
     const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
     const body = await res.json().catch(() => ({}));
     if (!res.ok || body.status === "error") {
       throw new Error(body.message || ("HTTP " + res.status));
     }
+    if (opts.method && opts.method !== "GET") $("sensitiveCode").value = "";
     return body.data;
   }
 

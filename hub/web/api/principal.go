@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
 	"github.com/komari-monitor/komari/pkg/rpc"
+	"strings"
 )
 
 // principalContextKey 是 principal 在 gin.Context 中的存储键。
@@ -17,6 +18,12 @@ const principalContextKey = "principal"
 // IdentifyPrincipal 识别当前请求的调用主体。不写入任何状态,可安全多次调用。
 // 识别优先级与历史 IdentityMiddleware 一致:API Key > Session > Client Token > 匿名。
 func IdentifyPrincipal(c *gin.Context) *rpc.Principal {
+	// Enrollment owns its one-time credential. Never send it through the legacy
+	// token SQL lookup (including slow-query/error logging) or pre-read its body.
+	if strings.HasPrefix(c.Request.URL.Path, "/api/enrollment/v1/") {
+		return rpc.NewAnonymousPrincipal()
+	}
+
 	// 1. API Key(Authorization: Bearer <key>)
 	if isApiKeyValid(c.GetHeader("Authorization")) {
 		return rpc.NewAPIKeyPrincipal()

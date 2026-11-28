@@ -112,6 +112,13 @@ func PrivateSiteMiddleware() gin.HandlerFunc {
 		}
 
 		path := c.Request.URL.Path
+		if c.Request.Method == http.MethodPost {
+			switch path {
+			case "/api/enrollment/v1/bootstrap", "/api/enrollment/v1/redeem", "/api/enrollment/v1/recover/challenge", "/api/enrollment/v1/recover/complete":
+				c.Next()
+				return
+			}
+		}
 
 		// 公开路径直接放行
 		for _, p := range publicPaths {

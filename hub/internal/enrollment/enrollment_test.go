@@ -403,3 +403,26 @@ func TestLostResponseRecoveryChallengeReplayAndKeySwapDefense(t *testing.T) {
 	_ = x509.CertificateRequest{}
 	_ = pkix.Name{}
 }
+
+func TestEnrollmentRejectedAuditRetentionPreservesLifecycle(t *testing.T) {
+	now := time.Now().UTC()
+	db, _, svc := setupTestEnrollment(t, now)
+	rows := make([]EnrollmentAuditEvent, 10010)
+	for i := range rows {
+		rows[i] = EnrollmentAuditEvent{AuditRef: fmt.Sprintf("rejected-%d", i), EventType: "enrollment.bootstrap", Outcome: "rejected", CreatedAt: now.Add(-time.Hour)}
+	}
+	if err := db.CreateInBatches(rows, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	keep := EnrollmentAuditEvent{AuditRef: "successful-lifecycle", EventType: "enrollment.redeem", Outcome: "ok", CreatedAt: now.Add(-365 * 24 * time.Hour)}
+	if err := db.Create(&keep).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.recordAudit(context.Background(), "", "", "agent", "enrollment.bootstrap", "rejected", "invalid token format", "192.0.2.1", now)
+	var rejected, successful int64
+	db.Model(&EnrollmentAuditEvent{}).Where("outcome = ?", "rejected").Count(&rejected)
+	db.Model(&EnrollmentAuditEvent{}).Where("id = ?", keep.ID).Count(&successful)
+	if rejected > 10000 || successful != 1 {
+		t.Fatalf("retention mismatch rejected=%d lifecycle=%d", rejected, successful)
+	}
+}

@@ -15,7 +15,7 @@ https://{$PIEROPS_PUBLIC_HOST}:25774 {
 	# /api/clients/* = Agent report, v2 RPC, file transfer and terminal relay;
 	# all require the node token in Hub. /api/clients itself (the browser node
 	# list socket) is not matched and stays gated.
-	@browser not path /api/clients/*
+	@browser not path /api/clients/* /api/enrollment/v1/bootstrap /api/enrollment/v1/redeem /api/enrollment/v1/recover/challenge /api/enrollment/v1/recover/complete
 	basic_auth @browser {
 		{$PIEROPS_GATE_USER} {$PIEROPS_GATE_HASH}
 	}

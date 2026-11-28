@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,6 +25,7 @@ import (
 	logger "github.com/komari-monitor/komari/utils/log"
 	"github.com/komari-monitor/komari/utils/notifier"
 	"github.com/komari-monitor/komari/web/api"
+	enrollweb "github.com/komari-monitor/komari/web/enrollment"
 	"github.com/komari-monitor/komari/web/oauth"
 	recoveryweb "github.com/komari-monitor/komari/web/recovery"
 	"github.com/komari-monitor/komari/web/router"
@@ -80,6 +82,9 @@ func (a *App) registerReloadHandlers(cors *security.CorsController) {
 // BuildRouter constructs the normal application router and starts reloads.
 func (a *App) BuildRouter() error {
 	r := gin.New()
+	if err := configureTrustedProxies(r); err != nil {
+		return err
+	}
 	r.Use(logger.GinLogger(), logger.GinRecovery())
 	cors := security.NewCorsController(a.settings.CorsOriginCheckEnabled, a.settings.CorsAllowedOrigins)
 	r.Use(cors.Middleware(), api.IdentityMiddleware(), api.PrivateSiteMiddleware(), noStoreAPIResponses())
@@ -111,13 +116,23 @@ func (a *App) Run() error {
 	// head/body fragments are embedded into every text/html page.
 	a.server = &http.Server{
 		Addr:              a.listenAddr,
-		Handler:           plugin.HTMLInjectHandler(plugin.WrapHandler(a.engine)),
+		Handler:           enrollweb.ProtectIngress(plugin.HTMLInjectHandler(plugin.WrapHandler(a.engine))),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	limit, err := connectionLimit()
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", a.listenAddr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	limited := boundListener(listener, limit)
+	defer limited.Close()
 	serverErr := make(chan error, 1)
 	logger.Infof("server", "Starting server on %s ...", a.listenAddr)
 	go func() {
-		if err := a.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := a.server.Serve(limited); err != nil && err != http.ErrServerClosed {
 			serverErr <- err
 		}
 	}()
