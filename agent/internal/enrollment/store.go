@@ -234,70 +234,84 @@ func (s *identityStore) step(name string) error {
 	}
 	return nil
 }
-func (s *identityStore) activate(res *enrollResponse, p *pendingState, key ed25519.PrivateKey, metadata *PersistedIdentity) error {
+func (s *identityStore) stage(res *enrollResponse, p *pendingState, key ed25519.PrivateKey, metadata *PersistedIdentity) (string, error) {
 	id, err := randomHex(16)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if info, e := s.root.Lstat("generations"); e == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0) {
-		return errors.New("invalid generations directory")
+		return "", errors.New("invalid generations directory")
 	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
+		return "", e
 	}
 	if err = s.root.Mkdir("generations", 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return "", err
 	}
 	dir := filepath.Join("generations", id)
 	if err = s.root.Mkdir(dir, 0700); err != nil {
-		return err
+		return "", err
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return err
+		return "", err
 	}
 	meta, err := json.Marshal(metadata)
 	if err != nil {
-		return err
+		return "", err
 	}
 	manifest := identityManifest{Version: 1, Files: map[string]string{}}
 	files := map[string][]byte{"node.key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), "certificate.crt": []byte(res.CertificatePEM), "chain.crt": []byte(res.ChainPEM), "client-ca-roots.crt": []byte(p.ClientCARootsPEM), "identity.json": meta}
 	if err = s.step("created"); err != nil {
-		return err
+		return "", err
 	}
 	for _, name := range []string{"node.key", "certificate.crt", "chain.crt", "client-ca-roots.crt", "identity.json"} {
 		data := files[name]
 		if err = s.write(filepath.Join(dir, name), data); err != nil {
-			return err
+			return "", err
 		}
 		sum := sha256.Sum256(data)
 		manifest.Files[name] = hex.EncodeToString(sum[:])
 		if err = s.step(name); err != nil {
-			return err
+			return "", err
 		}
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err = s.write(filepath.Join(dir, "generation.json"), raw); err != nil {
-		return err
+		return "", err
 	}
 	if err = s.syncDir(dir); err != nil {
-		return err
+		return "", err
 	}
 	if err = s.syncDir("generations"); err != nil {
-		return err
+		return "", err
 	}
 	if _, _, _, err = s.loadGeneration(id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *identityStore) activate(res *enrollResponse, p *pendingState, key ed25519.PrivateKey, metadata *PersistedIdentity) error {
+	id, err := s.stage(res, p, key, metadata)
+	if err != nil {
 		return err
 	}
-	if err = s.write("identity-layout-v1", []byte("1\n")); err != nil {
+	return s.commitGeneration(id)
+}
+func (s *identityStore) commitGeneration(id string) error {
+	if _, _, _, err := s.loadGeneration(id); err != nil {
 		return err
 	}
-	if err = s.step("before-pointer"); err != nil {
+	if err := s.write("identity-layout-v1", []byte("1\n")); err != nil {
 		return err
 	}
-	if err = s.write("active_generation", []byte(id+"\n")); err != nil {
+	if err := s.step("before-pointer"); err != nil {
+		return err
+	}
+	if err := s.write("active_generation", []byte(id+"\n")); err != nil {
 		return err
 	}
 	return s.step("after-pointer")

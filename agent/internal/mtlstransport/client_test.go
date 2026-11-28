@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,11 +99,61 @@ func TestVerifiedTransportForHTTPAndWSS(t *testing.T) {
 	clientPool := x509.NewCertPool()
 	clientPool.AddCert(root)
 	var requests atomic.Int32
+	var rejectConfirm atomic.Bool
+	var dropRenewal atomic.Bool
+	dropRenewal.Store(true)
+	var renewalLock sync.Mutex
+	var renewalRequest enrollment.RenewalRequest
+	var renewalResult *enrollment.CertificateResult
+	muxRenewal := func(w http.ResponseWriter, r *http.Request) {
+		renewalLock.Lock()
+		defer renewalLock.Unlock()
+		var req enrollment.RenewalRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if renewalResult == nil {
+			renewalRequest = req
+			block, _ := pem.Decode([]byte(req.CSRPEM))
+			csr, e := x509.ParseCertificateRequest(block.Bytes)
+			if e != nil || csr.CheckSignature() != nil {
+				w.WriteHeader(400)
+				return
+			}
+			template := *leafTemplate
+			template.SerialNumber = new(big.Int).Add(serial, big.NewInt(1))
+			template.URIs = csr.URIs
+			der, e := x509.CreateCertificate(rand.Reader, &template, issuer, csr.PublicKey, issuerKey)
+			if e != nil {
+				t.Error(e)
+				w.WriteHeader(500)
+				return
+			}
+			leafPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+			renewalResult = &enrollment.CertificateResult{GrantID: "renewal:" + req.RequestID, NodeUUID: metadata.NodeUUID, TrustDomain: metadata.TrustDomain, SerialNumber: fmt.Sprintf("%032x", template.SerialNumber), IssuingCAID: issuerID, NotBefore: template.NotBefore, NotAfter: template.NotAfter, CertificatePEM: leafPEM, ChainPEM: leafPEM + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuerDER})), HubPublicKey: metadata.HubPublicKey, HubKeyID: metadata.HubKeyID}
+		} else if req != renewalRequest {
+			t.Error("restart changed renewal request or CSR")
+			w.WriteHeader(409)
+			return
+		}
+		if dropRenewal.Swap(false) {
+			w.WriteHeader(502)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": renewalResult})
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/agent/identity/confirm", func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]string{"node_uuid": metadata.NodeUUID, "serial_number": metadata.SerialNumber, "auth_mode": "mtls_only"}})
+		if rejectConfirm.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]string{"node_uuid": metadata.NodeUUID, "serial_number": fmt.Sprintf("%032x", r.TLS.PeerCertificates[0].SerialNumber), "auth_mode": "mtls_only"}})
 	})
+	mux.HandleFunc("/api/agent/identity/renew", muxRenewal)
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		upgrader := websocket.Upgrader{}
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -190,6 +241,51 @@ func TestVerifiedTransportForHTTPAndWSS(t *testing.T) {
 	if requests.Load() != 1 {
 		t.Fatal("rejected requests reached Hub confirmation handler")
 	}
+	t.Run("rotation-response-loss-and-Agent-restart", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "identity")
+		persistTransportFixture(t, dir, metadata, pair, clientRoots)
+		active := newClient(server.URL, dir, roots, metadata, pair, clientRoots, dial)
+		defer active.Close()
+		if active.Renew(context.Background()) == nil {
+			t.Fatal("lost renewal response treated as success")
+		}
+		if active.Metadata().SerialNumber != metadata.SerialNumber {
+			t.Fatal("lost response activated unknown certificate")
+		}
+		active.Close()
+		active, e := New(Options{Endpoint: server.URL, StateDir: dir, DialContext: dial, ServerCA: writeServerRoot(t, serverRoot)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer active.Close()
+		rejectConfirm.Store(true)
+		if active.Renew(context.Background()) == nil {
+			t.Fatal("unconfirmed new connection activated")
+		}
+		if active.Metadata().SerialNumber != metadata.SerialNumber {
+			t.Fatal("confirmation failure changed active identity")
+		}
+		active.Close()
+		active, e = New(Options{Endpoint: server.URL, StateDir: dir, DialContext: dial, ServerCA: writeServerRoot(t, serverRoot)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer active.Close()
+		rejectConfirm.Store(false)
+		if e = active.ResumeRotation(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+		if e = active.Confirm(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+		stored, pair, roots, e := enrollment.LoadIdentity(dir)
+		if e != nil || stored.SerialNumber == metadata.SerialNumber || pair.PrivateKey.(ed25519.PrivateKey).Equal(nodeKey) {
+			t.Fatal("rotation failed to persist a new key/certificate", e)
+		}
+		if e = enrollment.ValidateIdentity(stored, pair, roots, time.Now().UTC()); e != nil {
+			t.Fatal(e)
+		}
+	})
 
 }
 
@@ -214,5 +310,46 @@ func TestServerCAFileBoundary(t *testing.T) {
 	}
 	if _, err := readServerCA(path); err == nil {
 		t.Fatal("world-writable Server CA trusted")
+	}
+}
+
+func writeServerRoot(t *testing.T, root *x509.Certificate) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "server-ca.crt")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Writes the public documented generation layout solely for dynamic test keys.
+func persistTransportFixture(t *testing.T, dir string, meta *enrollment.PersistedIdentity, pair tls.Certificate, roots []byte) {
+	t.Helper()
+	id := "0123456789abcdef0123456789abcdef"
+	path := filepath.Join(dir, "generations", id)
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	rawMeta, _ := json.Marshal(meta)
+	leaf := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
+	chain := append(append([]byte(nil), leaf...), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[1]})...)
+	files := map[string][]byte{"node.key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), "certificate.crt": leaf, "chain.crt": chain, "client-ca-roots.crt": roots, "identity.json": rawMeta}
+	hashes := map[string]string{}
+	for name, raw := range files {
+		sum := sha256.Sum256(raw)
+		hashes[name] = hex.EncodeToString(sum[:])
+		if err := os.WriteFile(filepath.Join(path, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest, _ := json.Marshal(map[string]any{"version": 1, "sha256": hashes})
+	if err := os.WriteFile(filepath.Join(path, "generation.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string]string{"active_generation": id + "\n", "identity-layout-v1": "1\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

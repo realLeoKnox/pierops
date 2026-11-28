@@ -874,3 +874,12 @@
 - 验证：`go test -race ./internal/machine -count=1` 通过，覆盖并发幂等、跨节点 CSR、过早请求、审计失败回滚、真实证书链、新旧重叠、SQLite 恢复及不延长截止时间、持久撤销。此前 `go test ./internal/machine ./web/machine` 通过；新增 renewal 路由随后随传输集成回归。
 - 未完成：Agent 自动轮换、退役私钥清理、管理界面和最终阶段 CI 尚未完成；没有生产部署或安全认证结论。
 - 对应提交：本次提交。
+
+### 063 — 2026-11-29 — P10.4 Agent 自动续期、候选 Generation 与密钥退役（Codex）
+
+- 目标：正式 Agent 在同一可信 TLS Transport 上自动轮换证书和本地 Ed25519 私钥，网络/落盘故障可恢复。
+- 模块：Agent `internal/enrollment/rotation.go`、不可变身份存储、`internal/mtlstransport`、启动与续期 worker。
+- 决定：在生命周期 45%–55% 的稳定随机序列号派生时间点续期；密码学随机退避、近到期缩短重试；私有 checkpoint 保存同一请求、CSR、新密钥和验证后的响应。完整候选 Generation 写盘并验证后才用新证书确认，随后原子切换活动指针；所有旧 HTTP/WSS 连接关闭并重新认证，禁止认证降级或自动改动 Hub 票据公钥。旧 Generation 的私钥在六分钟后删除，活动私钥有独立保护。旧证书过期只允许恢复已经完整验证并持久化的有效新证书，不允许借过期身份重新签发。
+- 验证：`go test -race ./internal/enrollment ./internal/mtlstransport ./server` 通过。覆盖本地各写盘阶段故障、指针切换前后重启、旧私钥有界保留/删除、真实 TLS 1.3 续期响应丢失、同一请求恢复、新连接确认失败保留旧身份、重新创建 Agent transport 后恢复并验证新私钥和证书。
+- 未完成：Identity Center、完整 Hub/Agent 自动续期进程联调和最终 Linux CI 待完成；临时测试身份均动态生成，未接触正式 VPS。
+- 对应提交：本次提交。

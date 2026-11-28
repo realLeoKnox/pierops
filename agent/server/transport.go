@@ -74,6 +74,9 @@ func ConfirmHubIdentity(ctx context.Context) error {
 	if client == nil {
 		return errors.New("mTLS transport is not initialized")
 	}
+	if err := client.ResumeRotation(ctx); err != nil {
+		return err
+	}
 	return client.Confirm(ctx)
 }
 
@@ -140,4 +143,13 @@ func ValidateIdentityFileRoots(roots []string) error {
 		}
 	}
 	return nil
+}
+
+func RunIdentityRenewal(ctx context.Context, onFailure func(error)) {
+	if flags.AuthMode != "mtls" {
+		return
+	}
+	if client := currentHubTransport(); client != nil {
+		client.RunRenewal(ctx, onFailure)
+	}
 }

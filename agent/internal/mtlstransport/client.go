@@ -35,6 +35,9 @@ type Client struct {
 	certificate tls.Certificate
 	clientRoots []byte
 	transport   *http.Transport
+	rotationMu  sync.Mutex
+	connections map[*trackedConnection]struct{}
+	closed      bool
 }
 
 func New(options Options) (*Client, error) {
@@ -47,7 +50,19 @@ func New(options Options) (*Client, error) {
 		return nil, err
 	}
 	if err = enrollment.ValidateIdentity(metadata, pair, clientRoots, time.Now().UTC()); err != nil {
-		return nil, err
+		rotation, e := enrollment.OpenRotation(options.StateDir, endpoint, false, time.Now().UTC())
+		if e != nil || rotation == nil {
+			return nil, err
+		}
+		if !rotation.HasResponse() {
+			rotation.Close()
+			return nil, err
+		}
+		metadata, pair, clientRoots, e = rotation.Candidate(time.Now().UTC())
+		rotation.Close()
+		if e != nil {
+			return nil, e
+		}
 	}
 	var roots *x509.CertPool
 	if options.ServerCA != "" {
@@ -69,10 +84,11 @@ func New(options Options) (*Client, error) {
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
-	return newClient(endpoint, options.StateDir, roots, metadata, pair, clientRoots, dial), nil
+	client := newClient(endpoint, options.StateDir, roots, metadata, pair, clientRoots, dial)
+	return client, nil
 }
 func newClient(endpoint, stateDir string, roots *x509.CertPool, metadata *enrollment.PersistedIdentity, pair tls.Certificate, clientRoots []byte, dial func(context.Context, string, string) (net.Conn, error)) *Client {
-	client := &Client{endpoint: endpoint, stateDir: stateDir, roots: roots, dial: dial, metadata: metadata, certificate: pair, clientRoots: clientRoots}
+	client := &Client{endpoint: endpoint, stateDir: stateDir, roots: roots, dial: dial, metadata: metadata, certificate: pair, clientRoots: clientRoots, connections: make(map[*trackedConnection]struct{})}
 	client.transport = &http.Transport{DialContext: dial, DialTLSContext: client.dialTLS, ForceAttemptHTTP2: false, MaxIdleConns: 16, MaxIdleConnsPerHost: 16, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
 	return client
 }
@@ -84,7 +100,37 @@ func (c *Client) Metadata() enrollment.PersistedIdentity {
 }
 func (c *Client) Endpoint() string       { return c.endpoint }
 func (c *Client) URL(path string) string { return c.endpoint + path }
-func (c *Client) Close()                 { c.transport.CloseIdleConnections() }
+func (c *Client) Close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.closeConnections()
+}
+func (c *Client) closeConnections() {
+	c.transport.CloseIdleConnections()
+	c.mu.RLock()
+	connections := make([]*trackedConnection, 0, len(c.connections))
+	for conn := range c.connections {
+		connections = append(connections, conn)
+	}
+	c.mu.RUnlock()
+	for _, conn := range connections {
+		_ = conn.Close()
+	}
+}
+
+type trackedConnection struct {
+	net.Conn
+	client *Client
+	once   sync.Once
+}
+
+func (t *trackedConnection) Close() error {
+	err := t.Conn.Close()
+	t.once.Do(func() { t.client.mu.Lock(); delete(t.client.connections, t); t.client.mu.Unlock() })
+	return err
+}
+
 func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
 	endpoint, _ := url.Parse(c.endpoint)
 	expectedAddress := endpoint.Host
@@ -95,6 +141,7 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 		return nil, errors.New("TLS destination does not match configured Hub")
 	}
 	requestedClientCert := false
+	usedSerial := ""
 	config := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, RootCAs: c.roots, ServerName: endpoint.Hostname(), SessionTicketsDisabled: true, NextProtos: []string{"http/1.1"}}
 	config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		requestedClientCert = true
@@ -103,6 +150,7 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 		if c.certificate.Leaf == nil || time.Now().Before(c.certificate.Leaf.NotBefore) || !time.Now().Before(c.certificate.Leaf.NotAfter) {
 			return nil, errors.New("node certificate is outside its validity window")
 		}
+		usedSerial = c.metadata.SerialNumber
 		pair := c.certificate
 		return &pair, nil
 	}
@@ -159,7 +207,16 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 			}
 		}
 	}
-	return secure, nil
+	c.mu.Lock()
+	if c.closed || usedSerial != c.metadata.SerialNumber {
+		c.mu.Unlock()
+		_ = secure.Close()
+		return nil, errors.New("identity transport is closed")
+	}
+	tracked := &trackedConnection{Conn: secure, client: c}
+	c.connections[tracked] = struct{}{}
+	c.mu.Unlock()
+	return tracked, nil
 }
 
 type originTransport struct{ client *Client }

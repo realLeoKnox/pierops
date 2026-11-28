@@ -100,6 +100,7 @@ var RootCmd = &cobra.Command{
 		if confirmationErr != nil {
 			return fmt.Errorf("confirm machine identity: %w", confirmationErr)
 		}
+		go server.RunIdentityRenewal(stopCtx, func(err error) { log.Print(err) })
 		stopWarning := startSecurityWarning(stopCtx)
 		defer stopWarning()
 		shutdown := newShutdownCoordinator(stopWarning, netstatic.Stop, os.Exit)

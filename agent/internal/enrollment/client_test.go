@@ -282,6 +282,7 @@ func TestAgentEnrollmentVerifiedHTTPSBreakpointRecoveryAndKeyMismatch(t *testing
 	if err := verifyIssuedCertificate(good, pin, priv.Public().(ed25519.PublicKey), now); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("renewal-generation-recovery", func(t *testing.T) { testRotationRecovery(t, id, good, pin, priv, issCert, issPriv, now) })
 	for _, field := range []string{"uuid", "domain", "grant", "serial", "issuer", "time", "ticket-id", "ticket-key", "roots", "csr"} {
 		t.Run(field, func(t *testing.T) {
 			bad := *good
