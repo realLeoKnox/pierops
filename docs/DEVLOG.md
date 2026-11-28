@@ -381,3 +381,13 @@
     - `/api/admin/audit/ui` 终端录制回放正常捕获并回放完整 Web 终端输出（`id; uname -a` 与 `uid=1000(pierops-exec)` 结果）。
     - `/api/admin/ops/ui` 节点概览已正常展示，角色与受限动作卡片待本次修复重建 Hub 后复验。
 - **对应提交：** 本次提交；前序 `eaed3e6`。
+
+## 2026-11-28 · 029 · P5（原 M4）Debian 13 实机验收完成
+
+- **目标：** 复验 028 修复后 `/api/admin/ops/ui` 在 owner 与受限 `viewer` 账户下的表现，正式闭环 P5 实机验收。
+- **改动：** 更新 `docs/ROADMAP.md` 当前进度（标记 P5 实机验收完成，进入 P6 受控写操作）；追加本条开发日志。无业务代码改动。
+- **验证（Debian 13 x86_64，提交 `661e9d6`）：**
+  - `owner` 账户访问 `/api/admin/ops/ui`：顶部显示 `owner` 身份与完整导航（Docker 只读、授权管理、审计与回放），节点概览、`/srv/pierops-p1` 文件浏览与远程命令卡片均正常展示。
+  - 新建受限 `viewer` 账户（仅授 `node.read`、`file.read`、`docker.read`）在无痕窗口访问 `/api/admin/ops/ui`：顶部仅显示 `viewer` 身份与“Docker 只读”入口，隐藏管理与命令执行卡片；`/srv/pierops-p1` 目录列表正常展示；跳转 `/api/admin/docker/ui` 可只读查看容器、详情（无环境变量）、stats 与有限日志。
+- **边界：** 备份恢复演练文档已提供在 `docs/OPERATIONS.md`，尚未在独立测试卷实际执行一次停服恢复演练（可按需在后续交付前演练）。
+- **对应提交：** 本次提交；前序 `661e9d6`。
