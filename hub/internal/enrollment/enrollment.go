@@ -765,8 +765,12 @@ func (s *Service) CompleteRecovery(ctx context.Context, req RecoverCompleteReque
 			return ErrRecoveryRejected
 		}
 
-		issuingPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.pki.Authority().IssuingCertificate().Raw})
-		chainPEM := certRec.CertificatePEM + string(issuingPEM)
+		material, _, verifyErr := s.pki.RegisteredCertificateMaterialTx(tx, grant.NodeUUID, grant.IssuedCertificateSerial, now)
+		if verifyErr != nil {
+			failReason = "registered certificate, live issuer, or revocation integrity rejected"
+			return ErrRecoveryRejected
+		}
+		chainPEM := string(material.ChainPEM)
 
 		if err := tx.Create(&EnrollmentAuditEvent{
 			AuditRef:  "recover-" + challengeID,

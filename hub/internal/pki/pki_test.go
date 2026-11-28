@@ -1046,6 +1046,10 @@ func TestP102CloseoutRevocationAntiRollbackBindingAndSlotLifecycle(t *testing.T)
 	}
 
 	// 3. Transactional CA slot switching: bad activation MUST NOT corrupt active slot v1!
+	beforeFailCfg, beforeErr := ResolvePKIDirConfig(pkiDir, DefaultTrustDomain)
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
+	}
 	badSlot, err := InitIssuingSlot(pkiDir, "bad-slot", "Bad Slot")
 	if err != nil {
 		t.Fatal(err)
@@ -1058,7 +1062,7 @@ func TestP102CloseoutRevocationAntiRollbackBindingAndSlotLifecycle(t *testing.T)
 	}
 	// Active slot must still be 2026-11-v1 and authV1 certs still verify!
 	afterFailCfg, err := ResolvePKIDirConfig(pkiDir, DefaultTrustDomain)
-	if err != nil || !strings.Contains(afterFailCfg.IssuingCertPath, "2026-11-v1") {
+	if err != nil || (afterFailCfg.Generation != beforeFailCfg.Generation || afterFailCfg.IssuingKeyPath != beforeFailCfg.IssuingKeyPath || afterFailCfg.IssuingCertPath != beforeFailCfg.IssuingCertPath) {
 		t.Fatalf("active slot corrupted after failed activation: %+v (%v)", afterFailCfg, err)
 	}
 	if _, err := authV1.VerifyClientCertificatePEM(certB.ChainPEM, now.Add(9*time.Minute)); err != nil {
@@ -1189,7 +1193,11 @@ func TestUnconfiguredPKIDisabledAndCLIToolEndToEnd(t *testing.T) {
 		"--cert", signedIssuingPath,
 		"--root-cert", filepath.Join(offlineRootDir, "root.crt"),
 	)
-	inspectOut := runCLI("inspect", "--cert", filepath.Join(onlinePKIDir, "client-ca-bundle.crt"))
+	activeCfg, cfgErr := ResolvePKIDirConfig(onlinePKIDir, DefaultTrustDomain)
+	if cfgErr != nil {
+		t.Fatal(cfgErr)
+	}
+	inspectOut := runCLI("inspect", "--cert", activeCfg.ClientCABundlePath)
 	if !strings.Contains(inspectOut, `"count": 2`) {
 		t.Fatalf("expected 2 certificates in active client-ca-bundle.crt, got:\n%s", inspectOut)
 	}

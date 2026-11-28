@@ -230,13 +230,18 @@ func cmdActivateIssuing(args []string) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := pki.ResolvePKIDirConfig(*pkiDir, "")
+	if err != nil {
+		return err
+	}
 	return writeJSON(map[string]any{
+		"generation":    cfg.Generation,
 		"status":        "ok",
 		"active_slot":   info.Slot,
 		"ca_id":         info.CAID,
 		"serial_number": info.SerialNumber,
 		"cert_path":     info.CertPath,
-		"bundle_path":   filepath.Join(*pkiDir, "client-ca-bundle.crt"),
+		"bundle_path":   cfg.ClientCABundlePath,
 		"not_before":    info.NotBefore.Format(time.RFC3339),
 		"not_after":     info.NotAfter.Format(time.RFC3339),
 	})

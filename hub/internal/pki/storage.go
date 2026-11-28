@@ -155,6 +155,11 @@ func InitIssuingSlot(pkiDir, slot, commonName string) (*SlotInfo, error) {
 func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byte, now time.Time) (*SlotInfo, error) {
 	slotActivationMu.Lock()
 	defer slotActivationMu.Unlock()
+	unlock, lockErr := lockPKIDirectory(pkiDir)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
 
 	slot = strings.TrimSpace(slot)
 	if !validSlotNameRe.MatchString(slot) {
@@ -198,8 +203,7 @@ func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byt
 	caID := AuthorityID(signedCert)
 	certFP := CertDERFingerprint(signedCert)
 
-	regPath := filepath.Join(pkiDir, "issuer-registry.json")
-	reg, regErr := loadIssuerRegistry(regPath)
+	reg, regErr := loadDirectoryRegistry(pkiDir)
 	if regErr != nil {
 		if !errors.Is(regErr, os.ErrNotExist) {
 			return nil, regErr
@@ -282,21 +286,9 @@ func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byt
 		return nil, fmt.Errorf("slot %q failed pre-activation validation: %w", slot, err)
 	}
 
-	// Commit phase: update root bundle, registry, active bundle, and atomic active_slot pointer.
-	rootBundlePath := filepath.Join(rootsDir, "root-bundle.crt")
-	if err := WritePublicFileAtomic(rootBundlePath, rootBundlePEM, true); err != nil {
+	// Publish exactly one immutable trust generation, then one atomic pointer.
+	if _, err := publishGeneration(pkiDir, candidateReg, rootBundlePEM, overlapBundle, signedCertPEM, now, nil); err != nil {
 		return nil, err
-	}
-	if err := saveIssuerRegistry(regPath, candidateReg); err != nil {
-		return nil, err
-	}
-	bundlePath := filepath.Join(pkiDir, "client-ca-bundle.crt")
-	if err := WritePublicFileAtomic(bundlePath, overlapBundle, true); err != nil {
-		return nil, err
-	}
-	activePtrPath := filepath.Join(pkiDir, "active_slot")
-	if err := WriteFileAtomic0600(activePtrPath, []byte(slot+"\n")); err != nil {
-		return nil, fmt.Errorf("switch active_slot pointer: %w", err)
 	}
 
 	return &SlotInfo{
@@ -330,6 +322,11 @@ func RevokeIssuingSlot(pkiDir, slot, reason string, now time.Time) error {
 func transitionIssuingSlot(pkiDir, slot, targetStatus, reason string, now time.Time) error {
 	slotActivationMu.Lock()
 	defer slotActivationMu.Unlock()
+	unlock, lockErr := lockPKIDirectory(pkiDir)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 
 	slot = strings.TrimSpace(slot)
 	if !validSlotNameRe.MatchString(slot) {
@@ -340,8 +337,14 @@ func transitionIssuingSlot(pkiDir, slot, targetStatus, reason string, now time.T
 	} else {
 		now = now.UTC()
 	}
-	regPath := filepath.Join(pkiDir, "issuer-registry.json")
-	reg, err := loadIssuerRegistry(regPath)
+	current, err := readGeneration(pkiDir)
+	if errors.Is(err, os.ErrNotExist) {
+		current, err = migrateLegacyGeneration(pkiDir, now)
+	}
+	if err != nil {
+		return err
+	}
+	reg, err := loadDirectoryRegistry(pkiDir)
 	if err != nil {
 		return err
 	}
@@ -380,21 +383,9 @@ func transitionIssuingSlot(pkiDir, slot, targetStatus, reason string, now time.T
 		}
 	}
 
-	if err := saveIssuerRegistry(regPath, reg); err != nil {
-		return err
-	}
+	rootPEM := current.root
+	activeCertPEM := current.issuer
 
-	// Rebuild `client-ca-bundle.crt` excluding retired/revoked issuers.
-	rootBundlePath := filepath.Join(pkiDir, "roots", "root-bundle.crt")
-	rootPEM, err := readRegularFileNoSymlink(rootBundlePath)
-	if err != nil {
-		return err
-	}
-	activeCertPath := filepath.Join(pkiDir, "issuers", reg.ActiveSlot, "issuing.crt")
-	activeCertPEM, err := readRegularFileNoSymlink(activeCertPath)
-	if err != nil {
-		return err
-	}
 	var activeForBundle []byte
 	if activeRec, ok := reg.Issuers[reg.ActiveSlot]; ok && activeRec.Status == IssuingStatusActive {
 		activeForBundle = activeCertPEM
@@ -403,7 +394,8 @@ func transitionIssuingSlot(pkiDir, slot, targetStatus, reason string, now time.T
 	if err != nil {
 		return err
 	}
-	return WritePublicFileAtomic(filepath.Join(pkiDir, "client-ca-bundle.crt"), newBundle, true)
+	_, err = publishGeneration(pkiDir, reg, rootPEM, newBundle, activeCertPEM, now, nil)
+	return err
 }
 
 // ResolvePKIDirConfig resolves a versioned `<pkiDir>` (containing `active_slot`)
@@ -413,23 +405,24 @@ func ResolvePKIDirConfig(pkiDir, trustDomain string) (AuthorityConfig, error) {
 	if pkiDir == "" {
 		return AuthorityConfig{}, fmt.Errorf("%w: empty pki directory", ErrInvalidConfig)
 	}
-	rawSlot, err := readRegularFileNoSymlink(filepath.Join(pkiDir, "active_slot"))
+	generation, err := readGeneration(pkiDir)
+	if errors.Is(err, os.ErrNotExist) {
+		slotActivationMu.Lock()
+		defer slotActivationMu.Unlock()
+		unlock, lockErr := lockPKIDirectory(pkiDir)
+		if lockErr != nil {
+			return AuthorityConfig{}, lockErr
+		}
+		defer unlock()
+		generation, err = readGeneration(pkiDir)
+		if errors.Is(err, os.ErrNotExist) {
+			generation, err = migrateLegacyGeneration(pkiDir, time.Now().UTC())
+		}
+	}
 	if err != nil {
-		return AuthorityConfig{}, fmt.Errorf("read active_slot in %s: %w", pkiDir, err)
+		return AuthorityConfig{}, err
 	}
-	slot := strings.TrimSpace(string(rawSlot))
-	if !validSlotNameRe.MatchString(slot) {
-		return AuthorityConfig{}, fmt.Errorf("%w: invalid active_slot %q", ErrInvalidConfig, slot)
-	}
-	slotDir := filepath.Join(pkiDir, "issuers", slot)
-	return AuthorityConfig{
-		TrustDomain:          trustDomain,
-		IssuingCertPath:      filepath.Join(slotDir, "issuing.crt"),
-		IssuingKeyPath:       filepath.Join(slotDir, "issuing.key"),
-		ClientCABundlePath:   filepath.Join(pkiDir, "client-ca-bundle.crt"),
-		IssuerRegistryPath:   filepath.Join(pkiDir, "issuer-registry.json"),
-		RevocationLedgerPath: filepath.Join(pkiDir, "revocation-ledger.json"),
-	}, nil
+	return generation.config(pkiDir, trustDomain), nil
 }
 
 func cloneRegistry(reg *IssuerRegistry) *IssuerRegistry {
@@ -489,10 +482,9 @@ func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, 
 		sort.Strings(names)
 		for _, name := range names {
 			if reg != nil {
-				if rec, ok := reg.Issuers[name]; ok {
-					if rec.Status == IssuingStatusRetired || rec.Status == IssuingStatusRevoked {
-						continue
-					}
+				rec, ok := reg.Issuers[name]
+				if !ok || (rec.Status != IssuingStatusActive && rec.Status != IssuingStatusOverlap) {
+					continue
 				}
 			}
 			prevPath := filepath.Join(pkiDir, "issuers", name, "issuing.crt")

@@ -106,16 +106,17 @@ make pki-tool
   --root-cert ./root.crt
 ```
 
-`activate-issuing` 在切换 `active_slot` 指针前会自动完成：
+`activate-issuing` 在切换 `active_generation` 指针前会自动完成：
 1. 校验 `issuing.key` 权限为 `0600`、无符号链接、且公钥与 `issuing.crt` 完全一致；
-2. 合成包含 `root.crt`、当前新 Issuing CA 以及所有尚未过期的历史槽位 Issuing CA 的 `client-ca-bundle.crt`；
+2. 合成包含 `root.crt`、当前新 Issuing CA 以及 active/overlap 且尚未过期的历史槽位 Issuing CA 的 `client-ca-bundle.crt`；
 3. 调用 `LoadIssuingAuthority` 完成完整三层信任链自检；
-4. 通过临时文件 `fsync` + 原子 `rename` + 目录 `fsync` 更新 `/etc/pierops/pki/active_slot`。
+4. 将完整信任配置写入新的不可变 Generation，逐文件及目录 fsync，再通过单一 `active_generation` 指针原子切换；进程间文件锁串行化激活、退役和撤销。
 
 ### 步骤 4：检查证书与启用 Hub PKI
 
 ```bash
-./bin/pierops-pki inspect --cert /etc/pierops/pki/client-ca-bundle.crt
+# 使用 activate-issuing JSON 输出的 bundle_path（当前 Generation 内）
+./bin/pierops-pki inspect --cert /etc/pierops/pki/generations/<generation>/client-ca-bundle.crt
 ```
 
 Hub 可通过目录模式（推荐）或显式三文件环境变量加载：
@@ -129,14 +130,18 @@ Hub 可通过目录模式（推荐）或显式三文件环境变量加载：
 
 ```text
 /etc/pierops/pki/                    (0700)
-├── active_slot                      (0600, 当前激活槽位名，如 2026-11-v1)
-├── issuer-registry.json             (0600, 槽位状态白名单：active / overlap / retired / revoked)
-├── revocation-ledger.json           (0600, 独立于 SQLite 的单调撤销账本，防快照回退)
-├── client-ca-bundle.crt             (0644, Root CA + 仅 active/overlap Issuing CA)
-├── bundles/                         (0700)
-│   └── 2026-11-v1.bundle.crt        (0644, 不可变版本化槽位信任束)
-├── roots/                           (0700)
-│   └── root-bundle.crt              (0644, 仅公开 Root CA 证书，严禁放 root.key)
+├── active_generation                (0600, 唯一活动 Generation 指针)
+├── generation-layout-v1             (0600, 防止缺失指针时降级旧布局)
+├── .generation.lock                 (0600, 跨进程激活排他锁)
+├── revocation-ledger.json           (0600, 独立于 Generation 与 SQLite)
+├── generations/                    (0700)
+│   └── <generation>/               (0700, 不可变完整配置)
+│       ├── generation.json         (0600, 版本、槽位与文件 SHA-256)
+│       ├── active_slot             (0600)
+│       ├── issuer-registry.json    (0600, active/overlap/retired/revoked)
+│       ├── root-bundle.crt         (0600, 仅公开客户端身份根)
+│       ├── client-ca-bundle.crt    (0600, 仅允许的 CA 链)
+│       └── issuing.crt             (0600, 当前签发证书)
 └── issuers/                         (0700)
     ├── 2026-11-v1/                  (0700, 不可变槽位)
     │   ├── issuing.key              (0600, PKCS#8 Ed25519 私钥，禁止覆盖)
@@ -247,3 +252,13 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
 2. **P10.4（TLS 1.3 mTLS 接入）对接规范**：
    - 独立 mTLS 监听端点使用 `IssuingAuthority.ServerClientTLSConfig` 挂载 `ClientCAs`，并在握手或请求中间件层调用 `Service.VerifyRegisteredClientCertificate` 绑定经过验证的 `VerifiedIdentity.NodeUUID` 到连接上下文；
    - 旧静态 Agent Token 迁移期间必须对每个节点显式记录认证模式，防止已切换为 `mtls_required` 的节点回退使用旧静态 Token。
+
+## Generation 迁移和恢复边界（P10.3 安全收尾）
+
+目录模式首次解析旧布局时，在排他锁下读取、完整校验并复制旧信任配置到 Generation，再切换指针；原有槽位密钥、证书及旧平面文件不修改。后续运行只读取同一 Generation 的配置，不再读取旧平面 Registry/Bundle。私钥仍引用原不可变槽位，离线 Root 私钥不进入在线目录。
+
+发布前失败保留旧完整版本；单一指针完成切换后，即使调用方收到后续错误，新完整版本可能已经生效，应重新解析活动指针核实，不能自动回退。首次迁移若在布局标志已持久化、指针尚未提交时中断，会拒绝启动；须核实候选目录并经受控恢复提交完整指针，不能删除标志来绕过验证。未知或损坏指针、文件摘要不符均拒绝加载。旧 Generation 暂不自动清理。
+
+在线签发、验证和注册恢复重新选取活动完整版本；恢复从登记证书的实际 CA ID、完整 DER 指纹及签名定位原签发链，并在同一 SQLite 事务核验登记、状态与独立撤销账本。仅 active/overlap 的原 CA 可恢复，退役/撤销立即拒绝。客户端身份根只用于 ClientAuth，不能作为 Hub HTTPS ServerAuth 的自动信任源。
+
+显式三文件加载仍是兼容的静态配置模式，不具备目录 Generation 原子切换能力；不能据此宣称支持在线安全轮换。目录 Generation 不防止宿主 root/同 UID 攻击者同时回滚所有配置与独立账本；需保护宿主权限和独立备份。

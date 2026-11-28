@@ -225,6 +225,10 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 	if req.Now.IsZero() {
 		now = time.Now().UTC()
 	}
+	authority, err := s.authority.Current(now)
+	if err != nil {
+		return nil, err
+	}
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
 		actor = "internal"
@@ -238,14 +242,14 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 	if err != nil {
 		return nil, err
 	}
-	validatedCSR, err := ValidateNodeCSR(req.CSRPEM, s.authority.TrustDomain(), nodeID)
+	validatedCSR, err := ValidateNodeCSR(req.CSRPEM, authority.TrustDomain(), nodeID)
 	if err != nil {
 		return nil, err
 	}
 
 	// Refuse issuance if the external revocation ledger marks this node or issuing CA revoked.
-	if s.authority.revocationLedgerPath != "" {
-		ledger, lErr := loadRevocationLedger(s.authority.revocationLedgerPath)
+	if authority.revocationLedgerPath != "" {
+		ledger, lErr := loadRevocationLedger(authority.revocationLedgerPath)
 		if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
 			return nil, lErr
 		}
@@ -253,7 +257,7 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 			if _, rev := ledger.RevokedIdentities[nodeID]; rev {
 				return nil, ErrIdentityRevoked
 			}
-			if _, rev := ledger.RevokedIssuers[s.authority.IssuingCAID()]; rev {
+			if _, rev := ledger.RevokedIssuers[authority.IssuingCAID()]; rev {
 				return nil, ErrIssuerRevoked
 			}
 		}
@@ -265,7 +269,7 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 		return nil, findErr
 	}
 	if findErr == nil {
-		if existing.TrustDomain != s.authority.TrustDomain() {
+		if existing.TrustDomain != authority.TrustDomain() {
 			return nil, ErrIdentityConflict
 		}
 		if existing.Status != IdentityStatusActive || existing.RevokedAt != nil {
@@ -284,7 +288,7 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 		return nil, ErrCrossNodeKeyReuse
 	}
 
-	issued, iErr := s.authority.IssueNodeCertificate(IssueRequest{
+	issued, iErr := authority.issueNodeCertificateSnapshot(IssueRequest{
 		NodeUUID:  nodeID,
 		CSRPEM:    req.CSRPEM,
 		TTL:       req.TTL,
@@ -532,6 +536,20 @@ func (s *Service) RevokeNodeIdentity(ctx context.Context, nodeUUID, actor, reaso
 // `PublicKeyFingerprint`, `IssuingCAID`, `CertFingerprint`, `NotBefore`,
 // `NotAfter`, `KeyUsage`, `ExtKeyUsage`).
 func (s *Service) VerifyRegisteredClientCertificate(ctx context.Context, chainPEM []byte, now time.Time) (*VerifiedIdentity, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrDisabled
+	}
+	return s.VerifyRegisteredClientCertificateTx(s.db.WithContext(ctx), chainPEM, now)
+}
+
+// VerifyRegisteredClientCertificateTx uses the caller's existing transaction.
+// In particular recovery never waits for a second SQLite connection while
+// holding the sole connection in an issuance/recovery transaction.
+func (s *Service) VerifyRegisteredClientCertificateTx(tx *gorm.DB, chainPEM []byte, now time.Time) (*VerifiedIdentity, error) {
+	if tx == nil {
+		return nil, ErrInvalidConfig
+	}
+
 	if !s.Enabled() {
 		return nil, ErrDisabled
 	}
@@ -540,15 +558,30 @@ func (s *Service) VerifyRegisteredClientCertificate(ctx context.Context, chainPE
 	} else {
 		now = now.UTC()
 	}
-	verified, err := s.authority.VerifyClientCertificatePEM(chainPEM, now)
+	authority, err := s.authority.Current(now)
+	if err != nil {
+		return nil, err
+	}
+	return s.verifyRegisteredSnapshotTx(tx, authority, chainPEM, now)
+}
+func (s *Service) verifyRegisteredSnapshotTx(tx *gorm.DB, authority *IssuingAuthority, chainPEM []byte, now time.Time) (*VerifiedIdentity, error) {
+	certs, err := ParseCertificateBundlePEM(chainPEM)
+	if err != nil {
+		return nil, err
+	}
+	raw := make([][]byte, len(certs))
+	for i, cert := range certs {
+		raw[i] = cert.Raw
+	}
+	verified, err := authority.verifyClientCertificateChainSnapshot(raw, now)
 	if err != nil {
 		return nil, err
 	}
 
 	// Check external revocation ledger and DB rollback watermark FIRST.
 	var ledger *RevocationLedger
-	if s.authority.revocationLedgerPath != "" {
-		l, lErr := loadRevocationLedger(s.authority.revocationLedgerPath)
+	if authority.revocationLedgerPath != "" {
+		l, lErr := loadRevocationLedger(authority.revocationLedgerPath)
 		if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
 			return nil, lErr
 		}
@@ -566,23 +599,23 @@ func (s *Service) VerifyRegisteredClientCertificate(ctx context.Context, chainPE
 		}
 	}
 
-	dbSeq, wErr := readDBWatermark(s.db.WithContext(ctx))
+	dbSeq, wErr := readDBWatermark(tx)
 	if wErr != nil {
 		return nil, wErr
 	}
-	if s.authority.revocationLedgerPath != "" {
+	if authority.revocationLedgerPath != "" {
 		if dbSeq > 0 && ledger == nil {
 			// External ledger disappeared while SQLite records prior revocations.
 			return nil, fmt.Errorf("%w: external revocation ledger missing", ErrRevocationIntegrityLost)
 		}
-		if ledger != nil && ledger.LastSeq > dbSeq {
+		if ledger != nil && ledger.LastSeq != dbSeq {
 			// SQLite was rolled back to an older snapshot behind the external ledger.
-			return nil, fmt.Errorf("%w: database revocation watermark (%d) is behind ledger (%d)", ErrRevocationIntegrityLost, dbSeq, ledger.LastSeq)
+			return nil, fmt.Errorf("%w: database revocation watermark (%d) does not match ledger (%d)", ErrRevocationIntegrityLost, dbSeq, ledger.LastSeq)
 		}
 	}
 
 	var certRec NodeCertificate
-	if err := s.db.WithContext(ctx).Where("serial_number = ?", verified.SerialNumber).First(&certRec).Error; err != nil {
+	if err := tx.Where("serial_number = ?", verified.SerialNumber).First(&certRec).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUnregisteredCertificate
 		}
@@ -604,7 +637,7 @@ func (s *Service) VerifyRegisteredClientCertificate(ctx context.Context, chainPE
 	}
 
 	var idRec NodeIdentity
-	if err := s.db.WithContext(ctx).Where("node_uuid = ?", verified.NodeUUID).First(&idRec).Error; err != nil {
+	if err := tx.Where("node_uuid = ?", verified.NodeUUID).First(&idRec).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUnregisteredCertificate
 		}

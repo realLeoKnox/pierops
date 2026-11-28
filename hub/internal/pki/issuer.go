@@ -28,6 +28,8 @@ const (
 
 // AuthorityConfig configures the Hub's online Issuing CA and client trust bundle.
 type AuthorityConfig struct {
+	PKIDir               string
+	Generation           string
 	TrustDomain          string
 	IssuingCertPath      string
 	IssuingKeyPath       string
@@ -85,10 +87,12 @@ type IssuingAuthority struct {
 	issuingKey           ed25519.PrivateKey
 	issuingCAID          string
 	rootPool             *x509.CertPool
+	rootCertificates     []*x509.Certificate
 	intermediateCerts    []*x509.Certificate
 	allowedIssuingDERs   map[string]struct{}
 	revokedIssuingIDs    map[string]struct{}
 	revocationLedgerPath string
+	sourceConfig         AuthorityConfig
 	serialGen            func() (*big.Int, string, error)
 }
 
@@ -100,12 +104,9 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 	if strings.TrimSpace(cfg.IssuerRegistryPath) != "" {
 		loaded, err := loadIssuerRegistry(cfg.IssuerRegistryPath)
 		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				return nil, err
-			}
-		} else {
-			reg = loaded
+			return nil, err
 		}
+		reg = loaded
 	}
 	return loadIssuingAuthorityWithRegistry(cfg, reg, now)
 }
@@ -200,6 +201,7 @@ func loadIssuingAuthorityWithRegistry(cfg AuthorityConfig, reg *IssuerRegistry, 
 
 	rootPool := x509.NewCertPool()
 	rootCount := 0
+	var rootCertificates []*x509.Certificate
 	var intermediates []*x509.Certificate
 	seenInter := make(map[string]struct{})
 	allowedIssuingDERs := make(map[string]struct{})
@@ -221,6 +223,7 @@ func loadIssuingAuthorityWithRegistry(cfg AuthorityConfig, reg *IssuerRegistry, 
 				}
 			}
 			rootPool.AddCert(c)
+			rootCertificates = append(rootCertificates, c)
 			rootCount++
 		} else {
 			if !c.MaxPathLenZero || c.MaxPathLen != 0 || (c.KeyUsage&x509.KeyUsageCertSign) == 0 {
@@ -232,6 +235,19 @@ func loadIssuingAuthorityWithRegistry(cfg AuthorityConfig, reg *IssuerRegistry, 
 			}
 			fp := CertDERFingerprint(c)
 			caID := AuthorityID(c)
+			if reg != nil {
+				allowed := false
+				for _, record := range reg.Issuers {
+					if record.CAID == caID && record.CertSHA256 == fp && (record.Status == IssuingStatusActive || record.Status == IssuingStatusOverlap) {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					return nil, fmt.Errorf("%w: bundle contains an unallowlisted issuing CA", ErrIssuerRevoked)
+				}
+			}
+
 			if _, rev := revokedIssuingIDs[caID]; rev {
 				continue
 			}
@@ -267,12 +283,14 @@ func loadIssuingAuthorityWithRegistry(cfg AuthorityConfig, reg *IssuerRegistry, 
 	copy(privCopy, issuingKey)
 
 	return &IssuingAuthority{
+		sourceConfig:         cfg,
 		trustDomain:          td,
 		issuingCert:          issuingCert,
 		issuingCertPEM:       normIssuingPEM,
 		issuingKey:           privCopy,
 		issuingCAID:          activeCAID,
 		rootPool:             rootPool,
+		rootCertificates:     rootCertificates,
 		intermediateCerts:    intermediates,
 		allowedIssuingDERs:   allowedIssuingDERs,
 		revokedIssuingIDs:    revokedIssuingIDs,
@@ -290,6 +308,13 @@ func (a *IssuingAuthority) IssuingCertificate() *x509.Certificate { return a.iss
 // and BasicConstraints fields are constructed exclusively from server-trusted
 // identity context; CSR extensions are never copied.
 func (a *IssuingAuthority) IssueNodeCertificate(req IssueRequest) (*IssuedCertificate, error) {
+	current, err := a.Current(req.Now)
+	if err != nil {
+		return nil, err
+	}
+	return current.issueNodeCertificateSnapshot(req)
+}
+func (a *IssuingAuthority) issueNodeCertificateSnapshot(req IssueRequest) (*IssuedCertificate, error) {
 	if a == nil {
 		return nil, ErrDisabled
 	}
@@ -421,6 +446,13 @@ func (a *IssuingAuthority) VerifyClientCertificatePEM(chainPEM []byte, now time.
 //   - Verifies a 3-certificate chain (`Leaf -> Issuing CA -> Root CA`) where the
 //     Issuing CA enforces `MaxPathLen=0` (`MaxPathLenZero=true`).
 func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now time.Time) (*VerifiedIdentity, error) {
+	current, err := a.Current(now)
+	if err != nil {
+		return nil, err
+	}
+	return current.verifyClientCertificateChainSnapshot(certDERs, now)
+}
+func (a *IssuingAuthority) verifyClientCertificateChainSnapshot(certDERs [][]byte, now time.Time) (*VerifiedIdentity, error) {
 	if a == nil {
 		return nil, ErrDisabled
 	}
@@ -448,7 +480,7 @@ func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now t
 	if leaf.SignatureAlgorithm != x509.PureEd25519 || leaf.PublicKeyAlgorithm != x509.Ed25519 {
 		return nil, ErrUnsupportedAlgorithm
 	}
-	if (leaf.KeyUsage&(x509.KeyUsageCertSign|x509.KeyUsageCRLSign)) != 0 || (leaf.KeyUsage&x509.KeyUsageDigitalSignature) == 0 {
+	if leaf.KeyUsage != x509.KeyUsageDigitalSignature {
 		return nil, fmt.Errorf("%w: leaf certificate has invalid KeyUsage", ErrInvalidClientCert)
 	}
 	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(leaf.UnknownExtKeyUsage) > 0 {
@@ -667,4 +699,14 @@ func setDefaultService(svc *Service) {
 	defaultServiceMu.Lock()
 	defaultService = svc
 	defaultServiceMu.Unlock()
+}
+
+// ClientTrustRootsPEM exports only public client-identity trust anchors. They
+// are never a replacement for the independent HTTPS ServerAuth trust pool.
+func (a *IssuingAuthority) ClientTrustRootsPEM() []byte {
+	var out []byte
+	for _, cert := range a.rootCertificates {
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: cert.Raw})...)
+	}
+	return out
 }

@@ -25,6 +25,12 @@ import (
 
 func setupTestEnrollment(t *testing.T, now time.Time) (*gorm.DB, *pki.Service, *Service) {
 	t.Helper()
+	db, pk, service, _, _ := setupEnrollmentFixture(t, now)
+	return db, pk, service
+}
+
+func setupEnrollmentFixture(t *testing.T, now time.Time) (*gorm.DB, *pki.Service, *Service, *pki.GeneratedRootCA, string) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "enroll.db")), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -73,7 +79,7 @@ func setupTestEnrollment(t *testing.T, now time.Time) (*gorm.DB, *pki.Service, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db, pkiSvc, svc
+	return db, pkiSvc, svc, root, pkiDir
 }
 
 func TestEnrollmentGrantLifecycleTokenSecurityAndUniformErrors(t *testing.T) {
@@ -424,5 +430,111 @@ func TestEnrollmentRejectedAuditRetentionPreservesLifecycle(t *testing.T) {
 	db.Model(&EnrollmentAuditEvent{}).Where("id = ?", keep.ID).Count(&successful)
 	if rejected > 10000 || successful != 1 {
 		t.Fatalf("retention mismatch rejected=%d lifecycle=%d", rejected, successful)
+	}
+}
+
+// The fixture deliberately limits SQLite to one connection: recovery must reuse
+// its transaction rather than waiting forever for a second connection.
+func TestRecoveryUsesOriginalIssuerAndLiveSecurityState(t *testing.T) {
+	for _, state := range []string{"overlap", "retired", "issuer-revoked", "node-revoked", "cert-revoked", "der-tampered", "restored-snapshot"} {
+		t.Run(state, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			db, pk, svc, root, dir := setupEnrollmentFixture(t, now)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			grant, err := svc.CreateGrant(ctx, CreateGrantRequest{NodeName: "rotation", Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, csr, err := pki.GenerateNodeCSR(grant.Grant.NodeUUID, pki.DefaultTrustDomain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original, err := svc.Redeem(ctx, RedeemRequest{Token: grant.RawToken, RequestID: "rotation-request-001", CSRPEM: string(csr), Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			challenge, err := svc.IssueRecoveryChallenge(ctx, RecoverChallengeRequest{Token: grant.RawToken, RequestID: "rotation-request-001", CSRPEM: string(csr), Now: now.Add(time.Second)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			slot, err := pki.InitIssuingSlot(dir, "replacement", "Replacement")
+			if err != nil {
+				t.Fatal(err)
+			}
+			caCSR, err := os.ReadFile(slot.CSRPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signed, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, caCSR, pki.IssueCAOptions{Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pki.ActivateIssuingSlot(dir, "replacement", signed.CertificatePEM, root.CertificatePEM, now.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			switch state {
+			case "retired":
+				err = pki.RetireIssuingSlot(dir, "2026-11-v1", "ended", now.Add(2*time.Second))
+			case "issuer-revoked":
+				err = pki.RevokeIssuingSlot(dir, "2026-11-v1", "compromised", now.Add(2*time.Second))
+			case "node-revoked":
+				err = pk.RevokeNodeIdentity(ctx, grant.Grant.NodeUUID, "owner", "test", "", now.Add(2*time.Second))
+			case "cert-revoked":
+				err = pk.RevokeCertificate(ctx, original.SerialNumber, "owner", "test", "", now.Add(2*time.Second))
+			case "der-tampered":
+				err = db.Model(&pki.NodeCertificate{}).Where("serial_number = ?", original.SerialNumber).Update("cert_fingerprint", "sha256:tampered").Error
+			case "restored-snapshot":
+				snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+				if err = db.Exec("VACUUM INTO ?", snapshot).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err = pk.RevokeCertificate(ctx, original.SerialNumber, "owner", "after-backup", "", now.Add(2*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				restored, e := gorm.Open(sqlite.Open(snapshot), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+				if e != nil {
+					t.Fatal(e)
+				}
+				sql, e := restored.DB()
+				if e != nil {
+					t.Fatal(e)
+				}
+				sql.SetMaxOpenConns(1)
+				defer sql.Close()
+				restoredPK, e := pki.NewService(restored, pk.Authority())
+				if e != nil {
+					t.Fatal(e)
+				}
+				svc, e = NewService(restored, restoredPK, func() (string, string, bool) { return "ed25519:testHubKey", "0123456789abcdef", true })
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			priv, err := pki.ParseEd25519PrivateKeyPEM(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signature := ed25519.Sign(priv, RecoverySignPayload(challenge.ChallengeID, grant.Grant.GrantID, "rotation-request-001", challenge.Nonce))
+			recovered, err := svc.CompleteRecovery(ctx, RecoverCompleteRequest{Token: grant.RawToken, ChallengeID: challenge.ChallengeID, RequestID: "rotation-request-001", CSRPEM: string(csr), Signature: base64.StdEncoding.EncodeToString(signature), Now: now.Add(3 * time.Second)})
+			if state != "overlap" {
+				if !errors.Is(err, ErrRecoveryRejected) || recovered != nil {
+					t.Fatalf("unsafe recovery accepted: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if recovered.ChainPEM != original.ChainPEM || recovered.SerialNumber != original.SerialNumber {
+				t.Fatal("recovery changed original certificate chain")
+			}
+			if _, err := pk.VerifyRegisteredClientCertificate(ctx, []byte(recovered.ChainPEM), now.Add(3*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
