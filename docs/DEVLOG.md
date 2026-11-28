@@ -649,3 +649,17 @@
   - 全部 12 个核心安全包 `-race` 测试通过（新增 `TestP101SymlinkDefensePersistentReplayAndCommittedRestore` 及 `spoke` 无转发规则、`output` 链限制断言）。
 - **边界：** 真实 Linux 内核 `ip rule` / `noprefixroute` / `wg` / `nft` 数据平面实测将在下一提交的 3 节点 `ip netns` 自动化集成测试与 GitHub Actions CI 中验证。
 - **对应提交：** 本次提交；前序 `be594d7`。
+
+## 2026-11-28 · 043 · P10.1 接入核心安全模块 Race Detector 与 3 节点 Linux Network Namespace 自动化集成测试
+
+- **目标：** 补齐 P10.1 要求的 CI 核心安全模块 `-race` 检测及 3 节点真实 Linux 内核（`ip netns` + WireGuard + `ip rule` + `nftables`）自动化集成验收流水线。
+- **改动：**
+  - `Makefile`：新增 `make test-race` 目标，覆盖 Hub（`access`/`audit`/`web/agent`/`internal/fabric`/`web/fabric`/`protocol/v2`/`web/router`）与 Agent（`localpolicy`/`wireguard`/`nethelper`/`protocol/v2`/`server`）全部 12 个核心安全包。
+  - `agent/internal/nethelper/linux_netns_integration_test.go`（`//go:build linux && integration`）与 `scripts/test-fabric-netns.sh`：构建 3 个隔离 Linux 网络命名空间（`p101-hub`、`p101-sp1`、`p101-sp2`）及独立虚拟桥接底层网，运行 3 个真实 `pierops-net-helper` 进程，实测：本地 `0600` X25519 密钥生成、`noprefixroute` 主表零污染与 `table 51820` 策略路由、默认拒绝阻断 ICMP、ICMP/TCP 18080/UDP 18081 ACL 放行与 TCP 18082 拒绝、边缘节点经核心转发与真实 WireGuard 握手、Peer 撤权阻断、密钥轮换与重握手、helper 崩溃+确认超时本地自动回滚。
+  - `.github/workflows/ci.yml`：在 `test` 任务新增 `make test-race`，并新增 `fabric-linux-integration` 任务在 `ubuntu-24.04` 上以特权执行 `scripts/test-fabric-netns.sh`。
+  - 同步更新 `docs/FABRIC.md` 与 `docs/FABRIC-SECURITY.md`（明确 ACL 撤权后 `ct state established,related` 既有连接语义）。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `GOOS=linux GOARCH=amd64 go -C agent test -tags=integration -c ./internal/nethelper` 交叉编译通过。
+  - `make protocol-check fmt-check vet test-race` 全部通过。
+- **边界：** 远端 GitHub Actions `ubuntu-24.04` 上 `test`（含 `-race`）、`vulnerabilities` 与 `fabric-linux-integration` 的真实执行结果将在推送后核验确认。
+- **对应提交：** 本次提交；前序 `c37f04e`。

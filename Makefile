@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub agent net-helper agent-linux stub-frontend test vet fmt-check protocol-check vuln check-public clean
+.PHONY: all frontend hub agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check vuln check-public clean
 
 all: frontend hub agent net-helper
 
@@ -33,6 +33,10 @@ stub-frontend:
 test: stub-frontend
 	cd hub && GOWORK=off go test ./...
 	cd agent && GOWORK=off go test ./...
+
+test-race: stub-frontend
+	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./web/agent ./internal/fabric ./web/fabric ./protocol/v2 ./web/router
+	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./protocol/v2 ./server
 
 vet: stub-frontend
 	cd hub && GOWORK=off go vet ./...

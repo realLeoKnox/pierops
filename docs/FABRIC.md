@@ -124,3 +124,12 @@ P9 在 P8 基础上交付声明式 IPv4 星型（`hub-spoke`）自动组网、�
 - **本地密钥轮换（`network.key.rotate`）**：
   - 需本机独立开启 `enable_network_key_rotate: true`，Hub 接口 `POST /api/admin/fabric/nodes/:uuid/rotate-key` 要求显式 `confirm: "ROTATE"`。
   - `net-helper` 先以 `0600` 备份旧私钥至 `<iface>.key.prev`，再原子生成新 X25519 私钥（`0600`），返回新公钥并递增 `network.revision`；因 WireGuard 单接口仅持一把本地私钥，轮换后须重新执行一次星型计划将新公钥分发给对端 Peer（存在短暂切换中断窗口）。
+
+---
+
+## 8. P10.1 — 集成验收与安全加固
+
+- **策略路由与主表零污染**：`ip address replace <cidr> dev <iface> noprefixroute` 禁止向宿主 `main` 路由表注入 Fabric 网段；同步创建固定优先级 `ip rule`（`10000..10099`）指向专属路由表 `51800..51899`，确保 Fabric 流量真正由专用表选路。
+- **核心节点按接口转发与三链隔离**：星型规划器仅对 `hub` 节点下发 `enable_forwarding: true`，Linux 后端仅配置 `/proc/sys/net/ipv4/conf/<iface>/forwarding=1`（不修改全局 `ip_forward`）；nftables `inet pierops_fabric_<iface>` 同时覆盖 `input`、`forward`（仅 `EnableForwarding=true` 且强制 `iifname == oifname == <iface>`）与 `output`（仅允许 `AllowedRoutes` 出站），阻断跨网络与宿主网卡转发。
+- **内核态收敛校验与重启恢复**：每次 `ApplyFirewall`/`ApplyInterface` 完成后重读内核 `nft`/`wg`/`ip` 实际状态确认收敛；`pierops-net-helper` 启动时先回滚过期 `pending_confirm` 事务，再自动恢复已 `committed` 接口配置；防重放 nonce 缓存原子持久化至 `<state_dir>/replay.json`（`0600`）。
+- **自动化 3 节点 Linux Network Namespace 集成测试**：[scripts/test-fabric-netns.sh](file:///Users/leoknox/Documents/Antigravity/Project/PierOps/scripts/test-fabric-netns.sh) 与 `agent/internal/nethelper/linux_netns_integration_test.go`（`//go:build linux && integration`）在 3 个隔离 netns（1 `hub` + 2 `spoke`）中实测 WireGuard 真握手、策略路由、ICMP/TCP/UDP ACL 放行与拒绝、边缘节点经核心转发、Peer 撤权、密钥轮换及 helper 崩溃+确认超时本地自动回滚，并纳入 GitHub Actions `fabric-linux-integration` CI 任务。

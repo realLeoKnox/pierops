@@ -46,6 +46,30 @@ jobs:
         run: make vet
       - name: Test
         run: make test
+      - name: Race detector (core security modules)
+        run: make test-race
+
+  fabric-linux-integration:
+    name: Fabric 3-node Linux netns integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache-dependency-path: agent/go.sum
+      - name: Install WireGuard, nftables, and iproute2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools nftables iproute2 iputils-ping
+      - name: Run 3-node isolated netns Fabric integration test
+        run: |
+          chmod +x scripts/test-fabric-netns.sh
+          sudo -E env "PATH=$PATH" ./scripts/test-fabric-netns.sh
 
   vulnerabilities:
     name: Known vulnerabilities
