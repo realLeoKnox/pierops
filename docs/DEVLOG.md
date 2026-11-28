@@ -449,3 +449,17 @@
   - 严格遵守规划书约束：仅归档规划基线，不将任何规划中的目录、API、IP 段或里程碑宣称为已实现功能；后续实施遵循“先 P6 实机验收 → 再独立实现 P7 只读发现 → P8 设计评审与隔离落地”的顺序。
 - **验证：** 文档归档与链接核对完成，`git status` 干净；无代码变更。
 - **对应提交：** 本次提交；前序 `58f256e`。
+
+## 2026-11-28 · 033 · P6 + 031 Debian 13 实机合验通过（解锁 Fabric P7 前置门槛）
+
+- **目标：** 记录 P6（Docker 受控启停与二次确认）及 031（文件受控写入、审计导出/录制清理、自研总览页）在 Debian 13 真机上的合验结果，并修复删除当前所在目录后界面未自动退回上级目录的小问题。
+- **改动：**
+  - `hub/web/platform/ops.js`：删除目录后若目标为当前打开目录或其父目录，自动将路径框退回上级目录再刷新列表，避免出现 `no such file or directory` 提示。
+  - 更新 `docs/ROADMAP.md` 当前进度，标记 P0–P6 全部完成实机验收，满足 `docs/FABRIC-ROADMAP.md` 中 P7 启动前置门槛。
+- **验证（Debian 13 x86_64，提交 `18dfc1b`，Hub Docker 裁剪构建 + Agent `pierops-p6-18dfc1b`）：**
+  - `/api/admin/dashboard/ui`：正常显示在线状态、CPU/内存/磁盘/网络、`v3 ✓` 策略与全部 6 项本地能力徽章及 Hub 公钥指纹。
+  - `/api/admin/docker/ui`：对 `pierops-p4-demo` 执行二次确认 **停止 → 启动 → 重启** 全部成功，状态在 `Exited (137)` 与 `Up` 之间准确切换，详情不含容器环境变量。
+  - `/api/admin/ops/ui`：在 `/srv/pierops-p1` 下新建 `p6-dir` 并二次确认删除成功。
+  - `/api/admin/audit/ui`：成功导出审计 JSON（1596 条记录），核验包含完整的 `docker.write`（`op=stop`/`start`/`restart`、容器短 ID、耗时 ms）与 `file.write` 审计记录，且不含凭据或原始内容。
+- **边界：** 033 对 `ops.js` 的退回上级目录小修将于下一轮随 P7 一并在 Debian 13 复验；接下来按 `docs/FABRIC-ROADMAP.md` 启动独立阶段 P7（只读发现）。
+- **对应提交：** 本次提交；前序 `18dfc1b`。

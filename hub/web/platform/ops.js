@@ -310,6 +310,12 @@
     fileWriteStatus.textContent = "正在删除 " + target + "...";
     try {
       await rpcCall("admin:fileDelete", { uuid, path: target });
+      const curDir = (filePathInput.value.trim() || "/").replace(/\/+$/, "");
+      const cleanTarget = target.replace(/\/+$/, "");
+      if (curDir === cleanTarget || curDir.startsWith(cleanTarget + "/")) {
+        const idx = cleanTarget.lastIndexOf("/");
+        filePathInput.value = idx <= 0 ? "/" : cleanTarget.slice(0, idx);
+      }
       delPathInput.value = "";
       delConfirmInput.value = "";
       filePreviewBox.hidden = true;
