@@ -416,8 +416,8 @@ func (a *IssuingAuthority) issueNodeCertificateSnapshot(req IssueRequest) (*Issu
 		CertFingerprint:      CertDERFingerprint(leafCert),
 		IssuingCAID:          a.issuingCAID,
 		IssuedAt:             now,
-		NotBefore:            notBefore.UTC(),
-		NotAfter:             notAfter.UTC(),
+		NotBefore:            leafCert.NotBefore.UTC(),
+		NotAfter:             leafCert.NotAfter.UTC(),
 		CertificatePEM:       leafPEM,
 		ChainPEM:             chainPEM,
 	}, nil

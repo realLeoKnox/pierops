@@ -264,3 +264,5 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
 显式三文件加载仍是兼容的静态 PKI 配置模式，不具备目录 Generation 原子切换与独立撤销状态保证；在线 Enrollment 在该模式下明确关闭（503），须使用 `PIEROPS_PKI_DIR` 目录模式，不进行隐式 CA 导入或覆盖。目录 Generation 不防止宿主 root/同 UID 攻击者同时回滚所有配置与独立账本；需保护宿主权限和独立备份。
 
 签发与验收均检查外部撤销账本序号与 SQLite 水位完全一致；任一方向回退或有撤销水位但账本缺失时拒绝新的签发，不能因旧证书已被拒绝就继续生成新身份。需要管理员按既有显式 reconciliation/reestablishment 流程恢复完整性。
+
+证书的 NotBefore/NotAfter 登记值与响应元数据取自最终 DER 解析结果（X.509 秒精度），不能使用编码前带纳秒的模板时间。兼容旧记录时，仅当完整 DER 指纹及 serial 匹配、原时间恰好是 DER 时间的同秒纳秒差异，启动迁移才在单事务中归一时间并写审计；不修改证书、公钥、身份或撤销状态，其他不一致仍拒绝验证。

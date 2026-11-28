@@ -30,7 +30,7 @@ type trustGeneration struct {
 	root, bundle, issuer []byte
 }
 
-func readGeneration(pkiDir string) (*trustGeneration, error) {
+func readGeneration(pkiDir string) (_ *trustGeneration, resultErr error) {
 	raw, err := readRegularFileNoSymlink(filepath.Join(pkiDir, "active_generation"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -42,6 +42,13 @@ func readGeneration(pkiDir string) (*trustGeneration, error) {
 		}
 		return nil, err
 	}
+	// Once a pointer exists, missing snapshot files mean corruption, never
+	// an absent legacy layout. Callers may migrate only a missing pointer.
+	defer func() {
+		if errors.Is(resultErr, os.ErrNotExist) {
+			resultErr = fmt.Errorf("%w: incomplete active PKI generation", ErrInvalidConfig)
+		}
+	}()
 	id := string(raw)
 	if len(id) > 0 && id[len(id)-1] == '\n' {
 		id = id[:len(id)-1]

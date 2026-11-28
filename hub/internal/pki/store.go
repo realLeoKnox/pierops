@@ -125,6 +125,9 @@ func NewService(db *gorm.DB, authority *IssuingAuthority) (*Service, error) {
 	if err := db.AutoMigrate(&NodeIdentity{}, &NodeCertificate{}, &IdentityAuditEvent{}, &RevocationWatermark{}); err != nil {
 		return nil, fmt.Errorf("migrate PKI tables: %w", err)
 	}
+	if err := normalizeLegacyCertificateTimes(db); err != nil {
+		return nil, fmt.Errorf("migrate certificate timestamp precision: %w", err)
+	}
 	return &Service{
 		db:        db,
 		authority: authority,

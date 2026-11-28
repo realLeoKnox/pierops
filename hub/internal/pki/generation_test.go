@@ -112,6 +112,25 @@ func TestPKILegacyMigrationPreservesOriginalKeysAndTrust(t *testing.T) {
 	if _, err := LoadIssuingAuthority(cfg, now); err != nil {
 		t.Fatal(err)
 	}
+
+	active, err := readGeneration(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(active.dir, "generation.json")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ResolvePKIDirConfig(dir, DefaultTrustDomain); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("incomplete active generation migrated from stale legacy files: %v", err)
+	}
+	if err = WriteFileAtomic0600(manifestPath, manifest); err != nil {
+		t.Fatal(err)
+	}
 	// A lost pointer must not resurrect the still-present legacy files.
 	if err := os.Remove(filepath.Join(dir, "active_generation")); err != nil {
 		t.Fatal(err)
