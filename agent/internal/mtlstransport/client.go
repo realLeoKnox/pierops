@@ -121,13 +121,21 @@ func (c *Client) closeConnections() {
 
 type trackedConnection struct {
 	net.Conn
-	client *Client
-	once   sync.Once
+	client   *Client
+	once     sync.Once
+	deadline *time.Timer
 }
 
 func (t *trackedConnection) Close() error {
 	err := t.Conn.Close()
-	t.once.Do(func() { t.client.mu.Lock(); delete(t.client.connections, t); t.client.mu.Unlock() })
+	t.once.Do(func() {
+		t.client.mu.Lock()
+		if t.deadline != nil {
+			t.deadline.Stop()
+		}
+		delete(t.client.connections, t)
+		t.client.mu.Unlock()
+	})
 	return err
 }
 
@@ -142,6 +150,7 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 	}
 	requestedClientCert := false
 	usedSerial := ""
+	usedNotAfter := time.Time{}
 	config := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, RootCAs: c.roots, ServerName: endpoint.Hostname(), SessionTicketsDisabled: true, NextProtos: []string{"http/1.1"}}
 	config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		requestedClientCert = true
@@ -151,6 +160,7 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 			return nil, errors.New("node certificate is outside its validity window")
 		}
 		usedSerial = c.metadata.SerialNumber
+		usedNotAfter = c.certificate.Leaf.NotAfter
 		pair := c.certificate
 		return &pair, nil
 	}
@@ -215,6 +225,7 @@ func (c *Client) dialTLS(ctx context.Context, network, address string) (net.Conn
 	}
 	tracked := &trackedConnection{Conn: secure, client: c}
 	c.connections[tracked] = struct{}{}
+	tracked.deadline = time.AfterFunc(time.Until(usedNotAfter), func() { _ = tracked.Close() })
 	c.mu.Unlock()
 	return tracked, nil
 }
@@ -223,6 +234,12 @@ type originTransport struct{ client *Client }
 
 func (t originTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	c := t.client
+	c.mu.RLock()
+	valid := !c.closed && c.certificate.Leaf != nil && !time.Now().Before(c.certificate.Leaf.NotBefore) && time.Now().Before(c.certificate.Leaf.NotAfter)
+	c.mu.RUnlock()
+	if !valid {
+		return nil, errors.New("current node identity is unavailable or expired")
+	}
 	target, err := enrollment.NormalizeEndpoint(request.URL.Scheme + "://" + request.URL.Host)
 	if err != nil || target != c.endpoint || request.URL.User != nil || (request.Host != "" && !strings.EqualFold(request.Host, request.URL.Host)) {
 		return nil, errors.New("Hub request destination rejected")

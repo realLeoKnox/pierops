@@ -910,3 +910,13 @@
 - 验证：新增 owner 恢复场景及完整 machine race 通过。此前执行 `make test-race vet fmt-check protocol-check` 全部通过；Agent 全量 `go test ./...` 通过；联网 `make vuln` 双模块报告 No vulnerabilities found（最初 GOPROXY=off 无法解析 @latest，改用联网代理后完成）。`make test` 在 macOS 的 Hub 全量仅出现接管基线已有的两项 jsruntime 失败：Darwin 不支持 process metrics，及 /var 与 /private 路径别名触发 BaseDir；没有修改或跳过这些测试。正式 Agent 自动轮换/签名文件进程联调和其余 Hub 测试通过，Linux 全量及 Fabric 内核测试将以远端 CI 验证。
 - 未完成：最终公开历史扫描仍运行，完成后推送、检查三项远端 CI；Docker 当前无运行引擎，仅验证配置渲染。
 - 对应提交：本次提交。
+
+### 067 — 2026-11-29 — P10.4 Agent 独立到期断连与公开检查（Codex）
+
+- 目标：Agent 自身也在证书 NotAfter 关闭所有既有连接，不能只依赖 Hub 的到期处理。
+- 模块：`agent/internal/mtlstransport/client.go` 与真实 TLS/WSS 测试。
+- 决定：每条实际 TLS 连接设置客户端证书截止定时器，关闭/轮换时清理定时器；HTTP 每次发送前检查活动证书时间和传输关闭状态。对端不主动驱逐也不能延长客户端身份生命周期。
+- 验证：Agent transport/server race 通过；动态签发短期证书，使用不会执行证书到期断连的真实 TLS 服务端保持 WSS，验证 Agent 主动在 NotAfter 关闭并拒绝后续 HTTP。完整原始 `make check-public` 已通过；另外按完全相同规则批量读取全部 Git 对象，检查 62 个可达提交、38037 个历史文件项和当前树，零发现。
+- 远端进度：`9735c56` 已推送，CI Run #38 的漏洞扫描、Fabric 三节点 Linux netns 已通过；全量测试仍在执行，此条不提前宣称整个阶段全绿。本次补强随新提交再验证 CI。
+- 未完成：远端最新提交完整 CI、文档最终定稿及交接。
+- 对应提交：本次提交。

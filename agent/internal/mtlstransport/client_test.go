@@ -166,6 +166,14 @@ func TestVerifiedTransportForHTTPAndWSS(t *testing.T) {
 			_ = conn.WriteMessage(kind, data)
 		}
 	})
+	mux.HandleFunc("/hold", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _, _ = conn.ReadMessage()
+	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "https://untrusted.example.invalid/steal")
 		w.WriteHeader(307)
@@ -238,6 +246,46 @@ func TestVerifiedTransportForHTTPAndWSS(t *testing.T) {
 	if err := expired.Confirm(context.Background()); err == nil {
 		t.Fatal("expired identity used for transport")
 	}
+
+	t.Run("Agent-closes-existing-WSS-at-certificate-expiry", func(t *testing.T) {
+		template := *leafTemplate
+		template.NotAfter = time.Now().UTC().Truncate(time.Second).Add(2 * time.Second)
+		der, e := x509.CreateCertificate(rand.Reader, &template, issuer, nodePub, issuerKey)
+		if e != nil {
+			t.Fatal(e)
+		}
+		shortLeaf, e := x509.ParseCertificate(der)
+		if e != nil {
+			t.Fatal(e)
+		}
+		shortMeta := *metadata
+		shortMeta.NotAfter = shortLeaf.NotAfter
+		shortPair := tls.Certificate{Certificate: [][]byte{der, issuerDER}, PrivateKey: nodeKey, Leaf: shortLeaf}
+		short := newClient(server.URL, "", roots, &shortMeta, shortPair, clientRoots, dial)
+		defer short.Close()
+		ws, _, e := short.WebSocketDialer(false).Dial("wss"+strings.TrimPrefix(server.URL, "https")+"/hold", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer ws.Close()
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, e = ws.ReadMessage(); e == nil {
+			t.Fatal("expired Agent WSS remained open")
+		}
+		if time.Now().Before(shortLeaf.NotAfter) {
+			t.Fatal("Agent WSS closed before certificate deadline")
+		}
+		_ = ws.Close() // wait for concurrent timer cleanup before inspecting the map
+		short.mu.RLock()
+		remaining := len(short.connections)
+		short.mu.RUnlock()
+		if remaining != 0 {
+			t.Fatal("expired connection still tracked")
+		}
+		if e = short.Confirm(context.Background()); e == nil {
+			t.Fatal("expired identity reused over HTTP")
+		}
+	})
 	if requests.Load() != 1 {
 		t.Fatal("rejected requests reached Hub confirmation handler")
 	}
