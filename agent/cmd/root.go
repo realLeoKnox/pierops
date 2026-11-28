@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/komari-monitor/komari-agent/dnsresolver"
 	"github.com/komari-monitor/komari-agent/internal/localpolicy"
@@ -56,6 +57,9 @@ var RootCmd = &cobra.Command{
 		if flags.PreferIPVersion != "" && flags.PreferIPVersion != "4" && flags.PreferIPVersion != "6" {
 			return fmt.Errorf("invalid --prefer-ip-version value %q: expected 4 or 6", flags.PreferIPVersion)
 		}
+		if err := server.ConfigureHubTransport(); err != nil {
+			return fmt.Errorf("configure Hub authentication: %w", err)
+		}
 		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec || flags.EnableDockerRead || flags.EnableDockerWrite || flags.EnableNetworkRead || flags.EnableNetworkWrite || flags.EnableNetworkKeyRotate {
 			if flags.NodeUUID == "" || strings.TrimSpace(flags.HubPublicKey) == "" {
 				return fmt.Errorf("operational capabilities require --node-uuid and --hub-public-key")
@@ -72,6 +76,9 @@ var RootCmd = &cobra.Command{
 				return fmt.Errorf("file capabilities require --file-roots")
 			}
 		}
+		if err := server.ValidateIdentityFileRoots(splitFileRoots(flags.FileRoots)); err != nil {
+			return err
+		}
 		if err := server.ConfigureFileRoots(splitFileRoots(flags.FileRoots)); err != nil {
 			return err
 		}
@@ -84,6 +91,15 @@ var RootCmd = &cobra.Command{
 		stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 
+		if flags.CustomDNS != "" {
+			dnsresolver.SetCustomDNSServer(flags.CustomDNS)
+		}
+		confirmContext, cancelConfirmation := context.WithTimeout(stopCtx, 30*time.Second)
+		confirmationErr := server.ConfirmHubIdentity(confirmContext)
+		cancelConfirmation()
+		if confirmationErr != nil {
+			return fmt.Errorf("confirm machine identity: %w", confirmationErr)
+		}
 		stopWarning := startSecurityWarning(stopCtx)
 		defer stopWarning()
 		shutdown := newShutdownCoordinator(stopWarning, netstatic.Stop, os.Exit)
@@ -188,6 +204,9 @@ func Execute() {
 }
 
 func init() {
+	RootCmd.PersistentFlags().StringVar(&flags.AuthMode, "auth-mode", "legacy", "Hub authentication: legacy or mtls (no automatic fallback)")
+	RootCmd.PersistentFlags().StringVar(&flags.IdentityDir, "identity-dir", "/var/lib/pierops-agent/identity", "Private directory of enrolled identity generations")
+	RootCmd.PersistentFlags().StringVar(&flags.ServerCACert, "server-ca-cert", "", "Optional separate Hub HTTPS Server CA file for mTLS")
 	RootCmd.PersistentFlags().StringVarP(&flags.Token, "token", "t", "", "API token")
 	//RootCmd.MarkPersistentFlagRequired("token")
 	RootCmd.PersistentFlags().StringVarP(&flags.Endpoint, "endpoint", "e", "", "API endpoint")

@@ -536,3 +536,29 @@ func randomHex(n int) (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// NormalizeEndpoint applies enrollment's strict HTTPS-origin policy to the
+// separately configured machine endpoint as well.
+func NormalizeEndpoint(raw string) (string, error) { return validateHTTPSURL(raw) }
+
+// ValidateIdentity reuses the full enrollment certificate policy when loading
+// an immutable identity generation for transport, without trusting metadata
+// merely because the local files parse successfully.
+func ValidateIdentity(metadata *PersistedIdentity, pair tls.Certificate, roots []byte, now time.Time) error {
+	if metadata == nil || len(pair.Certificate) != 2 {
+		return errors.New("incomplete active identity")
+	}
+	key, ok := pair.PrivateKey.(ed25519.PrivateKey)
+	if !ok {
+		return errors.New("active identity key is not Ed25519")
+	}
+	csr, err := createNodeCSRPEM(key, metadata.NodeUUID, metadata.TrustDomain)
+	if err != nil {
+		return err
+	}
+	leaf := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
+	chain := append(append([]byte(nil), leaf...), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[1]})...)
+	pending := &pendingState{GrantID: "local-generation", NodeUUID: metadata.NodeUUID, TrustDomain: metadata.TrustDomain, CSRPEM: string(csr), ClientCARootsPEM: string(roots)}
+	response := &enrollResponse{GrantID: pending.GrantID, NodeUUID: metadata.NodeUUID, TrustDomain: metadata.TrustDomain, SerialNumber: metadata.SerialNumber, IssuingCAID: metadata.IssuingCAID, NotBefore: metadata.NotBefore, NotAfter: metadata.NotAfter, CertificatePEM: string(leaf), ChainPEM: string(chain), HubPublicKey: metadata.HubPublicKey, HubKeyID: metadata.HubKeyID}
+	return verifyIssuedCertificate(response, pending, key.Public().(ed25519.PublicKey), now)
+}

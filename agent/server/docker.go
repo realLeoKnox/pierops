@@ -8,11 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/komari-monitor/komari-agent/dnsresolver"
 	localdocker "github.com/komari-monitor/komari-agent/internal/docker"
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
@@ -143,10 +141,9 @@ func dockerArgInt(args map[string]any, key string, fallback int) int {
 }
 
 func postDockerResult(result v2.DockerResult) {
-	endpoint := strings.TrimSuffix(flags.Endpoint, "/") +
-		"/api/clients/v2/rpc?token=" + flags.Token
+	endpoint := hubRPCURL()
 	body := v2.NewRequest(nil, v2.MethodAgentDockerResult, result)
-	client := dnsresolver.GetHTTPClientWithPreference(30*time.Second, flags.PreferIPVersion)
+	client := hubHTTPClient(30 * time.Second)
 	const maxAttempts = 3
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))

@@ -856,3 +856,12 @@
 - **检查：** 扩展 Makefile 的 race 和格式范围到所有新增安全模块、Agent HTTP/WS 入口、连接和任务结果绑定；当前完整核心 race、Hub/Agent vet、Windows Agent vet、fmt-check、protocol-check 通过。新增最后生命周期用例及连接关闭修复后相关包 race 继续通过。没有使用生产 CA/VPS；P10.4 最终远端 CI 仍待完整 Agent/续期/UI 完成后验证。
 - **边界与下一步：** 当前为 Hub 侧实际实现；Agent 正式 mTLS Transport、自动续期/密钥轮换、Identity Center、Docker 示例和完整 Hub/Agent 联调仍继续开发。当前 TLS 用例是实际 Hub 路由加测试客户端，不冒充正式 Agent 或生产实机验收。首版 Unix 单 Hub、HTTP/1.1，周期撤销检测受调度/负载影响，已经送达票据不能保证收回。
 - **对应提交：** 本次提交；前序 `d295c94`。执行者 Codex。
+
+## 2026-11-29 · 061 · Codex P10.4 正式 Agent 统一传输与独立进程联调
+
+- **改动：** Agent 独立模块新增 `internal/mtlstransport` 与 server transport 适配，配置显式 auth_mode/identity_dir/server_ca_cert；重验不可变身份、绑定 UUID/票据公钥、TLS 1.3 ServerAuth 与独立信任根、强制服务端请求客户端证书，确认失败不启动工作进程。统一 WSS、POST report/pull/basic-info、文件控制与二进制流、终端、命令/Docker/Fabric 结果；不复用旧 Token 或明文拨号，拒绝所有重定向及跨 origin 请求。TLS 身份目录不能通过文件管理根暴露。
+- **验证：** Agent 真实 HTTPS/WSS 回归通过，覆盖正确双向认证、普通 HTTPS 不冒充 mTLS、错误 Server CA、过期身份、明文 WS/跨目标/重定向/旧凭证拒绝、Server CA 权限与符号链接、未初始化传输不走 HTTP/WS fallback、混合配置拒绝、私钥目录隔离。全量 Agent 测试通过；完整核心 race、Hub/Agent vet、Windows Agent vet、fmt/protocol 检查通过，相关最后增量用例继续验证。
+- **真实进程证据：** Hub 集成测试独立 `go build -race` 编译正式 Agent，运行真实 enroll 命令（凭证仅 stdin），通过实际 Hub Enrollment HTTPS 服务拿到身份，再启动正常监控进程连接真实 TLS 1.3 机器路由，取得新鲜受验证能力，完成 Hub Ed25519 签名文件 stat、Agent 本地目录限制及 mTLS 结果回传；返回临时文件真实长度 36 字节。不是仅用伪造 RPC 端点或孤立握手。子进程使用临时 HOME/工作目录与最小环境，避免继承部署凭据或外部 Agent 配置。
+- **实现复核：** 搜索全部 Hub HTTP 调用时发现文件结果使用 60 秒客户端，已纳入统一适配，不只替换常见 30/35 秒调用；保留只读外部探测、本机 Docker/Net-helper 的独立本地传输。Hub 与 Agent 没有跨模块私有 Go 包导入，仅测试层通过正式可执行程序联调。
+- **边界与下一步：** 当前完成基础正式传输与文件票据联调；自动续期/密钥轮换、Identity Center、扩展迁移/恢复/传输联调、Docker 示例和阶段最终 CI 继续实施。不启用生产服务，不生成生产 CA，不将本机 Hub 路由加 Agent 进程测试冒充完整 VPS 验收。
+- **对应提交：** 本次提交；前序 `99ba26f`。执行者 Codex。

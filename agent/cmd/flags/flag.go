@@ -3,21 +3,24 @@ package flags_pkg
 import v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 
 type Config struct {
-	EnableFileRead  bool   `json:"enable_file_read" env:"AGENT_ENABLE_FILE_READ"`
-	EnableFileWrite bool   `json:"enable_file_write" env:"AGENT_ENABLE_FILE_WRITE"`
-	EnableTerminal   bool   `json:"enable_terminal" env:"AGENT_ENABLE_TERMINAL"`
-	EnableExec       bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
-	EnableDockerRead   bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
-	EnableDockerWrite  bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
+	AuthMode               string `json:"auth_mode" env:"AGENT_AUTH_MODE"`
+	IdentityDir            string `json:"identity_dir" env:"AGENT_IDENTITY_DIR"`
+	ServerCACert           string `json:"server_ca_cert" env:"AGENT_SERVER_CA_CERT"`
+	EnableFileRead         bool   `json:"enable_file_read" env:"AGENT_ENABLE_FILE_READ"`
+	EnableFileWrite        bool   `json:"enable_file_write" env:"AGENT_ENABLE_FILE_WRITE"`
+	EnableTerminal         bool   `json:"enable_terminal" env:"AGENT_ENABLE_TERMINAL"`
+	EnableExec             bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
+	EnableDockerRead       bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
+	EnableDockerWrite      bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
 	EnableNetworkRead      bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
 	EnableNetworkWrite     bool   `json:"enable_network_write" env:"AGENT_ENABLE_NETWORK_WRITE"`
 	EnableNetworkKeyRotate bool   `json:"enable_network_key_rotate" env:"AGENT_ENABLE_NETWORK_KEY_ROTATE"`
 	FabricHelperSocket     string `json:"fabric_helper_socket" env:"AGENT_FABRIC_HELPER_SOCKET"`
-	DockerSocket       string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
-	FileRoots        string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
-	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
-	NodeUUID        string `json:"node_uuid" env:"AGENT_NODE_UUID"`
-	HubPublicKey    string `json:"hub_public_key" env:"AGENT_HUB_PUBLIC_KEY"`
+	DockerSocket           string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
+	FileRoots              string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
+	ExecutionUser          string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
+	NodeUUID               string `json:"node_uuid" env:"AGENT_NODE_UUID"`
+	HubPublicKey           string `json:"hub_public_key" env:"AGENT_HUB_PUBLIC_KEY"`
 
 	AutoDiscoveryKey    string  `json:"auto_discovery_key" env:"AGENT_AUTO_DISCOVERY_KEY"`         // 自动发现密钥
 	DisableAutoUpdate   bool    `json:"disable_auto_update" env:"AGENT_DISABLE_AUTO_UPDATE"`       // 禁用自动更新

@@ -67,13 +67,20 @@ func buildFileTransferURL(args map[string]interface{}) (string, error) {
 	base.Path = strings.TrimRight(base.Path, "/") + "/api/clients/transfer/" + url.PathEscape(id)
 	base.RawPath = ""
 	query := base.Query()
-	query.Set("token", pkg_flags.GlobalConfig.Token)
+	if pkg_flags.GlobalConfig.AuthMode != "mtls" {
+		query.Set("token", pkg_flags.GlobalConfig.Token)
+	} else {
+		query.Del("token")
+	}
 	query.Set("transfer_token", token)
 	base.RawQuery = query.Encode()
 	return base.String(), nil
 }
 
 func fileStreamHTTPClient() *http.Client {
+	if flags.AuthMode == "mtls" {
+		return hubHTTPClient(fileStreamHTTPTimeout)
+	}
 	return dnsresolver.GetHTTPClientWithoutHTTP2(fileStreamHTTPTimeout, pkg_flags.GlobalConfig.PreferIPVersion)
 }
 

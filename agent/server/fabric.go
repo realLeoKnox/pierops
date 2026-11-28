@@ -7,10 +7,8 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/komari-monitor/komari-agent/dnsresolver"
 	"github.com/komari-monitor/komari-agent/internal/nethelper"
 	"github.com/komari-monitor/komari-agent/internal/wireguard"
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
@@ -72,10 +70,9 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 }
 
 func postFabricResult(result v2.FabricResult) {
-	endpoint := strings.TrimSuffix(flags.Endpoint, "/") +
-		"/api/clients/v2/rpc?token=" + flags.Token
+	endpoint := hubRPCURL()
 	body := v2.NewRequest(nil, v2.MethodAgentFabricResult, result)
-	client := dnsresolver.GetHTTPClientWithPreference(30*time.Second, flags.PreferIPVersion)
+	client := hubHTTPClient(30 * time.Second)
 	const maxAttempts = 3
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))

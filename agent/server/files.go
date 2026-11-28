@@ -21,7 +21,6 @@ import (
 	"time"
 
 	pkg_flags "github.com/komari-monitor/komari-agent/cmd/flags"
-	"github.com/komari-monitor/komari-agent/dnsresolver"
 	"github.com/komari-monitor/komari-agent/internal/localpolicy"
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
@@ -832,10 +831,9 @@ func matchFileContent(path, query, lowerQuery string) (searchMatch, bool) {
 }
 
 func postFileResult(result v2.FileResult) {
-	endpoint := strings.TrimSuffix(flags.Endpoint, "/") +
-		"/api/clients/v2/rpc?token=" + flags.Token
+	endpoint := hubRPCURL()
 	body := v2.NewRequest(nil, v2.MethodAgentFileResult, result)
-	client := dnsresolver.GetHTTPClientWithPreference(60*time.Second, flags.PreferIPVersion)
+	client := hubHTTPClient(60 * time.Second)
 	const maxAttempts = 4
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))

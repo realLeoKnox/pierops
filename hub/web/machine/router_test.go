@@ -37,12 +37,13 @@ import (
 )
 
 type tlsFixture struct {
-	s      *identity.Service
-	pk     *pki.Service
-	db     *gorm.DB
-	server *httptest.Server
-	roots  *x509.CertPool
-	caDir  string
+	s              *identity.Service
+	pk             *pki.Service
+	db             *gorm.DB
+	server         *httptest.Server
+	roots          *x509.CertPool
+	caDir          string
+	serverRootsPEM []byte
 }
 type tlsNode struct {
 	result *enroll.EnrollmentResult
@@ -153,7 +154,7 @@ func newTLSFixture(t *testing.T) *tlsFixture {
 	server.TLS = tlsConfig
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	return &tlsFixture{s: service, pk: pk, db: db, server: server, roots: roots, caDir: caDir}
+	return &tlsFixture{s: service, pk: pk, db: db, server: server, roots: roots, caDir: caDir, serverRootsPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverRootCertificate.Raw})}
 }
 func (f *tlsFixture) node(t *testing.T, confirm bool) *tlsNode {
 	t.Helper()
@@ -322,6 +323,7 @@ func TestMTLSTransportSecurityAndLifecycle(t *testing.T) {
 			t.Fatalf("cross-node payload accepted: %d %v", status, err)
 		}
 	})
+	t.Run("formal-agent-enrollment-monitoring-and-file-ticket", func(t *testing.T) { f.runFormalAgent(t) })
 	t.Run("actual-wss-rpc", func(t *testing.T) { _ = f.socket(t, node) })
 	t.Run("machine-websocket-bypasses-plugin-hooks", func(t *testing.T) {
 		old := connection.Interceptor()

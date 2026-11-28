@@ -40,7 +40,7 @@ test: stub-frontend
 
 test-race: stub-frontend
 	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./protocol/v2 ./web/router
-	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./protocol/v2 ./server
+	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
 
 vet: stub-frontend
 	cd hub && GOWORK=off go vet ./...
@@ -49,7 +49,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/enrollment hub/internal/machine hub/internal/mtlstransport hub/web/machine hub/web/api/Auth.go hub/web/api/WebSocket.go hub/web/api/principal.go hub/web/api/client/report_v2.go hub/web/api/terminal/terminal.go hub/web/connection hub/web/rpc/jsonrpc/transport.go hub/web/rpc/jsonrpc/common.go hub/database/clients/report.go hub/database/tasks/tasks.go hub/database/tasks/tasks_test.go hub/internal/server/app.go hub/internal/server/bootstrap.go hub/internal/server/runtime.go hub/internal/server/proxies.go hub/internal/server/proxies_test.go hub/internal/server/listener.go hub/internal/server/listener_test.go hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/enrollment hub/web/platform agent/internal agent/protocol agent/cmd/net-helper agent/cmd/enroll.go
+PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/enrollment hub/internal/machine hub/internal/mtlstransport hub/web/machine hub/web/api/Auth.go hub/web/api/WebSocket.go hub/web/api/principal.go hub/web/api/client/report_v2.go hub/web/api/terminal/terminal.go hub/web/connection hub/web/rpc/jsonrpc/transport.go hub/web/rpc/jsonrpc/common.go hub/database/clients/report.go hub/database/tasks/tasks.go hub/database/tasks/tasks_test.go hub/internal/server/app.go hub/internal/server/bootstrap.go hub/internal/server/runtime.go hub/internal/server/proxies.go hub/internal/server/proxies_test.go hub/internal/server/listener.go hub/internal/server/listener_test.go hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/enrollment hub/web/platform agent/internal agent/protocol agent/cmd/net-helper agent/cmd/enroll.go agent/cmd/root.go agent/cmd/flags/flag.go agent/server/transport.go agent/server/transport_test.go agent/server/websocket.go agent/server/basicInfo.go agent/server/files.go agent/server/task.go agent/server/docker.go agent/server/fabric.go agent/server/file_stream.go
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

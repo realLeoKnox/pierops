@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -132,7 +133,7 @@ func EstablishWebSocketConnection(onRestartRequired func()) {
 }
 
 func buildWebSocketEndpoint() string {
-	websocketEndpoint := strings.TrimSuffix(flags.Endpoint, "/") + "/api/clients/v2/rpc?token=" + flags.Token
+	websocketEndpoint := hubRPCURL()
 	websocketEndpoint = "ws" + strings.TrimPrefix(websocketEndpoint, "http")
 	if convertedEndpoint, err := utils.ConvertIDNToASCII(websocketEndpoint); err == nil {
 		return convertedEndpoint
@@ -214,7 +215,7 @@ func postV2Request(payload []byte) (*v2.Response, error) {
 }
 
 func postV2RequestContext(ctx context.Context, payload []byte) (*v2.Response, error) {
-	endpoint := strings.TrimSuffix(flags.Endpoint, "/") + "/api/clients/v2/rpc?token=" + flags.Token
+	endpoint := hubRPCURL()
 	body := payload
 	compressed := false
 	if !flags.DisableCompression {
@@ -231,7 +232,7 @@ func postV2RequestContext(ctx context.Context, payload []byte) (*v2.Response, er
 	if compressed {
 		req.Header.Set("Content-Encoding", "gzip")
 	}
-	client := dnsresolver.GetHTTPClientWithPreference(35*time.Second, flags.PreferIPVersion)
+	client := hubHTTPClient(35 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -551,7 +552,11 @@ func establishTerminalConnection(token, id, endpoint string) {
 		log.Print("terminal disabled by local policy")
 		return
 	}
-	endpoint = strings.TrimSuffix(endpoint, "/") + "/api/clients/terminal?token=" + token + "&id=" + id
+	if flags.AuthMode == "mtls" {
+		endpoint = strings.TrimSuffix(flags.Endpoint, "/") + "/api/clients/terminal?id=" + url.QueryEscape(id)
+	} else {
+		endpoint = strings.TrimSuffix(endpoint, "/") + "/api/clients/terminal?token=" + token + "&id=" + id
+	}
 	endpoint = "ws" + strings.TrimPrefix(endpoint, "http")
 
 	// 转换中文域名为 ASCII 兼容编码
@@ -579,6 +584,9 @@ func establishTerminalConnection(token, id, endpoint string) {
 
 // newWSDialer 构造统一的 WebSocket 拨号器（自定义解析、IPv4/IPv6 动态排序、可选 TLS 忽略）
 func newWSDialer() *websocket.Dialer {
+	if flags.AuthMode == "mtls" {
+		return mtlsWSDialer()
+	}
 	d := &websocket.Dialer{
 		HandshakeTimeout:  15 * time.Second,
 		NetDialContext:    dnsresolver.GetDialContextWithPreference(15*time.Second, flags.PreferIPVersion),

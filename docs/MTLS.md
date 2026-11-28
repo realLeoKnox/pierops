@@ -4,7 +4,7 @@
 
 ## 当前实现与边界
 
-`hub/internal/machine` 已实现持久化认证模式、独立认证 fence、机器审计、PKI/认证模式联合校验及只向限制方向的显式数据库恢复。已实现并接入 Hub 独立 mTLS Listener、统一机器上下文、内部迁移 Grant 与首次确认事务、HTTP/WSS 入口及连接撤权。Agent Transport、自动续期、Identity Center 与完整 Hub/Agent 联调仍在开发，不能将本节的 Hub 侧测试视为完整阶段验收。此文档后续随实际代码、测试和 DEVLOG 更新，不能作为当前生产可用声明。
+`hub/internal/machine` 已实现持久化认证模式、独立认证 fence、机器审计、PKI/认证模式联合校验及只向限制方向的显式数据库恢复。已实现并接入 Hub 独立 mTLS Listener、统一机器上下文、内部迁移 Grant 与首次确认事务、HTTP/WSS 入口及连接撤权。Agent 统一 mTLS Transport 与正式 Agent 进程的注册/监控/签名文件调用联调也已实现；自动续期、Identity Center 和扩展故障联调仍在开发，不能将本节的 Hub 侧测试视为完整阶段验收。此文档后续随实际代码、测试和 DEVLOG 更新，不能作为当前生产可用声明。
 
 ## 认证模式与恢复边界
 
@@ -53,3 +53,15 @@ Legacy 节点保留监控、心跳、探测和受控迁移；不再因为上报�
 使用临时内存生成的独立 Server CA、Client CA、真实 TLS 1.3 HTTP/WSS 监听器测试：强制客户端证书、错误 Client/Server CA、错误主机名、TLS 1.2 降级、未登记证书、伪造证书 Header、越权 UUID、无管理/插件/Enrollment 路由、Session Tickets 禁用、专用 WSS 绕过插件 frame hook、证书到期/撤销、节点撤销/冻结及 CA 撤销主动断连。另有阻塞写可被关闭打断、无机器授权的能力报告不能控制、跨节点任务结果拒绝等回归。
 
 这些是 Hub 实际路由与 TLS 客户端测试；正式 Agent Transport/续期和完整 Hub + Agent 集成尚未交付，不声称 VPS 或生产安全验收通过。
+
+## Agent 正式传输模式
+
+`auth_mode` / `AGENT_AUTH_MODE` / `--auth-mode` 明确选择 legacy 或 mtls，不自动切换。mTLS 使用 `identity_dir`（`--identity-dir`）的活动不可变身份；`endpoint` 必须指向独立机器监听器的纯 HTTPS origin，不能误用管理注册端点。`server_ca_cert`（`--server-ca-cert`）只用于验证 Hub HTTPS，默认系统 ServerAuth 根；不加入注册返回的 ClientAuth 根。两种根及身份文件作用保持分离。
+
+mTLS 模式拒绝同时配置旧 Token、AutoDiscovery 或跳过 TLS 校验。启动重验本地完整身份、CSR/密钥/UUID/domain/证书链/票据公钥绑定，并用真实客户端证书确认；失败即停止，过期身份不换钥或降级。除主机名与 Server CA 验证外，服务端必须请求客户端证书，否则普通 HTTPS 服务也不被视为机器 Hub。
+
+监控 WSS、POST 上报/pull、基础信息、文件结果和二进制流、终端 WSS、命令/Docker/Fabric 结果全部使用统一 Transport。所有重定向拒绝，HTTP 目标必须等于配置 origin；禁止向其他目标发送节点请求，WS 明文拨号拒绝，传输缺失时显式失败。mTLS URL 不包含旧 Token，文件操作的一次性 transfer_token 仍独立绑定节点与 request_id。外部网络探测、Docker Unix socket 和本机 Net-helper 不携带节点 TLS 身份。
+
+本地运维能力继续默认关闭，运行身份配置不能被远程更改。开启文件能力时，允许目录不得覆盖或位于 TLS 身份私钥目录内。任意命令/终端依旧按配置的非 root 系统身份执行，不是进程沙箱；与 Agent 同 UID 的任意本机进程不在文件隔离承诺内。
+
+独立编译正式 Agent（含 race）并运行其真实 `enroll` 与正常监控进程的集成用例已验证：可信 HTTPS 注册 → 安全身份落盘 → TLS 1.3 首次确认 → WSS 监控和真实能力 → Hub 签发 Ed25519 文件票据 → Agent 本地目录校验 → mTLS 文件结果回传。测试只用临时数据库、CA、目录和最小子进程环境，未连接 VPS；Hub 部分使用实际业务服务/路由监听器，不冒充完整生产 Hub CLI/反向代理部署验收。
