@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/komari-monitor/komari/internal/pki"
@@ -65,7 +66,7 @@ var (
 // Raw enrollment tokens are NEVER stored; only `TokenDigest` (SHA-256) is persisted.
 type EnrollmentGrant struct {
 	GrantID                    string     `gorm:"primaryKey;type:varchar(64)" json:"grant_id"`
-	NodeUUID                   string     `gorm:"type:varchar(64);uniqueIndex;not null" json:"node_uuid"`
+	NodeUUID                   string     `gorm:"type:varchar(64);index:idx_enrollment_node;not null" json:"node_uuid"`
 	TrustDomain                string     `gorm:"type:varchar(128);not null" json:"trust_domain"`
 	NodeName                   string     `gorm:"type:varchar(128);not null" json:"node_name"`
 	EnrollmentPurpose          string     `gorm:"type:varchar(32);not null" json:"enrollment_purpose"`
@@ -213,7 +214,13 @@ func RecoverySignPayload(challengeID, grantID, requestID, nonce string) []byte {
 
 // Service coordinates Enrollment Grant creation, atomic redemption, recovery,
 // and audit logging on top of SQLite and `pki.Service`.
+type LifecycleHooks struct {
+	ValidateMigration func(*gorm.DB, EnrollmentGrant, time.Time) error
+	RecordIssued      func(*gorm.DB, EnrollmentGrant, *pki.IssuedCertificate, time.Time) error
+}
+
 type Service struct {
+	hooks          atomic.Pointer[LifecycleHooks]
 	db             *gorm.DB
 	pki            *pki.Service
 	hubPubKeyFn    func() (string, string, bool)
@@ -231,6 +238,13 @@ func NewService(db *gorm.DB, pkiSvc *pki.Service, hubPubKeyFn func() (string, st
 	if err := db.AutoMigrate(&EnrollmentGrant{}, &EnrollmentRecoveryChallenge{}, &EnrollmentAuditEvent{}); err != nil {
 		return nil, fmt.Errorf("migrate enrollment tables: %w", err)
 	}
+	// Multiple historical grants may bind one immutable UUID during controlled
+	// migration retries. Grant IDs and credential digests remain unique.
+	if db.Migrator().HasIndex(&EnrollmentGrant{}, "idx_pki_enrollment_grants_node_uuid") {
+		if err := db.Migrator().DropIndex(&EnrollmentGrant{}, "idx_pki_enrollment_grants_node_uuid"); err != nil {
+			return nil, err
+		}
+	}
 	return &Service{
 		db:             db,
 		pki:            pkiSvc,
@@ -245,7 +259,20 @@ func (s *Service) Enabled() bool {
 
 // CreateGrant creates a new server-assigned node identity intent and mints a
 // 256-bit one-time enrollment token (only SHA-256 digest stored in SQLite).
+func (s *Service) SetLifecycleHooks(hooks *LifecycleHooks) { s.hooks.Store(hooks) }
 func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (*CreatedGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	created, err := s.buildGrant(req, "")
+	if err != nil {
+		return nil, err
+	}
+	if err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return s.createGrantTx(tx, created, req.AuditRef) }); err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+func (s *Service) buildGrant(req CreateGrantRequest, boundNode string) (*CreatedGrant, error) {
 	if !s.Enabled() {
 		return nil, pki.ErrDisabled
 	}
@@ -281,19 +308,19 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (*Cre
 	if actor == "" {
 		actor = "admin"
 	}
-	auditRef := strings.TrimSpace(req.AuditRef)
-	if auditRef == "" {
-		auditRef = fmt.Sprintf("enroll-grant-%d", now.UnixNano())
-	}
 
 	grantID, err := randomPrefixedHex("grant-", 12)
 	if err != nil {
 		return nil, err
 	}
-	nodeUUID, err := newRandomUUIDv4()
-	if err != nil {
-		return nil, err
+	nodeUUID := boundNode
+	if nodeUUID == "" {
+		nodeUUID, err = newRandomUUIDv4()
+		if err != nil {
+			return nil, err
+		}
 	}
+
 	rawToken, tokenDigest, err := generateEnrollmentToken()
 	if err != nil {
 		return nil, err
@@ -314,31 +341,17 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (*Cre
 		UpdatedAt:                  now,
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&grant).Error; err != nil {
-			return err
-		}
-		return tx.Create(&EnrollmentAuditEvent{
-			AuditRef:  auditRef,
-			Actor:     actor,
-			GrantID:   grant.GrantID,
-			NodeUUID:  grant.NodeUUID,
-			EventType: "enrollment.grant_create",
-			Outcome:   "ok",
-			Detail:    fmt.Sprintf("purpose=%s name=%s expires_at=%s", grant.EnrollmentPurpose, grant.NodeName, grant.ExpiresAt.Format(time.RFC3339)),
-			CreatedAt: now,
-		}).Error
-	}); err != nil {
-		return nil, err
+	return &CreatedGrant{Grant: grant, RawToken: rawToken}, nil
+}
+func (s *Service) createGrantTx(tx *gorm.DB, created *CreatedGrant, auditRef string) error {
+	grant := created.Grant
+	if auditRef == "" {
+		auditRef = "enroll-create-" + grant.GrantID
 	}
-
-	return &CreatedGrant{
-		Grant:    grant,
-		RawToken: rawToken,
-	}, nil
+	if err := tx.Create(&created.Grant).Error; err != nil {
+		return err
+	}
+	return tx.Create(&EnrollmentAuditEvent{AuditRef: auditRef, Actor: grant.CreatedBy, GrantID: grant.GrantID, NodeUUID: grant.NodeUUID, EventType: "enrollment.grant_create", Outcome: "ok", Detail: fmt.Sprintf("purpose=%s name=%s expires_at=%s", grant.EnrollmentPurpose, grant.NodeName, grant.ExpiresAt.Format(time.RFC3339)), CreatedAt: grant.CreatedAt}).Error
 }
 
 // RevokeGrant revokes a still-pending enrollment grant so it can no longer be redeemed.
@@ -433,8 +446,10 @@ func (s *Service) Bootstrap(ctx context.Context, rawToken, sourceIP string, now 
 		return nil, ErrEnrollmentRejected
 	}
 	if grant.EnrollmentPurpose == PurposeMigrationReserved {
-		s.recordAudit(ctx, grant.GrantID, grant.NodeUUID, "agent", "enrollment.bootstrap", "rejected", "migration flow not yet enabled in P10.3", sourceIP, now)
-		return nil, ErrEnrollmentRejected
+		hooks := s.hooks.Load()
+		if hooks == nil || hooks.ValidateMigration == nil || hooks.ValidateMigration(s.db.WithContext(ctx), grant, now) != nil {
+			return nil, ErrEnrollmentRejected
+		}
 	}
 	authority, err := s.pki.Authority().Current(now)
 	if err != nil {
@@ -504,8 +519,11 @@ func (s *Service) Redeem(ctx context.Context, req RedeemRequest) (*EnrollmentRes
 			return ErrEnrollmentRejected
 		}
 		if grant.EnrollmentPurpose == PurposeMigrationReserved {
-			rejectCause = "migration_reserved not active in P10.3"
-			return ErrEnrollmentRejected
+			hooks := s.hooks.Load()
+			if hooks == nil || hooks.ValidateMigration == nil || hooks.ValidateMigration(tx, grant, now) != nil {
+				rejectCause = "migration intent unavailable"
+				return ErrEnrollmentRejected
+			}
 		}
 
 		issued, iErr := s.pki.IssueAndRegisterTx(tx, pki.IssueAndRegisterRequest{
@@ -555,6 +573,12 @@ func (s *Service) Redeem(ctx context.Context, req RedeemRequest) (*EnrollmentRes
 			return err
 		}
 
+		if hooks := s.hooks.Load(); hooks != nil && hooks.RecordIssued != nil {
+			if err := hooks.RecordIssued(tx, grant, issued, now); err != nil {
+				rejectCause = "machine enrollment state rejected"
+				return ErrEnrollmentRejected
+			}
+		}
 		res := &EnrollmentResult{
 			GrantID:          grant.GrantID,
 			NodeUUID:         issued.NodeUUID,

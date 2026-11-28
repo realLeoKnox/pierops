@@ -176,7 +176,13 @@ func (s *Service) SetMode(ctx context.Context, node, next, actor, reason string,
 		now = time.Now().UTC()
 	}
 	s.gate.Lock()
-	defer s.gate.Unlock()
+	hook := s.onChange
+	defer func() {
+		s.gate.Unlock()
+		if hook != nil {
+			hook(node, "")
+		}
+	}()
 	release, err := lockFile(s.fence.root)
 	if err != nil {
 		return err
@@ -196,10 +202,6 @@ func (s *Service) SetMode(ctx context.Context, node, next, actor, reason string,
 		}
 		return s.transitionTx(tx, mode, next, actor, reason, now)
 	})
-	// Even a DB failure may have committed the stricter external fence.
-	if s.onChange != nil {
-		s.onChange(node, "")
-	}
 	return err
 }
 
