@@ -673,3 +673,12 @@
   - 修复：`agent/internal/nethelper/linux_netns_integration_test.go` 在 `startHelperInNetns` 启动前清理遗留 socket，确保仅在新进程完成 `RecoverExpired()` + `RestoreCommitted()` 并重新绑定 socket 后才继续校验内核地址。
 - **验证：** `GOOS=linux GOARCH=amd64 go -C agent test -tags=integration -c ./internal/nethelper` 交叉编译通过；推送后核验 GitHub Actions 三项任务全部通过。
 - **对应提交：** 本次提交；前序 `7a5c515`。
+
+## 2026-11-28 · 045 · P10.1 修复上游 `jsruntime/child_process` 管道未读完即 `cmd.Wait()` 导致的 CI 偶发失败
+
+- **目标：** 根治 Run #30 (`a99c7d9`) 与 Run #31 (`aa3fc0c`) 中 `hub/pkg/jsruntime` `TestChildProcessPermissionAndExecution` 偶发失败问题，确保单次 CI Run 全部三项任务（全量测试+`-race`、漏洞扫描、3 节点 Linux netns 集成）稳定全绿。
+- **根因与改动：**
+  - `hub/pkg/jsruntime/child_process/child_process.go`：`spawnChild` 原先在独立 goroutine 中立即调用 `cmd.Wait()`，与 `pipeChildOutput` 读取 `StdoutPipe`/`StderrPipe` 并发竞争（违反 Go `os/exec` 要求“必须等所有 pipe 读取完毕后再调用 `Wait()`”），在快速调度的 Linux CI 上会导致管道提前关闭或 `"close"` 事件早于最后一块 `stdout` 触发。
+  - 修复：引入 `sync.WaitGroup` 等待 `stdout`/`stderr` 读取 goroutine 全部完成后再调用 `cmd.Wait()` 与触发 `"exit"`/`"close"`。
+- **验证：** 本地 `go -C hub test -count=20 ./pkg/jsruntime -run TestChildProcessPermissionAndExecution` 20/20 通过；`make vet` 通过；推送后核验远端 GitHub Actions Run #32 三项任务全部通过。
+- **对应提交：** 本次提交；前序 `aa3fc0c`。

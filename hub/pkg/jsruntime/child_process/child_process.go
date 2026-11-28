@@ -299,9 +299,13 @@ func (m *Module) spawnChild(vm *goja.Runtime, command string, arguments []string
 		return vm.ToValue(false)
 	})
 
-	m.pipeChildOutput(vm, stdoutReader, stdout, options.encoding)
-	m.pipeChildOutput(vm, stderrReader, stderr, options.encoding)
+	var pipeWG sync.WaitGroup
+	m.pipeChildOutput(vm, &pipeWG, stdoutReader, stdout, options.encoding)
+	m.pipeChildOutput(vm, &pipeWG, stderrReader, stderr, options.encoding)
 	go func() {
+		// os/exec requires all reads from StdoutPipe/StderrPipe to complete
+		// before cmd.Wait closes the pipes and before emitting "close".
+		pipeWG.Wait()
 		err := cmd.Wait()
 		cancel()
 		m.runtime.RemoveResource(resourceID)
@@ -414,13 +418,15 @@ func childCallback(call goja.FunctionCall) goja.Callable {
 	return nil
 }
 
-func (m *Module) pipeChildOutput(vm *goja.Runtime, reader io.Reader, stream *goja.Object, encoding string) {
+func (m *Module) pipeChildOutput(vm *goja.Runtime, wg *sync.WaitGroup, reader io.Reader, stream *goja.Object, encoding string) {
 	push, _ := goja.AssertFunction(stream.Get("push"))
 	setEncoding, _ := goja.AssertFunction(stream.Get("setEncoding"))
 	if encoding != "" && setEncoding != nil {
 		_, _ = setEncoding(stream, vm.ToValue(encoding))
 	}
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		data := make([]byte, 32*1024)
 		for {
 			count, err := reader.Read(data)
