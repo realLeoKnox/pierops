@@ -820,3 +820,12 @@
 - **验证：** PKI 与 Enrollment 完整 race 通过；新增旧记录精度迁移、篡改拒绝，以及完整 Generation 清单丢失时拒绝恢复旧平面配置。最终 `make test` 再次执行，Hub 除两项既有 macOS jsruntime 环境用例外全部通过；Agent 已独立全量通过，未降低旧测试断言。
 - **边界与下一步：** 此为 Section 0 追加收尾，不进入 P10.4；仍需最终公开检查、推送及远端三任务全绿。真实环境验收和生产 CA 不在本次操作范围。
 - **对应提交：** 本次提交；前序 `74963d3`。
+
+## 2026-11-28 · 057 · Codex P10.3 远端验收通过，开始 P10.4 认证模式与防降级存储
+
+- **前置门禁实际结果：** `039694341ff363dc7151e6594ba090d798c5f5bb` 已推送 main。GitHub Actions [Run #37](https://github.com/realLeoKnox/pierops/actions/runs/46154602185) 的 Test, vet and repository checks、Known vulnerabilities、Fabric 3-node Linux netns integration 三任务全部 completed/success。重新核实了全量 Linux 测试与核心 race，不因 macOS 的两项既有 jsruntime 环境失败修改测试。最终原样 `make check-public` 通过；另以原扫描规则批量读取全部 Git 对象核查 52 个可达提交、1132 个不同路径/内容组合、1114 个 blob，零发现，包含最终时间修复提交。
+- **P10.4 第一步：** 新增 `hub/internal/machine`。持久化 legacy/migration_pending/mtls_only/suspended/revoked 模式、机器审计及独立于 SQLite/PKI Generation 的认证 fence。限制状态先持久化 fence 再提交 SQLite，提交失败只能收紧；旧数据库恢复、状态缺失/不一致、账本缺失或损坏均拒绝降级。提供显式、只向限制方向的数据库状态恢复。新增完整 PKI 验证与模式联合校验入口，为后续监听器复用。
+- **安全与存储：** Unix 受保护目录、所有权/权限检查、os.Root/O_NOFOLLOW、跨进程锁、原子文件和 fsync。永久撤销不可转回冻结或旧 Token。该模块不赋予用户运维授权、不操作 WireGuard Peer。
+- **验证：** 新增单 SQLite 连接测试：恢复旧快照后旧认证仍拒绝、重开服务不降级、显式恢复仍保持冻结、永久撤销不可逆、审计写失败事务回滚后 fence 仍拒绝旧认证、账本丢失重启拒绝及符号链接拒绝；`go test -race ./internal/machine -count=1` 通过。Makefile 将新模块加入 race 与格式检查。
+- **边界：** 目前是 P10.4 核心状态模块，尚未接入生产路由或启动任何 mTLS Listener，续期、迁移、统一传输和 Identity Center 继续实施。新增 MTLS 文档按实现状态更新，不将目标功能写作已完成。
+- **对应提交：** 本次提交；前序 `0396943`。执行者 Codex。
