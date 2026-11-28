@@ -74,7 +74,7 @@ avoid leaking credentials in process lists or shell history.`,
 
 func init() {
 	enrollCmd.Flags().StringVar(&enrollEndpoint, "endpoint", "", "Verified HTTPS Hub base URL (e.g. https://hub.example)")
-	enrollCmd.Flags().StringVar(&enrollStateDir, "state-dir", "/var/lib/pierops-agent/identity", "Local 0700 directory for node.key (0600), certificate.crt, and identity.json")
+	enrollCmd.Flags().StringVar(&enrollStateDir, "state-dir", "/var/lib/pierops-agent/identity", "Local 0700 directory for immutable identity generations and enrollment checkpoints")
 	enrollCmd.Flags().StringVar(&enrollCACert, "ca-cert", "", "Optional PEM path for private Hub HTTPS server CA")
 	enrollCmd.Flags().BoolVar(&enrollTokenStdin, "token-stdin", false, "Read one-time enrollment token from stdin without prompting")
 	RootCmd.AddCommand(enrollCmd)

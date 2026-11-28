@@ -1,0 +1,15 @@
+//go:build !unix
+
+package enrollment
+
+import (
+	"errors"
+	"os"
+)
+
+const noFollow = 0
+
+func checkOwner(info os.FileInfo) error { return errors.New("secure enrollment storage requires Unix") }
+func lockStore(root *os.Root) (func(), error) {
+	return nil, errors.New("secure enrollment storage requires Unix")
+}

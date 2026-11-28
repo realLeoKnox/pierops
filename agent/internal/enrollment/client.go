@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -27,10 +28,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
+
 	"strconv"
 	"strings"
 	"time"
+
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
 
 const (
@@ -48,7 +51,7 @@ type Options struct {
 }
 
 // PersistedIdentity stores non-secret node identity metadata alongside
-// `node.key` (0600), `certificate.crt`, and `chain.crt` inside `StateDir`.
+// the private key and certificate chain in one immutable identity generation.
 type PersistedIdentity struct {
 	NodeUUID     string    `json:"node_uuid"`
 	TrustDomain  string    `json:"trust_domain"`
@@ -63,12 +66,17 @@ type PersistedIdentity struct {
 }
 
 type pendingState struct {
-	Endpoint    string `json:"endpoint"`
-	RequestID   string `json:"request_id"`
-	GrantID     string `json:"grant_id"`
-	NodeUUID    string `json:"node_uuid"`
-	TrustDomain string `json:"trust_domain"`
-	CSRPEM      string `json:"csr_pem"`
+	Version          int             `json:"version"`
+	Phase            string          `json:"phase"`
+	TokenDigest      string          `json:"token_digest"`
+	ClientCARootsPEM string          `json:"client_ca_roots_pem"`
+	Response         *enrollResponse `json:"response,omitempty"`
+	Endpoint         string          `json:"endpoint"`
+	RequestID        string          `json:"request_id"`
+	GrantID          string          `json:"grant_id"`
+	NodeUUID         string          `json:"node_uuid"`
+	TrustDomain      string          `json:"trust_domain"`
+	CSRPEM           string          `json:"csr_pem"`
 }
 
 type apiEnvelope struct {
@@ -78,11 +86,12 @@ type apiEnvelope struct {
 }
 
 type bootstrapResponse struct {
-	GrantID     string    `json:"grant_id"`
-	NodeUUID    string    `json:"node_uuid"`
-	TrustDomain string    `json:"trust_domain"`
-	NodeName    string    `json:"node_name"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	ClientCARootsPEM string    `json:"client_ca_roots_pem"`
+	GrantID          string    `json:"grant_id"`
+	NodeUUID         string    `json:"node_uuid"`
+	TrustDomain      string    `json:"trust_domain"`
+	NodeName         string    `json:"node_name"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
 
 type enrollResponse struct {
@@ -125,102 +134,123 @@ func Enroll(ctx context.Context, opts Options) (*PersistedIdentity, error) {
 	if stateDir == "" {
 		return nil, errors.New("state_dir is required")
 	}
-	if err := ensureDir0700(stateDir); err != nil {
-		return nil, err
-	}
 
-	httpClient, err := buildVerifiedHTTPSClient(opts.CACert)
+	store, err := openIdentityStore(stateDir)
 	if err != nil {
 		return nil, err
 	}
+	defer store.close()
+	if active, e := store.active(); e != nil {
+		return nil, e
+	} else if active {
+		return nil, errors.New("existing node identity is protected; enrollment cannot overwrite it")
+	}
+	client, err := buildVerifiedHTTPSClient(opts.CACert)
+	if err != nil {
+		return nil, err
+	}
+	defer client.CloseIdleConnections()
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
-
-	keyPath := filepath.Join(stateDir, "node.key")
-	pendingPath := filepath.Join(stateDir, "pending_enrollment.json")
-	certPath := filepath.Join(stateDir, "certificate.crt")
-	chainPath := filepath.Join(stateDir, "chain.crt")
-	idPath := filepath.Join(stateDir, "identity.json")
-
-	privKey, err := loadOrGenerateEd25519Key(keyPath)
-	if err != nil {
-		return nil, err
-	}
-
-	var res *enrollResponse
-	if pending, ok, pErr := loadPendingState(pendingPath); pErr != nil {
+	raw, pErr := store.read("pending_enrollment.json")
+	var pending pendingState
+	if pErr == nil {
+		if err = json.Unmarshal(raw, &pending); err != nil {
+			return nil, errors.New("corrupted pending enrollment; preserve state for administrator recovery")
+		}
+	} else if !errors.Is(pErr, os.ErrNotExist) {
 		return nil, pErr
-	} else if ok {
-		if pending.Endpoint != endpoint {
-			return nil, fmt.Errorf("pending enrollment endpoint %q does not match requested %q", pending.Endpoint, endpoint)
-		}
-		res, err = recoverLostEnrollment(ctx, httpClient, endpoint, token, pending, privKey)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		boot, bErr := callBootstrap(ctx, httpClient, endpoint, token)
-		if bErr != nil {
-			return nil, bErr
-		}
-		reqID, rErr := randomHex(16)
-		if rErr != nil {
-			return nil, rErr
-		}
-		csrPEM, cErr := createNodeCSRPEM(privKey, boot.NodeUUID, boot.TrustDomain)
-		if cErr != nil {
-			return nil, cErr
-		}
-		p := pendingState{
-			Endpoint:    endpoint,
-			RequestID:   "enr-" + reqID,
-			GrantID:     boot.GrantID,
-			NodeUUID:    boot.NodeUUID,
-			TrustDomain: boot.TrustDomain,
-			CSRPEM:      string(csrPEM),
-		}
-		rawPending, _ := json.MarshalIndent(p, "", "  ")
-		if err := writeFileAtomic(pendingPath, rawPending, 0o600); err != nil {
-			return nil, fmt.Errorf("persist pending enrollment checkpoint: %w", err)
-		}
-		res, err = callRedeem(ctx, httpClient, endpoint, token, p.RequestID, p.CSRPEM)
-		if err != nil {
-			return nil, err
+	}
+	// A pending request must never silently generate a replacement key.
+	if pErr == nil {
+		if _, err = store.read("node.key"); err != nil {
+			return nil, errors.New("pending enrollment key missing or unsafe; preserve state for administrator recovery")
 		}
 	}
-
-	if err := verifyIssuedCertificate(res, privKey.Public().(ed25519.PublicKey), nowFn()); err != nil {
-		return nil, err
-	}
-
-	persisted := &PersistedIdentity{
-		NodeUUID:     res.NodeUUID,
-		TrustDomain:  res.TrustDomain,
-		NodeName:     res.NodeName,
-		SerialNumber: res.SerialNumber,
-		IssuingCAID:  res.IssuingCAID,
-		NotBefore:    res.NotBefore.UTC(),
-		NotAfter:     res.NotAfter.UTC(),
-		HubPublicKey: res.HubPublicKey,
-		HubKeyID:     res.HubKeyID,
-		EnrolledAt:   nowFn().UTC(),
-	}
-	idJSON, err := json.MarshalIndent(persisted, "", "  ")
+	key, err := store.key()
 	if err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(certPath, []byte(res.CertificatePEM), 0o644); err != nil {
+	tokenHash := sha256.Sum256([]byte(token))
+	tokenDigest := hex.EncodeToString(tokenHash[:])
+	save := func() error {
+		raw, e := json.Marshal(&pending)
+		if e != nil {
+			return e
+		}
+		return store.write("pending_enrollment.json", raw)
+	}
+	if errors.Is(pErr, os.ErrNotExist) {
+		boot, e := callBootstrap(ctx, client, endpoint, token)
+		if e != nil {
+			return nil, e
+		}
+		csr, e := createNodeCSRPEM(key, boot.NodeUUID, boot.TrustDomain)
+		if e != nil {
+			return nil, e
+		}
+		requestID, e := randomHex(16)
+		if e != nil {
+			return nil, e
+		}
+		pending = pendingState{Version: 1, Phase: "prepared", TokenDigest: tokenDigest, Endpoint: endpoint, RequestID: "enr-" + requestID, GrantID: boot.GrantID, NodeUUID: boot.NodeUUID, TrustDomain: boot.TrustDomain, CSRPEM: string(csr), ClientCARootsPEM: boot.ClientCARootsPEM}
+		if e = save(); e != nil {
+			return nil, e
+		}
+	}
+	if pending.Version != 1 || pending.TokenDigest != tokenDigest || pending.Endpoint != endpoint || pending.GrantID == "" || pending.RequestID == "" || pending.ClientCARootsPEM == "" {
+		return nil, errors.New("pending enrollment binding invalid; preserve original grant and state for administrator recovery")
+	}
+	if err = validatePendingCSR(&pending, key.Public().(ed25519.PublicKey)); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(chainPath, []byte(res.ChainPEM), 0o644); err != nil {
+	switch pending.Phase {
+	case "prepared", "redeem_unknown", "response_received":
+	default:
+		return nil, errors.New("unknown pending enrollment phase")
+	}
+	res := pending.Response
+	if res == nil {
+		// Persist unknown BEFORE sending. After a crash the exact Redeem is tried
+		// again; a still-pending grant succeeds, a consumed grant uses PoP recovery.
+		wasUnknown := pending.Phase == "redeem_unknown"
+		pending.Phase = "redeem_unknown"
+		if err = save(); err != nil {
+			return nil, err
+		}
+		res, err = callRedeem(ctx, client, endpoint, token, pending.RequestID, pending.CSRPEM)
+		if err != nil {
+			if !wasUnknown {
+				return nil, err
+			}
+			res, err = recoverLostEnrollment(ctx, client, endpoint, token, &pending, key)
+			if err != nil {
+				return nil, errors.New("enrollment unresolved; retry with the same grant and state before its recovery window ends")
+			}
+		}
+		if err = verifyIssuedCertificate(res, &pending, key.Public().(ed25519.PublicKey), nowFn()); err != nil {
+			return nil, err
+		}
+		pending.Response = res
+		pending.Phase = "response_received"
+		if err = save(); err != nil {
+			return nil, err
+		}
+	}
+	if err = verifyIssuedCertificate(res, &pending, key.Public().(ed25519.PublicKey), nowFn()); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(idPath, idJSON, 0o600); err != nil {
+	persisted := &PersistedIdentity{NodeUUID: res.NodeUUID, TrustDomain: res.TrustDomain, NodeName: res.NodeName, SerialNumber: res.SerialNumber, IssuingCAID: res.IssuingCAID, NotBefore: res.NotBefore.UTC(), NotAfter: res.NotAfter.UTC(), HubPublicKey: res.HubPublicKey, HubKeyID: res.HubKeyID, EnrolledAt: nowFn().UTC()}
+	if err = store.activate(res, &pending, key, persisted); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(pendingPath)
+	// Cleanup is not the commit point: the active pointer protects the identity
+	// even if power is lost before this best-effort checkpoint removal.
+	_ = store.root.Remove("pending_enrollment.json")
+	_ = store.root.Remove("node.key")
+	_ = store.syncDir(".")
 	return persisted, nil
 }
 
@@ -310,6 +340,9 @@ func recoverLostEnrollment(ctx context.Context, client *http.Client, endpoint, t
 	}, &ch); err != nil {
 		return nil, err
 	}
+	if ch.GrantID != pending.GrantID || ch.RequestID != pending.RequestID || ch.ChallengeID == "" || ch.Nonce == "" {
+		return nil, errors.New("recovery challenge binding mismatch")
+	}
 	payload := []byte(recoverySignDomain + ch.ChallengeID + "\x00" + ch.GrantID + "\x00" + pending.RequestID + "\x00" + ch.Nonce)
 	sig := ed25519.Sign(privKey, payload)
 
@@ -362,108 +395,108 @@ func postJSON(ctx context.Context, client *http.Client, targetURL string, reqBod
 	return nil
 }
 
-func verifyIssuedCertificate(res *enrollResponse, expectedPub ed25519.PublicKey, now time.Time) error {
-	if res == nil || strings.TrimSpace(res.CertificatePEM) == "" || strings.TrimSpace(res.ChainPEM) == "" {
-		return errors.New("enrollment response missing certificate or chain")
+func validatePendingCSR(p *pendingState, pub ed25519.PublicKey) error {
+	block, rest := pem.Decode([]byte(p.CSRPEM))
+	if block == nil || block.Type != "CERTIFICATE REQUEST" || strings.TrimSpace(string(rest)) != "" {
+		return errors.New("invalid pending CSR")
 	}
-	leafBlock, leafRest := pem.Decode([]byte(res.CertificatePEM))
-	if leafBlock == nil || leafBlock.Type != "CERTIFICATE" || len(strings.TrimSpace(string(leafRest))) > 0 {
-		return errors.New("malformed leaf certificate PEM")
-	}
-	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
 	if err != nil {
-		return fmt.Errorf("parse leaf certificate: %w", err)
+		return errors.New("invalid pending CSR")
 	}
-	leafPub, ok := leaf.PublicKey.(ed25519.PublicKey)
-	if !ok || !leafPub.Equal(expectedPub) {
-		return errors.New("returned certificate public key does not match local node private key")
-	}
-	if leaf.IsCA || (leaf.KeyUsage&x509.KeyUsageCertSign) != 0 || (leaf.KeyUsage&x509.KeyUsageDigitalSignature) == 0 {
-		return errors.New("returned certificate has invalid CA or KeyUsage flags")
-	}
-	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
-		return errors.New("returned certificate must carry exclusively ClientAuth EKU")
-	}
-	wantURI := "spiffe://" + res.TrustDomain + "/node/" + res.NodeUUID
-	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != wantURI {
-		return fmt.Errorf("returned certificate URI SAN %v does not match %q", leaf.URIs, wantURI)
-	}
-	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
-		return errors.New("returned certificate is outside its validity window")
-	}
-
-	// Parse chain and verify leaf was signed by the accompanying Issuing CA.
-	var chainCerts []*x509.Certificate
-	rest := []byte(res.ChainPEM)
-	for len(strings.TrimSpace(string(rest))) > 0 {
-		var blk *pem.Block
-		blk, rest = pem.Decode(rest)
-		if blk == nil || blk.Type != "CERTIFICATE" {
-			return errors.New("malformed certificate chain PEM")
-		}
-		c, cErr := x509.ParseCertificate(blk.Bytes)
-		if cErr != nil {
-			return cErr
-		}
-		chainCerts = append(chainCerts, c)
-	}
-	if len(chainCerts) < 2 || !bytes.Equal(chainCerts[0].Raw, leaf.Raw) {
-		return errors.New("returned certificate chain is incomplete")
-	}
-	issuing := chainCerts[1]
-	if !issuing.IsCA || !issuing.MaxPathLenZero || issuing.MaxPathLen != 0 {
-		return errors.New("returned issuing CA violates MaxPathLen=0 constraint")
-	}
-	if err := leaf.CheckSignatureFrom(issuing); err != nil {
-		return fmt.Errorf("leaf certificate signature against issuing CA failed: %w", err)
+	key, ok := csr.PublicKey.(ed25519.PublicKey)
+	if !ok || !key.Equal(pub) || csr.SignatureAlgorithm != x509.PureEd25519 || csr.CheckSignature() != nil || len(csr.URIs) != 1 || csr.URIs[0].String() != "spiffe://"+p.TrustDomain+"/node/"+p.NodeUUID {
+		return errors.New("pending CSR identity/key binding mismatch")
 	}
 	return nil
 }
-
-func loadOrGenerateEd25519Key(path string) (ed25519.PrivateKey, error) {
-	if err := ensureNoSymlink(path); err != nil {
-		return nil, err
+func parseEnrollmentCertificates(raw string) ([]*x509.Certificate, error) {
+	var out []*x509.Certificate
+	for strings.TrimSpace(raw) != "" {
+		block, rest := pem.Decode([]byte(raw))
+		if block == nil || block.Type != "CERTIFICATE" {
+			return nil, errors.New("malformed certificate PEM")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("invalid X.509 certificate")
+		}
+		out = append(out, cert)
+		raw = string(rest)
 	}
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		info, sErr := os.Lstat(path)
-		if sErr != nil {
-			return nil, sErr
-		}
-		if runtime.GOOS != "windows" && (info.Mode().Perm()&0o077) != 0 {
-			return nil, fmt.Errorf("existing node key %s has permissive mode %04o", path, info.Mode().Perm())
-		}
-		blk, _ := pem.Decode(raw)
-		if blk == nil {
-			return nil, errors.New("malformed local node private key PEM")
-		}
-		parsed, pErr := x509.ParsePKCS8PrivateKey(blk.Bytes)
-		if pErr != nil {
-			return nil, pErr
-		}
-		priv, ok := parsed.(ed25519.PrivateKey)
-		if !ok || len(priv) != ed25519.PrivateKeySize {
-			return nil, errors.New("local node key is not Ed25519")
-		}
-		return priv, nil
+	if len(out) == 0 {
+		return nil, errors.New("empty certificate bundle")
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	return out, nil
+}
+func verifyIssuedCertificate(res *enrollResponse, p *pendingState, expectedPub ed25519.PublicKey, now time.Time) error {
+	if res == nil || p == nil || res.NodeUUID != p.NodeUUID || res.TrustDomain != p.TrustDomain || res.GrantID != p.GrantID {
+		return errors.New("returned identity does not match pending enrollment")
 	}
-
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err := validatePendingCSR(p, expectedPub); err != nil {
+		return err
+	}
+	leafs, err := parseEnrollmentCertificates(res.CertificatePEM)
+	if err != nil || len(leafs) != 1 {
+		return errors.New("malformed leaf certificate PEM")
+	}
+	leaf := leafs[0]
+	pub, ok := leaf.PublicKey.(ed25519.PublicKey)
+	if !ok || !pub.Equal(expectedPub) {
+		return errors.New("returned certificate public key does not match local node private key")
+	}
+	if leaf.SignatureAlgorithm != x509.PureEd25519 || leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage != x509.KeyUsageDigitalSignature || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(leaf.UnknownExtKeyUsage) != 0 {
+		return errors.New("invalid client certificate algorithms or usages")
+	}
+	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://"+p.TrustDomain+"/node/"+p.NodeUUID || len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 0 || len(leaf.EmailAddresses) != 0 {
+		return errors.New("returned certificate SAN does not match pending identity")
+	}
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || !leaf.NotBefore.Equal(res.NotBefore) || !leaf.NotAfter.Equal(res.NotAfter) || leaf.SerialNumber.Sign() <= 0 || leaf.SerialNumber.BitLen() > 127 || fmt.Sprintf("%032x", leaf.SerialNumber) != res.SerialNumber {
+		return errors.New("certificate time or serial metadata mismatch")
+	}
+	chain, err := parseEnrollmentCertificates(res.ChainPEM)
+	if err != nil || len(chain) != 2 || !bytes.Equal(chain[0].Raw, leaf.Raw) {
+		return errors.New("invalid client certificate chain")
+	}
+	issuer := chain[1]
+	if !issuer.IsCA || !issuer.BasicConstraintsValid || !issuer.MaxPathLenZero || issuer.MaxPathLen != 0 || issuer.SignatureAlgorithm != x509.PureEd25519 || issuer.KeyUsage&x509.KeyUsageCertSign == 0 || leaf.NotAfter.After(issuer.NotAfter) {
+		return errors.New("invalid issuing CA")
+	}
+	if _, ok := issuer.PublicKey.(ed25519.PublicKey); !ok {
+		return errors.New("issuing CA must use Ed25519")
+	}
+	caID := hex.EncodeToString(issuer.SubjectKeyId)
+	if caID == "" {
+		sum := sha256.Sum256(issuer.RawSubjectPublicKeyInfo)
+		caID = hex.EncodeToString(sum[:20])
+	}
+	if caID != res.IssuingCAID {
+		return errors.New("issuing CA metadata mismatch")
+	}
+	roots, err := parseEnrollmentCertificates(p.ClientCARootsPEM)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return nil, err
+	rootPool := x509.NewCertPool()
+	for _, root := range roots {
+		if !root.IsCA || root.CheckSignatureFrom(root) != nil || root.SignatureAlgorithm != x509.PureEd25519 {
+			return errors.New("invalid pinned client CA root")
+		}
+		if _, ok := root.PublicKey.(ed25519.PublicKey); !ok {
+			return errors.New("client root must use Ed25519")
+		}
+		rootPool.AddCert(root)
 	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE" + " KEY", Bytes: der})
-	if err := writeFileAtomic(path, pemBytes, 0o600); err != nil {
-		return nil, err
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(issuer)
+	if _, err = leaf.Verify(x509.VerifyOptions{Roots: rootPool, Intermediates: intermediates, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return errors.New("client certificate does not chain to pinned enrollment roots")
 	}
-	return priv, nil
+	hubPub, err := v2.ParsePublicKey(res.HubPublicKey)
+	if err != nil || v2.PublicKeyID(hubPub) != res.HubKeyID {
+		return errors.New("invalid Hub ticket verification key or ID")
+	}
+	return nil
 }
 
 func createNodeCSRPEM(priv ed25519.PrivateKey, nodeUUID, trustDomain string) ([]byte, error) {
@@ -481,37 +514,6 @@ func createNodeCSRPEM(priv ed25519.PrivateKey, nodeUUID, trustDomain string) ([]
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
 }
 
-func loadPendingState(path string) (*pendingState, bool, error) {
-	if err := ensureNoSymlink(path); err != nil {
-		return nil, false, err
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	var st pendingState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return nil, false, fmt.Errorf("corrupted pending_enrollment.json: %w", err)
-	}
-	return &st, true, nil
-}
-
-func ensureDir0700(dir string) error {
-	if err := ensureNoSymlink(dir); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if runtime.GOOS != "windows" {
-		return os.Chmod(dir, 0o700)
-	}
-	return nil
-}
-
 func ensureNoSymlink(path string) error {
 	info, err := os.Lstat(path)
 	if err == nil && (info.Mode()&os.ModeSymlink != 0) {
@@ -523,46 +525,6 @@ func ensureNoSymlink(path string) error {
 	parent := filepath.Dir(path)
 	if pInfo, pErr := os.Lstat(parent); pErr == nil && (pInfo.Mode()&os.ModeSymlink != 0) {
 		return fmt.Errorf("symlink forbidden at parent directory %s", parent)
-	}
-	return nil
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	if err := ensureNoSymlink(path); err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	if err := ensureDir0700(dir); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".enroll-tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
 	}
 	return nil
 }

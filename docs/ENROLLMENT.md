@@ -13,7 +13,7 @@
 2. **身份权威由可信 Grant 决定**：
    - `node_uuid` 与 `trust_domain` 由 Hub 管理员创建 Grant 时在服务端生成并绑定，客户端不得自行指定或冒用其他节点 UUID。
    - `node_name` 与 `allowed_initial_capabilities` 仅作为展示与初始策略元数据，**绝不构成身份认证依据**。
-   - `POST /api/enrollment/v1/bootstrap` 需在请求体携带有效一次性凭证才返回服务端分配的 `(grant_id, node_uuid, trust_domain)`；也可直接向 `POST /api/enrollment/v1/redeem` 提交不含 SAN 的裸 Ed25519 CSR。
+   - `POST /api/enrollment/v1/bootstrap` 需在请求体携带有效一次性凭证才返回服务端分配的 `(grant_id, node_uuid, trust_domain)` 和仅用于 ClientAuth 的身份根 `client_ca_roots_pem`；也可直接向 `POST /api/enrollment/v1/redeem` 提交不含 SAN 的裸 Ed25519 CSR。
 
 ---
 
@@ -99,7 +99,7 @@ sequenceDiagram
 
 - Agent 端独立实现于 `agent/internal/enrollment/client.go` 与 `agent/cmd/enroll.go`，**不跨模块导入 Hub 私有包**。
 - 原始凭证仅通过 **stdin**（`--token-stdin` 或交互输入）读取，拒绝命令行参数传参，避免进入 `ps` 或 Shell 历史。
-- 本地目录 `<state_dir>` 强制 `0700`，`node.key`、`pending_enrollment.json` 与 `identity.json` 强制 `0600`，`os.Lstat` 拒绝符号链接并原子落盘；落盘前强制校验证书公钥匹配本地 `node.key`、`!IsCA`、仅 `ClientAuth` EKU、SPIFFE URI SAN 匹配及证书链签名有效。
+- 本地目录 `<state_dir>` 要求 `0700`，私钥、检查点和完整身份文件均为 `0600`；使用下述不可变 Generation 与单一活动指针，不再将一组平面文件依次替换。落盘前绑定 pending 身份、原 CSR/私钥及 bootstrap 固定的身份根，校验完整链。
 
 ```bash
 printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
@@ -112,7 +112,7 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 
 ## 7. P10.4 对接规范与当前实现限制
 
-- **P10.4 mTLS 对接**：P10.4 启用在线 TLS 1.3 mTLS 监听器时，Agent 使用本阶段落盘的 `node.key` + `chain.crt` 发起双向 TLS 连接，Hub 经 `pki.Service.VerifyRegisteredClientCertificate` 验证并绑定 `VerifiedIdentity.NodeUUID`；同时基于 `EnrollmentGrant.EnrollmentPurpose == migration_reserved` 的受控旧 Token 迁移流程将在 P10.4 正式设计上线。
+- **P10.4 mTLS 对接**：P10.4 启用在线 TLS 1.3 mTLS 监听器时，Agent 使用 `LoadIdentity` 从同一活动 Generation 读取 `node.key` + `chain.crt` 发起双向 TLS 连接，Hub 经 `pki.Service.VerifyRegisteredClientCertificate` 验证并绑定 `VerifiedIdentity.NodeUUID`；同时基于 `EnrollmentGrant.EnrollmentPurpose == migration_reserved` 的受控旧 Token 迁移流程将在 P10.4 正式设计上线。
 - **当前限制**：
   1. 本阶段未开放正式 mTLS 数据上报或控制通道，既有监控/运维仍依赖原有 Token + Ed25519 操作票据；
   2. `migration_reserved` 仅作为 Grant 数据字段预留，P10.3 在 `Bootstrap`/`Redeem` 中显式拒绝未就绪的迁移兑换；
@@ -133,3 +133,32 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 - Hub 原监听器仍是 HTTP，生产注册只允许经已验证 HTTPS 反代到回环/隔离网络；本次没有启用 mTLS。示例 Caddy 对四个注册入口免除浏览器 BasicAuth，但仍受 Grant 校验保护。PKI 未配置时接口为 503，不能靠部署示例自动生成生产 CA。
 
 服务内部测试时钟 `Now` 只允许可信 Go 调用方设置，不属于 HTTP schema；公开兑换与恢复请求携带 `now`/`Now` 会被严格解码拒绝，凭证过期、证书有效期和恢复窗口只以 Hub 服务端时间判断。
+
+
+## Agent 断点状态与本地身份 Generation（P10.3 安全收尾）
+
+`pending_enrollment.json` 保存版本、规范化 endpoint、原 Grant ID、UUID、trust domain、request_id、原 CSR、凭证摘要和通过可信 HTTPS bootstrap 固定的 ClientAuth 根；不保存原凭证。状态依次为 `prepared`（请求未发送）、`redeem_unknown`（发送前持久化，结果可能未知）、`response_received`（完整验证后的响应已持久化）。第一次网络失败保留原状态；再次运行先用原请求兑换，若已消费再用原私钥挑战恢复。未到达 Hub 的请求因此可以继续兑换；已到达的请求不会生成新 UUID、request_id 或密钥。恢复 challenge 也必须匹配原 Grant/request_id。
+
+已收到并持久化响应后，本地中断可离线重试落盘，无需再次调用 Hub。未知结果仍受服务端 Grant 期限与默认五分钟恢复窗口限制。超出窗口、旧格式 pending、不匹配的凭证摘要、CSR 损坏或私钥丢失，均拒绝自动重置或换钥；保留现场，由管理员核对服务端登记后决定撤销及重新授权。不能通过删除检查点来宣称恢复成功。
+
+```text
+<state_dir>/                         0700
+  .identity.lock                    0600（跨进程非阻塞排他锁）
+  node.key                          0600（仅注册检查点阶段）
+  pending_enrollment.json            0600（仅注册检查点阶段）
+  identity-layout-v1                0600（禁止指针丢失后重新注册）
+  active_generation                 0600（唯一提交点）
+  generations/<random-id>/          0700（不可变）
+    node.key                        0600
+    certificate.crt                 0600
+    chain.crt                       0600
+    client-ca-roots.crt              0600
+    identity.json                   0600
+    generation.json                 0600（文件摘要清单）
+```
+
+所有文件及目录在活动指针发布前持久化，并重读验证清单与私钥/证书匹配。使用 `os.Root` 固定目录描述符、相对读写、Unix `O_NOFOLLOW`、所有权/权限/路径检查，拒绝不可信所有者、可被他人写入的非 sticky 祖先和符号链接。系统 `/var`、`/tmp` 别名规范化后检查真实路径。并发注册立即拒绝；非 Unix 平台安全存储暂不启用。宿主 root/同 UID 攻击者控制受保护目录仍超出文件隔离保证。
+
+存在活动指针或旧格式已注册身份时，`enroll` 一律拒绝覆盖。发布后、清理前崩溃仍以完整活动版本为准。若活动指针丢失，只有仍有完整 `response_received` 检查点时允许恢复本次未完成激活，否则拒绝重新注册并要求管理员恢复。旧完整身份不在注册命令中自动迁移。
+
+叶证书校验以本地 pending 为依据：Grant/UUID/domain、CSR 签名及公钥、Ed25519、ClientAuth 专用 EKU、精确 DigitalSignature usage、无额外 DNS/IP/email SAN、有效期、规范序列号及 CA ID 与元数据一致，完整链必须到达 bootstrap 已固定根。Hub 票据公钥须可解析且对应 Key ID 匹配。ClientAuth 根从不加入通用 HTTPS Server CA 池，`--ca-cert` 继续只用于验证注册 HTTPS 服务端。

@@ -140,11 +140,12 @@ type CreatedGrant struct {
 // BootstrapInfo returns server-trusted node UUID and trust domain to an Agent
 // presenting a valid unconsumed token over verified HTTPS.
 type BootstrapInfo struct {
-	GrantID     string    `json:"grant_id"`
-	NodeUUID    string    `json:"node_uuid"`
-	TrustDomain string    `json:"trust_domain"`
-	NodeName    string    `json:"node_name"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	ClientCARootsPEM string    `json:"client_ca_roots_pem"`
+	GrantID          string    `json:"grant_id"`
+	NodeUUID         string    `json:"node_uuid"`
+	TrustDomain      string    `json:"trust_domain"`
+	NodeName         string    `json:"node_name"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
 
 // RedeemRequest is submitted by an Agent over verified HTTPS to redeem a grant.
@@ -435,12 +436,17 @@ func (s *Service) Bootstrap(ctx context.Context, rawToken, sourceIP string, now 
 		s.recordAudit(ctx, grant.GrantID, grant.NodeUUID, "agent", "enrollment.bootstrap", "rejected", "migration flow not yet enabled in P10.3", sourceIP, now)
 		return nil, ErrEnrollmentRejected
 	}
+	authority, err := s.pki.Authority().Current(now)
+	if err != nil {
+		return nil, ErrEnrollmentRejected
+	}
 	return &BootstrapInfo{
-		GrantID:     grant.GrantID,
-		NodeUUID:    grant.NodeUUID,
-		TrustDomain: grant.TrustDomain,
-		NodeName:    grant.NodeName,
-		ExpiresAt:   grant.ExpiresAt.UTC(),
+		ClientCARootsPEM: string(authority.ClientTrustRootsPEM()),
+		GrantID:          grant.GrantID,
+		NodeUUID:         grant.NodeUUID,
+		TrustDomain:      grant.TrustDomain,
+		NodeName:         grant.NodeName,
+		ExpiresAt:        grant.ExpiresAt.UTC(),
 	}, nil
 }
 
