@@ -575,3 +575,11 @@
   - `make check-public` 通过。
 - **未完成事项与边界：** P7–P10 已完成本地实现与单测，但尚未在 Debian 13 真机/隔离 Linux 环境中完成真实 WireGuard/nftables 抓包、回滚与密钥轮换实机验收；生产级网络写能力开放前须完成该实机门槛验证。后续可选阶段为 P11（多核心/复杂拓扑）与 P12（可选 Gateway 服务发布）。
 - **对应提交：** 本次提交；前序 `d8b6538`。
+
+## 2026-11-28 · 038 · 增加 GitHub Actions Linux Agent / Net-Helper 发布流水线
+
+- **目标：** 满足不将编译产物提交 Git 历史的公开仓库卫生边界，同时支持在无 Go 环境的 Debian 13 节点上直接从 GitHub Releases 下载校验过的 `pierops-agent` 与 `pierops-net-helper` 二进制。
+- **改动：**
+  - 新增 `.github/workflows/release-agent.yml`：推送 `v*` 标签或手动触发时，在 `ubuntu-24.04` 上以 Go `1.26.x` 交叉编译 `linux/amd64` 与 `linux/arm64` 的 `pierops-agent`、`pierops-net-helper`，连同 `pierops-net-helper.service` 与 `SHA256SUMS` 自动发布到 GitHub Release（含 `-` 后缀标签自动标记为 prerelease）。
+- **验证：** 工作流语法与仓库边界检查完成；随后推送标签 `v0.10.0-rc1` 由 GitHub Actions 实际产出 Release 资产供 Debian 13 节点拉取。
+- **对应提交：** 本次提交；前序 `a578b97`。
