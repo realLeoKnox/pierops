@@ -538,3 +538,33 @@ func TestRecoveryUsesOriginalIssuerAndLiveSecurityState(t *testing.T) {
 		})
 	}
 }
+
+func TestEnrollmentRequiresManagedGeneration(t *testing.T) {
+	now := time.Now().UTC()
+	db, _, _, _, dir := setupEnrollmentFixture(t, now)
+	cfg, err := pki.ResolvePKIDirConfig(dir, pki.DefaultTrustDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.PKIDir = ""
+	cfg.Generation = ""
+	cfg.RevocationLedgerPath = ""
+	authority, err := pki.LoadIssuingAuthority(cfg, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk, err := pki.NewService(db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(db, pk, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc.Enabled() {
+		t.Fatal("static unmanaged PKI enabled online enrollment")
+	}
+	if _, err := svc.CreateGrant(context.Background(), CreateGrantRequest{NodeName: "unsafe", Now: now}); !errors.Is(err, pki.ErrDisabled) {
+		t.Fatal("unmanaged issuance was not disabled")
+	}
+}

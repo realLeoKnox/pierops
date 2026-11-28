@@ -240,7 +240,7 @@ func NewService(db *gorm.DB, pkiSvc *pki.Service, hubPubKeyFn func() (string, st
 }
 
 func (s *Service) Enabled() bool {
-	return s != nil && s.pki != nil && s.pki.Enabled()
+	return s != nil && s.pki != nil && s.pki.Enabled() && s.pki.Authority().Managed()
 }
 
 // CreateGrant creates a new server-assigned node identity intent and mints a

@@ -805,3 +805,10 @@
 - **实际验证：** 全部 Hub 与 Agent 核心安全模块 race 已通过，包含新增 before-send/unknown 重试、响应缓存无网络恢复、身份/元数据/根/票据绑定负例、八个落盘故障步骤、并发锁与不安全路径/权限/符号链接、已注册身份覆盖拒绝。Hub 与 Agent 本机 vet 通过；Windows vet 首次因离线缓存缺少平台依赖中断，正在补齐依赖后执行完整阶段检查，未删减断言或扩大跳过。
 - **剩余与边界：** 最终阶段检查与远端 CI 尚未完成，P10.4 尚未进入。过期 Grant/恢复窗口结束/旧版或损坏 pending 需管理员核对并重新授权，不能自动删状态或换钥。旧格式完整身份在 enroll 中保护保留，不自动覆盖迁移。文档详述目录、故障语义与宿主 root/同 UID 边界。
 - **对应提交：** 本次提交；前序 `80192b8`。
+
+## 2026-11-28 · 055 · Codex P10.3 最终完整性门禁与阶段检查
+
+- **补充边界：** 在线 Enrollment 仅允许受管 Generation + 独立撤销账本路径，静态三文件 PKI 保持库兼容但明确关闭在线注册（503）；不隐式导入或覆盖 CA。签发同验证一样校验数据库水位与独立账本完全一致，防止任一方向回退后继续创建新身份。管理员 Origin 严格限制纯 HTTPS 同 Host（回环开发例外），拒绝 scheme/userinfo/path/query 混淆。
+- **验证：** 新增静态 PKI 在线注册关闭、三个签发账本/水位回退拒绝、管理 Origin 混淆拒绝测试。完整核心 race、macOS Hub/Agent 与 Windows Agent vet、fmt-check、protocol-check、check-public 均已执行通过；`make vuln` 对 Hub/Agent 均报告 No vulnerabilities found。Agent 全量测试通过。Windows 首轮缺缓存问题经补齐既有依赖解决，未改语言版本或依赖版本。
+- **环境与门禁：** 本机全量 `make test` 仍有接管时已确认的两项既有 macOS jsruntime 环境失败（见 050），不调整其断言；Linux 全量、三节点真实 netns 与本次最终远端 CI 尚需推送后确认。所有测试 CA/密钥仅临时生成，不接触正式 VPS。P10.3 代码收尾已形成独立提交序列，远端三项 CI 全绿前不进入 P10.4。
+- **对应提交：** 本次提交；前序 `3ddeb26`。

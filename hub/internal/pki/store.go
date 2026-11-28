@@ -253,6 +253,13 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 		if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
 			return nil, lErr
 		}
+		dbSeq, err := readDBWatermark(tx)
+		if err != nil {
+			return nil, err
+		}
+		if (ledger == nil && dbSeq != 0) || (ledger != nil && ledger.LastSeq != dbSeq) {
+			return nil, ErrRevocationIntegrityLost
+		}
 		if ledger != nil {
 			if _, rev := ledger.RevokedIdentities[nodeID]; rev {
 				return nil, ErrIdentityRevoked

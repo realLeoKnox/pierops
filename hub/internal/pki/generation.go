@@ -250,3 +250,9 @@ func (a *IssuingAuthority) Current(now time.Time) (*IssuingAuthority, error) {
 	current.serialGen = a.serialGen
 	return current, nil
 }
+
+// Managed reports whether online identity operations have generation-consistent
+// configuration and an independently persisted revocation ledger location.
+func (a *IssuingAuthority) Managed() bool {
+	return a != nil && a.sourceConfig.PKIDir != "" && a.sourceConfig.Generation != "" && a.revocationLedgerPath != ""
+}

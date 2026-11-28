@@ -162,3 +162,5 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 存在活动指针或旧格式已注册身份时，`enroll` 一律拒绝覆盖。发布后、清理前崩溃仍以完整活动版本为准。若活动指针丢失，只有仍有完整 `response_received` 检查点时允许恢复本次未完成激活，否则拒绝重新注册并要求管理员恢复。旧完整身份不在注册命令中自动迁移。
 
 叶证书校验以本地 pending 为依据：Grant/UUID/domain、CSR 签名及公钥、Ed25519、ClientAuth 专用 EKU、精确 DigitalSignature usage、无额外 DNS/IP/email SAN、有效期、规范序列号及 CA ID 与元数据一致，完整链必须到达 bootstrap 已固定根。Hub 票据公钥须可解析且对应 Key ID 匹配。ClientAuth 根从不加入通用 HTTPS Server CA 池，`--ca-cert` 继续只用于验证注册 HTTPS 服务端。
+
+在线 Enrollment 要求 `PIEROPS_PKI_DIR` 的受管 Generation 模式；只配置显式三文件的静态 PKI 不开放注册（503）。公开管理端 Origin 必须是无 userinfo/path/query/fragment 的同 Host HTTPS origin；仅回环开发主机允许 HTTP。不得通过客户端自报 `X-Forwarded-Proto` 绕过。

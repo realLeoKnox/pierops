@@ -261,4 +261,6 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
 
 在线签发、验证和注册恢复重新选取活动完整版本；恢复从登记证书的实际 CA ID、完整 DER 指纹及签名定位原签发链，并在同一 SQLite 事务核验登记、状态与独立撤销账本。仅 active/overlap 的原 CA 可恢复，退役/撤销立即拒绝。客户端身份根只用于 ClientAuth，不能作为 Hub HTTPS ServerAuth 的自动信任源。
 
-显式三文件加载仍是兼容的静态配置模式，不具备目录 Generation 原子切换能力；不能据此宣称支持在线安全轮换。目录 Generation 不防止宿主 root/同 UID 攻击者同时回滚所有配置与独立账本；需保护宿主权限和独立备份。
+显式三文件加载仍是兼容的静态 PKI 配置模式，不具备目录 Generation 原子切换与独立撤销状态保证；在线 Enrollment 在该模式下明确关闭（503），须使用 `PIEROPS_PKI_DIR` 目录模式，不进行隐式 CA 导入或覆盖。目录 Generation 不防止宿主 root/同 UID 攻击者同时回滚所有配置与独立账本；需保护宿主权限和独立备份。
+
+签发与验收均检查外部撤销账本序号与 SQLite 水位完全一致；任一方向回退或有撤销水位但账本缺失时拒绝新的签发，不能因旧证书已被拒绝就继续生成新身份。需要管理员按既有显式 reconciliation/reestablishment 流程恢复完整性。

@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +22,6 @@ import (
 	"github.com/komari-monitor/komari/internal/pki"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
-	"github.com/komari-monitor/komari/web/security"
 )
 
 const (
@@ -411,7 +412,7 @@ func authorizeAdminMutation(c *gin.Context) bool {
 		api.RespondError(c, http.StatusUnsupportedMediaType, "JSON content type required")
 		return false
 	}
-	if origin := c.GetHeader("Origin"); origin != "" && !security.OriginMatchesHost(origin, c.Request.Host) {
+	if origin := c.GetHeader("Origin"); origin != "" && !adminOriginMatches(origin, c.Request) {
 		api.RespondError(c, http.StatusForbidden, "cross-origin enrollment administration denied")
 		return false
 	}
@@ -424,4 +425,20 @@ func authorizeAdminMutation(c *gin.Context) bool {
 		return false
 	}
 	return true
+}
+
+// HTTPS may terminate at a trusted reverse proxy. Never infer origin trust from
+// X-Forwarded-Proto; public administration requires an HTTPS browser origin.
+// Plain HTTP is permitted only for explicit loopback development hosts.
+func adminOriginMatches(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(origin, "#") || !strings.EqualFold(u.Host, r.Host) {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return u.Scheme == "http" && r.TLS == nil && (host == "localhost" || (ip != nil && ip.IsLoopback()))
 }

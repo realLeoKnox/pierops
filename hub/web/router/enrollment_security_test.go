@@ -16,6 +16,11 @@ func TestEnrollmentAdministrationRejectsCrossSiteAndSimpleBodies(t *testing.T) {
 		}{
 			{"operator", "https://example.com", "application/json", 403},
 			{"owner", "https://evil.example", "application/json", 403},
+			{"owner", "http://example.com", "application/json", 403},
+			{"owner", "https://user@example.com", "application/json", 403},
+			{"owner", "https://example.com/path", "application/json", 403},
+			{"owner", "https://example.com/?query=1", "application/json", 403},
+			{"owner", "ftp://example.com", "application/json", 403},
 			{"owner", "https://example.com", "text/plain", 415},
 		} {
 			request := httptest.NewRequest("POST", route, strings.NewReader(`{}`))
