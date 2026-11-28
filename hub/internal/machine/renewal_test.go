@@ -205,3 +205,28 @@ func TestRenewalRecoveryKeepsOriginalIssuerAcrossCARotation(t *testing.T) {
 		t.Fatal("retired CA renewal certificate authenticated")
 	}
 }
+
+func TestRevokedUnconfirmedRenewalDoesNotStrandOwnerRecoveredIdentity(t *testing.T) {
+	svc, pk, old, now := renewalFixture(t)
+	ctx := context.Background()
+	_, csr, _ := pki.GenerateNodeCSR(old.NodeUUID, old.TrustDomain)
+	candidate, err := svc.Renew(ctx, []byte(old.ChainPEM), RenewalRequest{"abandoned-candidate-001", string(csr)}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = pk.RevokeCertificate(ctx, candidate.SerialNumber, "owner", "lost candidate", "", now); err != nil {
+		t.Fatal(err)
+	}
+	// Explicit administrator PKI recovery establishes a different registered
+	// key for the same UUID; neither an old token nor an expired cert does this.
+	_, replacementCSR, _ := pki.GenerateNodeCSR(old.NodeUUID, old.TrustDomain)
+	replacement, err := pk.IssueAndRegister(ctx, pki.IssueAndRegisterRequest{NodeUUID: old.NodeUUID, CSRPEM: replacementCSR, Actor: "owner", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nextCSR, _ := pki.GenerateNodeCSR(old.NodeUUID, old.TrustDomain)
+	later := now.Add(40 * time.Hour)
+	if _, err = svc.Renew(ctx, replacement.ChainPEM, RenewalRequest{"recovered-node-renewal", string(nextCSR)}, later); err != nil {
+		t.Fatal("revoked candidate permanently occupied renewal slot", err)
+	}
+}

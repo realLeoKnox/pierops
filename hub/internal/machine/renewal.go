@@ -114,6 +114,28 @@ func (s *Service) Renew(ctx context.Context, chain []byte, request RenewalReques
 			if now.Before(verified.NotBefore.Add(lifetime * 4 / 10)) {
 				return ErrRenewal
 			}
+
+			// A revoked/expired candidate must not permanently consume the
+			// node's issuance slot after an explicit owner recovery. Never
+			// discard an unconfirmed candidate that is still valid.
+			var waiting []Renewal
+			if err = tx.Where("node_uuid = ? AND state IN ?", verified.NodeUUID, []string{renewalIssued, renewalConfirmed}).Find(&waiting).Error; err != nil {
+				return err
+			}
+			for _, candidate := range waiting {
+				var cert pki.NodeCertificate
+				if err = tx.Where("serial_number = ? AND node_uuid = ?", candidate.NewSerial, verified.NodeUUID).First(&cert).Error; err != nil {
+					return ErrIntegrity
+				}
+				if cert.Status == pki.CertStatusRevoked || !now.Before(cert.NotAfter) {
+					if err = tx.Model(&candidate).Update("state", "abandoned").Error; err != nil {
+						return err
+					}
+					if err = s.auditTx(tx, verified.NodeUUID, "internal:renewal", "certificate.renewal_abandoned", candidate.NewSerial, now); err != nil {
+						return err
+					}
+				}
+			}
 			var pending int64
 			if err = tx.Model(&Renewal{}).Where("node_uuid = ? AND state IN ?", verified.NodeUUID, []string{renewalIssued, renewalConfirmed}).Count(&pending).Error; err != nil {
 				return err

@@ -901,3 +901,12 @@
 - 验证：`go test -race ./internal/machine ./web/machine ./web/filemanager ./web/router -count=1` 通过；正式 Agent 完成 HTTPS 注册、自动生成新密钥/CSR、续期签发/确认/本地切换、WSS 重连、签名文件查询。CA 轮换 overlap 中恢复同一续期证书及原签发链，退役旧 CA 后拒绝恢复。真实 mTLS 跨节点 transfer 401、正确节点完整内容 200；Agent enrollment/transport race 回归通过，覆盖孤立旧密钥副本清理。严格续期 JSON 同时拒绝 null/尾随对象/未知字段。
 - 未完成：最终全量检查、Linux CI 与阶段文档交接；测试均为临时环境，不代表真实 VPS 或 Docker 运行验收。
 - 对应提交：本次提交。
+
+### 066 — 2026-11-29 — P10.4 管理恢复后的续期槽位释放与本地总回归（Codex）
+
+- 目标：避免已撤销/过期但未确认的候选永久阻塞经过管理员授权恢复后的同 UUID 身份。
+- 模块：`hub/internal/machine/renewal.go` 及对应真实 PKI 测试。
+- 决定：只有候选证书已明确撤销或到期才事务化标记 abandoned、写审计、释放待签发槽位；仍有效但响应未知的候选必须保持，不能借重试覆盖。
+- 验证：新增 owner 恢复场景及完整 machine race 通过。此前执行 `make test-race vet fmt-check protocol-check` 全部通过；Agent 全量 `go test ./...` 通过；联网 `make vuln` 双模块报告 No vulnerabilities found（最初 GOPROXY=off 无法解析 @latest，改用联网代理后完成）。`make test` 在 macOS 的 Hub 全量仅出现接管基线已有的两项 jsruntime 失败：Darwin 不支持 process metrics，及 /var 与 /private 路径别名触发 BaseDir；没有修改或跳过这些测试。正式 Agent 自动轮换/签名文件进程联调和其余 Hub 测试通过，Linux 全量及 Fabric 内核测试将以远端 CI 验证。
+- 未完成：最终公开历史扫描仍运行，完成后推送、检查三项远端 CI；Docker 当前无运行引擎，仅验证配置渲染。
+- 对应提交：本次提交。
