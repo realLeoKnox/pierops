@@ -122,8 +122,12 @@ func RotateKeypair(stateDir, iface string) (RotateKeyResult, error) {
 		}
 		// Keep a 0600 local backup of the previous key for emergency out-of-band recovery.
 		prevPath := keyPath + ".prev"
-		_ = os.WriteFile(prevPath, raw, 0o600)
-		_ = os.Chmod(prevPath, 0o600)
+		if err := os.WriteFile(prevPath, raw, 0o600); err != nil {
+			return RotateKeyResult{}, errors.New("failed to write previous key backup")
+		}
+		if err := os.Chmod(prevPath, 0o600); err != nil {
+			return RotateKeyResult{}, errors.New("failed to enforce 0600 permissions on previous key backup")
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return RotateKeyResult{}, errors.New("failed to access local key store")
 	}

@@ -608,3 +608,17 @@
   - 遵循规划书第 11.1 节约束：仅归档规划基线，不生成真实 CA 或凭证、不宣称已实现 mTLS/安装器能力；后续按 `P10.1`（先核查并修复 CI 与高风险错误忽略点，补齐多节点数据平面验收）→ `P10.2 PKI` → `P10.3 Enrollment` → `P10.4 mTLS` → `P10.5 Provisioning` → `P10.6 Delivery` 的顺序分阶段独立提交。
 - **验证：** 文档归档与链接核对完成，`git status` 干净；无生产代码变更。
 - **对应提交：** 本次提交；前序 `6ff777e`。
+
+## 2026-11-28 · 041 · P10.1 修复 Linux Unix socket 提前关闭 ECONNRESET、单测竞态与密钥备份错误检查
+
+- **目标：** 响应 `docs/IDENTITY-ROADMAP.md` P10.1 前置关口，定位并修复自 P8 (`a205704`) 起在 Linux CI 上导致 `Test, vet and repository checks` 失败的 `net-helper` 缺陷，并收紧密钥备份写盘错误处理。
+- **根因与改动：**
+  - `agent/internal/nethelper/server.go`：非授权 peer UID 被拒时，`handleConn` 原先写入拒绝响应后直接关闭 Unix socket 而未 `CloseWrite()` 或排空内核接收缓冲区中的客户端请求字节；在 Linux 内核下这会触发对端 `ECONNRESET`，导致 `ForwardToHelper` 读响应报错。现改为写入响应后 `CloseWrite()` 并在上限内排空未读字节再关闭。
+  - `agent/internal/nethelper/nethelper_test.go`：`TestUnixSocketPeerCredTicketAndReplayProtection` 原先在 `Serve` 运行期间修改 `srv.peerUIDFn` 存在数据竞态（经 `go test -race` 复现确认）；改为独立配置未授权测试 server 实例后再启动 `Serve`，彻底消除竞态。
+  - `agent/internal/nethelper/keys.go`：`RotateKeypair` 备份旧私钥至 `.prev` 时不再忽略 `WriteFile` / `Chmod` 错误，失败立即中止轮换并返回错误。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `make protocol-check fmt-check vet` 及 `GOOS=linux GOARCH=amd64 go -C agent vet ./...` 通过。
+  - `go -C agent test -race -v ./internal/nethelper ./internal/wireguard ./server` 全部通过（0 data race）。
+  - `go -C hub test -race ./internal/fabric ./web/fabric ./internal/access ./web/router ./protocol/v2 ./web/agent` 全部通过（0 data race）。
+- **边界：** 推送后以 GitHub Actions `ubuntu-24.04` 实测 CI 全绿为准；如 CI 仍有其他失败项将按实际日志继续修复。
+- **对应提交：** 本次提交；前序 `3088d55`。

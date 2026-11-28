@@ -123,7 +123,11 @@ func (s *Server) handleConn(ctx context.Context, rawConn net.Conn) {
 
 	uid, err := s.peerUIDFn(uconn)
 	if err != nil || !s.uidAllowed(uid) {
-		writeResult(rawConn, v2.FabricResult{Error: "unauthorized unix socket peer"})
+		writeResult(uconn, v2.FabricResult{Error: "unauthorized unix socket peer"})
+		_ = uconn.CloseWrite()
+		// Drain buffered client bytes so Linux does not send ECONNRESET before
+		// the peer reads the rejection response.
+		_, _ = io.Copy(io.Discard, io.LimitReader(uconn, maxHelperRequestBytes+1))
 		return
 	}
 

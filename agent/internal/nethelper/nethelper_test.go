@@ -358,9 +358,24 @@ func TestUnixSocketPeerCredTicketAndReplayProtection(t *testing.T) {
 		t.Fatalf("expected unsigned operation rejected, got res=%+v err=%v", unsignedRes, err)
 	}
 
-	// 4. Unauthorized peer UID must be rejected before parsing JSON.
-	srv.peerUIDFn = func(_ *net.UnixConn) (int, error) { return 65534, nil }
-	unauthRes, err := ForwardToHelper(ctx, sockPath, signedOp)
+	// 4. Unauthorized peer UID must be rejected before parsing JSON (use a
+	// dedicated server configured before Serve to avoid any data race).
+	unauthSockPath := filepath.Join(sockDir, "u.sock")
+	unauthPolicy := policy
+	unauthPolicy.SocketPath = unauthSockPath
+	unauthSrv, err := NewServer(unauthPolicy, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthSrv.peerUIDFn = func(_ *net.UnixConn) (int, error) { return 65534, nil }
+	go func() { _ = unauthSrv.Serve(ctx) }()
+	for i := 0; i < 40; i++ {
+		if _, err := os.Stat(unauthSockPath); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	unauthRes, err := ForwardToHelper(ctx, unauthSockPath, signedOp)
 	if err != nil || unauthRes.OK || !strings.Contains(unauthRes.Error, "unauthorized") {
 		t.Fatalf("expected unauthorized peer UID rejected, got res=%+v err=%v", unauthRes, err)
 	}
