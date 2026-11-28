@@ -493,3 +493,31 @@
   - `make check-public` 通过（tracked tree 与 reachable commits 均无敏感信息）。
 - **未完成事项与边界：** P7 尚未在 Debian 13 真机上完成实机验收（含无 WireGuard、有 WireGuard 接口、无权限、跨节点拒绝及旧 Agent 监控回归）；P8（`net-helper` / IPAM / 本地回滚）设计评审将在 P7 实机验收后启动。
 - **对应提交：** 本次提交；前序 `d23c251`。
+
+## 2026-11-28 · 035 · P8 PierOps Fabric Foundation（独立 `net-helper`、Hub IPAM、本地 X25519 密钥与事务回滚）
+
+- **目标：** 经维护者明确选择暂缓 P7 真机验收后，按 `docs/FABRIC-ROADMAP.md` 第 06–08 节独立实现 P8（Fabric Foundation），补齐 Hub 事务 IPAM、独立特权进程 `pierops-net-helper`、本地密钥生成、专属接口/路由/最小防火墙隔离及超时/重启自动回滚，默认保持写能力关闭。
+- **改动：**
+  - **权限与 v2 协议（`hub/internal/access/access.go`、`hub/protocol/v2/{ticket,ticket_test}.go`、`agent/protocol/v2/{ticket,ticket_test}.go`）：**
+    - 新增细粒度写动作 `network.interface.write`（仅 `owner` 或获授该节点的 `operator` 允许，`viewer` 禁止）。
+    - `v2.FabricAction` 新增 `keygen` / `stage` / `apply` / `commit` / `rollback` → `network.interface.write`，未知或未开放动作继续 fail-closed 拒绝。
+  - **Hub 并发安全 IPAM 与 Revision CAS（`hub/internal/fabric/ipam{,_test}.go`、`hub/web/fabric/{client,foundation,client_test}.go`、`hub/web/api/access.go`、`hub/web/router/router.go`、`hub/web/platform/{access,dashboard}.js`）：**
+    - 新增 `FabricNetwork` 与 `FabricAllocation` 模型及串行化事务存储：仅允许 RFC1918 / `100.64.0.0/10` 私有 IPv4（`/16`–`/29`）、专属接口 `pf0..pf99`、专用路由表 `51800..51899`；自动拒绝 `0.0.0.0/0` 与跨网络 CIDR 重叠；支持同节点幂等分配、并发分配无冲突、地址池耗尽检测与 `BumpRevision` 乐观 CAS。
+    - 新增 REST 接口：`GET/POST /api/admin/fabric/networks`、`GET /api/admin/fabric/networks/:id/allocations`、`POST /api/admin/fabric/networks/:id/allocate`（owner-only）及 `POST /api/admin/fabric/nodes/:uuid/keygen`（`network.interface.write` 节点授权，仅返回并可选登记节点公钥）。
+  - **独立特权进程 `pierops-net-helper`（`agent/internal/nethelper/{policy,keys,backend,backend_linux,backend_other,state,peercred_linux,peercred_other,server,client,nethelper_test}.go`、`agent/cmd/net-helper/main.go`、`packaging/agent/{net-helper.example.json,pierops-net-helper.service.example}`）：**
+    - Unix domain socket（`0660`）+ Linux `SO_PEERCRED` 调用方 UID 白名单 + 独立 Hub Ed25519 票据验证与独立防重放 nonce 缓存。
+    - 纯 Go `crypto/ecdh.X25519()` 本机生成 WireGuard 私钥，`0600` 原子写入 `<state_dir>/keys/<iface>.key`，对外仅返回公钥与指纹，永不暴露私钥。
+    - 强制本机白名单（`pf0..pf99`、`allowed_cidrs`、`51800..51899`、拒绝默认路由与非受管接口）；`apply` 前先持久化 `pending_confirm` 恢复日志与截止时间，先应用独立 nftables 表 `inet pierops_fabric`（不清空宿主防火墙）再配置接口与路由；确认超时或 helper 崩溃/重启后自动回滚至上一 `committed` 状态；回滚失败进入 `quarantined` 隔离状态，禁止无界重试。
+  - **Agent 转发与文档（`agent/cmd/flags/flag.go`、`agent/cmd/root.go`、`agent/server/fabric{,_test}.go`、`Makefile`、`docs/FABRIC.md`、`docs/FABRIC-SECURITY.md`、`docs/AGENT-POLICY.md`、`docs/ROADMAP.md`、`README.md`、`packaging/agent/agent.readonly.example.json`）：**
+    - Agent 新增默认关闭开关 `enable_network_write`（`AGENT_ENABLE_NETWORK_WRITE`）与 `fabric_helper_socket`，开启后将 Hub 签名的写操作原样转发给本地 `pierops-net-helper`；`Makefile` 新增 `net-helper` 构建目标并纳入 `fmt-check`。
+- **关键决定：**
+  - `pierops-net-helper` 不信任 Agent 转发的“已校验”声明，而是要求 Agent 原样转发 Hub Ed25519 签名票据，由 helper 独立校验签名、节点 UUID、动作、参数摘要与重放，降低 Agent 失陷后的横向风险。
+  - 回滚失败时显式进入持久化 `quarantined` 状态并拒绝后续自动重试，避免内核异常时出现网络震荡。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `GOTOOLCHAIN=go1.26.11 make protocol-check fmt-check vet`（含 `GOOS=windows`）通过。
+  - `go -C hub build`、`go -C agent build`、`go -C agent build ./cmd/net-helper` 三端二进制编译通过。
+  - Hub 单测：`go -C hub test ./protocol/v2 ./internal/access ./internal/audit ./internal/fabric ./web/fabric ./web/docker ./web/agent ./web/router` 全部通过（含 25 并发 goroutine IPAM 无冲突、CIDR 重叠拒绝、地址池耗尽与 revision CAS）。
+  - Agent 单测：`go -C agent test ./protocol/v2 ./internal/wireguard ./internal/nethelper ./internal/docker ./internal/localpolicy ./server` 全部通过（含接口/路由/默认路由白名单、`0600` 私钥权限与不泄漏断言、先防火墙后接口顺序、模拟重启超时自动回滚、回滚失败进入 quarantine、Unix socket `SO_PEERCRED` + Ed25519 票据与重放拒绝）。
+  - `make check-public` 通过。
+- **未完成事项与边界：** P7（只读发现）与 P8（`pierops-net-helper` 在 Linux 下的真实 `wg`/`ip`/`nft` 与 `SO_PEERCRED`、确认超时与重启回滚）均尚未在 Debian 13 真机/隔离环境实测；P9（声明式星型自动组网、双向 Peer 编排与计划预览）将在下一阶段实施。
+- **对应提交：** 本次提交；前序 `9d7004b`。

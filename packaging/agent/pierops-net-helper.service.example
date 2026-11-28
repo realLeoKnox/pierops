@@ -1,0 +1,24 @@
+[Unit]
+Description=PierOps Fabric Isolated Network Helper (P8)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pierops-net-helper --config /etc/pierops/net-helper.json
+RuntimeDirectory=pierops
+RuntimeDirectoryMode=0750
+StateDirectory=pierops-net-helper
+StateDirectoryMode=0700
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/pierops /var/lib/pierops-net-helper
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

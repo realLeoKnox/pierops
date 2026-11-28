@@ -15,6 +15,7 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 
 	pkg_flags.GlobalConfig.DisableWebSsh = false
 	pkg_flags.GlobalConfig.EnableNetworkRead = false
+	pkg_flags.GlobalConfig.EnableNetworkWrite = false
 
 	res := executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-1", Op: "discover"})
 	if res.OK || res.Error == "" {
@@ -22,7 +23,14 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 	}
 
 	pkg_flags.GlobalConfig.EnableNetworkRead = true
-	for _, badOp := range []string{"apply", "set_peer", "rotate_key", "commit", "rollback", ""} {
+	// Write ops must still be rejected when EnableNetworkWrite is false.
+	for _, writeOp := range []string{"keygen", "stage", "apply", "commit", "rollback"} {
+		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-w", Op: writeOp})
+		if res.OK || res.Error == "" {
+			t.Fatalf("expected write op %q rejected when enable_network_write=false, got %+v", writeOp, res)
+		}
+	}
+	for _, badOp := range []string{"set_peer", "rotate_key", "flush_firewall", "shell", ""} {
 		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-bad", Op: badOp})
 		if res.OK || res.Error == "" {
 			t.Fatalf("expected forbidden op %q rejected, got %+v", badOp, res)
@@ -30,9 +38,12 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 	}
 
 	pkg_flags.GlobalConfig.DisableWebSsh = true
-	res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-kill", Op: "discover"})
-	if res.OK || res.Error == "" {
-		t.Fatalf("expected DisableWebSsh kill switch to reject network.read, got %+v", res)
+	pkg_flags.GlobalConfig.EnableNetworkWrite = true
+	for _, op := range []string{"discover", "keygen", "apply"} {
+		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-kill", Op: op})
+		if res.OK || res.Error == "" {
+			t.Fatalf("expected DisableWebSsh kill switch to reject %q, got %+v", op, res)
+		}
 	}
 
 	pkg_flags.GlobalConfig.DisableWebSsh = false

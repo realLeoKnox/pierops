@@ -26,3 +26,15 @@
 
 - **已暴露的元数据**：公钥、监听端口、公网端点 IP:Port 与 AllowedIPs 属于网络拓扑元数据，仍需依赖 `network.read` 节点授权与 HTTPS/Basic Auth 网关保护，不得向未登录或未授权账户公开。
 - **进入 P8 前的强制关口**：须在 Debian 13 真机完成 P7 验收（含无 WireGuard、有接口、无权限、跨节点拒绝、旧 Agent 监控回归），再开展 P8（`net-helper` 独立特权进程、IPAM、本地回滚与最小防火墙保护）设计评审。
+
+---
+
+## 5. P8 扩展威胁模型与防御边界（`pierops-net-helper`）
+
+| 威胁场景 | P8 防御措施 | 剩余风险与后续阶段 |
+| --- | --- | --- |
+| 本机其他非授权用户访问 helper socket | Unix socket 权限 `0660` + Linux `SO_PEERCRED` 校验调用方 UID 白名单（`allowed_uids`），解析 JSON 前即拒绝 | 同 UID 进程仍可发起连接，需继续依赖 Hub Ed25519 票据 |
+| Agent 被攻陷后伪造网络写入 | `net-helper` 独立验证 Hub 固定 Ed25519 公钥、节点 UUID、动作、参数摘要、有效期及独立防重放 nonce 缓存 | 若 Hub 本身失陷，仍需本机 `allowed_interfaces` / `allowed_cidrs` 与 P10 审批/带外撤权约束 |
+| 误改现有 WireGuard（如 `wg0`）、默认路由或清空宿主防火墙 | 强制接口白名单 `pf0..pf99`、专用路由表 `51800..51899`、仅允许本机 `allowed_cidrs` 内私网路由、拒绝 `0.0.0.0/0`、仅操作独立 `inet pierops_fabric` 表 | 具备 `CAP_NET_ADMIN` 的进程在内核层面并不受单一接口隔离，依赖 helper 无通用命令/脚本入口与代码审查 |
+| WireGuard 私钥泄露 | 纯 Go `crypto/ecdh.X25519()` 本地生成，`0600` 原子写入 `<state_dir>/keys/`，结构体与 API 永不包含私钥字段 | 本机 root / 备份介质仍须由节点管理员妥善保护 |
+| 变更中途断线、确认超时或 helper 崩溃导致网络自锁 | 变更前先落盘 `pending_confirm` 与截止时间；先装最小拒绝防火墙再配接口；超时/重启自动回滚至上一 `committed` 状态；回滚失败进入 `quarantined` 拒绝无界重试 | P8 尚未包含跨多节点编排与完整细粒度 ACL（分别在 P9 / P10 补齐），P10 完成前不得宣称通用生产级网络写能力 |

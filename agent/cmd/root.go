@@ -56,7 +56,7 @@ var RootCmd = &cobra.Command{
 		if flags.PreferIPVersion != "" && flags.PreferIPVersion != "4" && flags.PreferIPVersion != "6" {
 			return fmt.Errorf("invalid --prefer-ip-version value %q: expected 4 or 6", flags.PreferIPVersion)
 		}
-		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec || flags.EnableDockerRead || flags.EnableDockerWrite || flags.EnableNetworkRead {
+		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec || flags.EnableDockerRead || flags.EnableDockerWrite || flags.EnableNetworkRead || flags.EnableNetworkWrite {
 			if flags.NodeUUID == "" || strings.TrimSpace(flags.HubPublicKey) == "" {
 				return fmt.Errorf("operational capabilities require --node-uuid and --hub-public-key")
 			}
@@ -201,6 +201,8 @@ func init() {
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableDockerRead, "enable-docker-read", false, "Allow read-only Docker Engine inspection via local socket")
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableDockerWrite, "enable-docker-write", false, "Allow controlled Docker container start/stop/restart via local socket")
 	RootCmd.PersistentFlags().BoolVar(&flags.EnableNetworkRead, "enable-network-read", false, "Allow read-only WireGuard interface discovery (no writes, no private keys)")
+	RootCmd.PersistentFlags().BoolVar(&flags.EnableNetworkWrite, "enable-network-write", false, "Allow forwarding signed Fabric write operations to local pierops-net-helper (default false)")
+	RootCmd.PersistentFlags().StringVar(&flags.FabricHelperSocket, "fabric-helper-socket", "/run/pierops/net-helper.sock", "Local pierops-net-helper Unix domain socket path")
 	RootCmd.PersistentFlags().StringVar(&flags.DockerSocket, "docker-socket", "/var/run/docker.sock", "Local Docker Engine Unix socket path")
 	RootCmd.PersistentFlags().StringVar(&flags.FileRoots, "file-roots", "", "Semicolon-separated allowed absolute directories")
 	RootCmd.PersistentFlags().StringVar(&flags.ExecutionUser, "execution-user", "", "Non-root local user for commands and terminals")

@@ -12,6 +12,8 @@
   "enable_docker_read": false,
   "enable_docker_write": false,
   "enable_network_read": false,
+  "enable_network_write": false,
+  "fabric_helper_socket": "/run/pierops/net-helper.sock",
   "docker_socket": "/var/run/docker.sock",
   "file_roots": "/srv/pierops-workspace",
   "execution_user": ""

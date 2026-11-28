@@ -1,8 +1,8 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub agent agent-linux stub-frontend test vet fmt-check protocol-check vuln check-public clean
+.PHONY: all frontend hub agent net-helper agent-linux stub-frontend test vet fmt-check protocol-check vuln check-public clean
 
-all: frontend hub agent
+all: frontend hub agent net-helper
 
 frontend:
 	./scripts/build-frontend.sh
@@ -14,6 +14,10 @@ hub: frontend
 agent:
 	mkdir -p bin
 	cd agent && GOWORK=off go build -o ../bin/pierops-agent .
+
+net-helper:
+	mkdir -p bin
+	cd agent && GOWORK=off go build -o ../bin/pierops-net-helper ./cmd/net-helper
 
 agent-linux:
 	./scripts/package-agent.sh
@@ -37,7 +41,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/stubfrontend hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol
+PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/stubfrontend hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol agent/cmd/net-helper
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

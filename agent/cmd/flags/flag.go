@@ -7,10 +7,12 @@ type Config struct {
 	EnableFileWrite bool   `json:"enable_file_write" env:"AGENT_ENABLE_FILE_WRITE"`
 	EnableTerminal   bool   `json:"enable_terminal" env:"AGENT_ENABLE_TERMINAL"`
 	EnableExec       bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
-	EnableDockerRead  bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
-	EnableDockerWrite bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
-	EnableNetworkRead bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
-	DockerSocket      string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
+	EnableDockerRead   bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
+	EnableDockerWrite  bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
+	EnableNetworkRead  bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
+	EnableNetworkWrite bool   `json:"enable_network_write" env:"AGENT_ENABLE_NETWORK_WRITE"`
+	FabricHelperSocket string `json:"fabric_helper_socket" env:"AGENT_FABRIC_HELPER_SOCKET"`
+	DockerSocket       string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
 	FileRoots        string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
 	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
 	NodeUUID        string `json:"node_uuid" env:"AGENT_NODE_UUID"`
@@ -70,6 +72,8 @@ func (c *Config) Allows(action string) bool {
 		return c.EnableDockerWrite
 	case "network.read":
 		return c.EnableNetworkRead
+	case "network.interface.write":
+		return c.EnableNetworkWrite
 	}
 	return false
 }
@@ -99,10 +103,13 @@ func (c *Config) Capabilities() []string {
 	if c.Allows("network.read") {
 		out = append(out, "network.read")
 	}
+	if c.Allows("network.interface.write") {
+		out = append(out, "network.interface.write")
+	}
 
 	return out
 }
 
 func (c *Config) RemoteControlEnabled() bool {
-	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read")
+	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read") || c.Allows("network.interface.write")
 }

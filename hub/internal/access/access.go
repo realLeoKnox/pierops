@@ -14,22 +14,23 @@ import (
 )
 
 const (
-	Owner       = "owner"
-	Operator    = "operator"
-	Viewer      = "viewer"
-	Disabled    = "disabled"
-	Manage      = "hub.manage"
-	NodeRead    = "node.read"
-	Terminal    = "terminal.open"
-	FileRead    = "file.read"
-	FileWrite   = "file.write"
-	CommandExec = "command.exec"
-	CommandRead = "command.read"
-	DockerRead  = "docker.read"
-	DockerWrite = "docker.write"
-	NetworkRead = "network.read"
-	NodeList    = "node.list"
-	Self        = "access.self"
+	Owner                 = "owner"
+	Operator              = "operator"
+	Viewer                = "viewer"
+	Disabled              = "disabled"
+	Manage                = "hub.manage"
+	NodeRead              = "node.read"
+	Terminal              = "terminal.open"
+	FileRead              = "file.read"
+	FileWrite             = "file.write"
+	CommandExec           = "command.exec"
+	CommandRead           = "command.read"
+	DockerRead            = "docker.read"
+	DockerWrite           = "docker.write"
+	NetworkRead           = "network.read"
+	NetworkInterfaceWrite = "network.interface.write"
+	NodeList              = "node.list"
+	Self                  = "access.self"
 )
 
 var ErrDenied = errors.New("operation not permitted")
@@ -93,7 +94,7 @@ func Grantable(role, action string) bool {
 	switch action {
 	case NodeRead, FileRead, CommandRead, DockerRead, NetworkRead:
 		return role == Operator || role == Viewer
-	case Terminal, FileWrite, CommandExec, DockerWrite:
+	case Terminal, FileWrite, CommandExec, DockerWrite, NetworkInterfaceWrite:
 		return role == Operator
 	default:
 		return false

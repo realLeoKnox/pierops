@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/komari-monitor/komari-agent/dnsresolver"
+	"github.com/komari-monitor/komari-agent/internal/nethelper"
 	"github.com/komari-monitor/komari-agent/internal/wireguard"
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
 
-// HandleFabricOperation executes a read-only PierOps Fabric discovery request
+// HandleFabricOperation executes a PierOps Fabric request (read-only WireGuard
+// discovery locally, or forwards signed write operations to pierops-net-helper)
 // and posts the sanitized result back to Hub.
 func HandleFabricOperation(op v2.FabricOperation) {
 	result := executeFabricOperation(op)
@@ -28,7 +30,7 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 		RequestID: op.RequestID,
 	}
 	action := v2.FabricAction(op.Op)
-	if action != "network.read" {
+	if action == "" {
 		res.Error = "unsupported or forbidden fabric operation rejected"
 		return res
 	}
@@ -40,15 +42,33 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	report := wireguard.Discover(ctx)
-	encoded, err := json.Marshal(report)
-	if err != nil {
-		res.Error = "failed to encode fabric discovery result"
+	switch action {
+	case "network.read":
+		report := wireguard.Discover(ctx)
+		encoded, err := json.Marshal(report)
+		if err != nil {
+			res.Error = "failed to encode fabric discovery result"
+			return res
+		}
+		res.OK = true
+		res.Result = encoded
+		return res
+	case "network.interface.write":
+		// Forward the original Hub-signed FabricOperation verbatim so
+		// pierops-net-helper performs independent Ed25519 verification,
+		// local allowlist validation, and transactional rollback management.
+		helperRes, err := nethelper.ForwardToHelper(ctx, flags.FabricHelperSocket, op)
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		helperRes.UUID = op.UUID
+		helperRes.RequestID = op.RequestID
+		return helperRes
+	default:
+		res.Error = "unsupported fabric action"
 		return res
 	}
-	res.OK = true
-	res.Result = encoded
-	return res
 }
 
 func postFabricResult(result v2.FabricResult) {

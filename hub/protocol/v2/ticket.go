@@ -111,12 +111,15 @@ func DockerAction(op string) string {
 	return ""
 }
 
-// FabricAction classifies supported PierOps Fabric operations. P7 only permits
-// read-only discovery; all write or unknown operations fail closed.
+// FabricAction classifies supported PierOps Fabric operations.
+// P7 permits read-only discovery; P8 adds foundation interface/key/transaction
+// operations gated by network.interface.write. Unknown operations fail closed.
 func FabricAction(op string) string {
 	switch op {
 	case "discover", "status":
 		return "network.read"
+	case "keygen", "stage", "apply", "commit", "rollback":
+		return "network.interface.write"
 	}
 	return ""
 }

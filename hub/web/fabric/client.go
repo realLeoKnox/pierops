@@ -52,7 +52,7 @@ type NodeStatusResponse struct {
 
 func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMessage, error) {
 	action := v2.FabricAction(op)
-	if action != access.NetworkRead {
+	if action != access.NetworkRead && action != access.NetworkInterfaceWrite {
 		return nil, errors.New("unsupported or forbidden fabric operation rejected")
 	}
 	if !agent_runtime.IsV2Client(uuid) {

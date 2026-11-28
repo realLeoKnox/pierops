@@ -59,3 +59,31 @@ Linux 内核通过 Generic Netlink 暴露 WireGuard 设备状态，`wg show all 
 | `permission_denied` | 无权读取内核 WireGuard 状态（缺少 `CAP_NET_ADMIN`/root） |
 | `unsupported` | 非 Linux 平台（如 macOS/Windows） |
 | `error` | 执行超时或解析失败（已脱敏，不回传原始 stdout/stderr） |
+
+---
+
+## 5. P8 — Fabric Foundation（独立 `net-helper`、IPAM 与本地回滚）
+
+P8 建立隔离执行与地址基础，默认关闭写能力（`enable_network_write: false`），不开启全网自动编排（留待 P9）：
+
+### 5.1 Hub IPAM 与 Revision CAS（`hub/internal/fabric`）
+
+- **数据库模型**：`fabric_networks`（唯一网络名、私有 IPv4 CIDR `/16`–`/29`、专属接口名 `pf0..pf99`、专属路由表 `51800..51899`、单调递增 `revision`）与 `fabric_allocations`（`(network_id, node_uuid)` 与 `(network_id, address)` 双唯一索引，记录节点 IP 与可选公钥，绝不存私钥）。
+- **并发与冲突保护**：`Store` 通过互斥锁 + SQLite 事务 + 唯一约束串行化分配；自动拒绝 `0.0.0.0/0`、回环/公网段及跨网络 CIDR 重叠；同节点重复分配幂等；`BumpRevision` 采用乐观 CAS 拒绝过期计划。
+- **REST 接口**：
+  - `GET /api/admin/fabric/networks`、`POST /api/admin/fabric/networks`（仅 `owner` / `hub.manage`）
+  - `GET /api/admin/fabric/networks/:id/allocations`、`POST /api/admin/fabric/networks/:id/allocate`（仅 `owner` / `hub.manage`）
+  - `POST /api/admin/fabric/nodes/:uuid/keygen`（需 `network.interface.write` 节点授权，仅返回节点本地生成的公钥并可选登记至 IPAM）
+
+### 5.2 独立特权进程 `pierops-net-helper`（`agent/cmd/net-helper`）
+
+- **构建与部署**：`make net-helper` 生成 `bin/pierops-net-helper`；参考配置与 systemd 单元见 `packaging/agent/net-helper.example.json` 与 `packaging/agent/pierops-net-helper.service.example`（仅授予 `CAP_NET_ADMIN`，开启 `NoNewPrivileges=yes`、`ProtectSystem=strict`）。
+- **通信与双重校验**：`pierops-agent` 开启 `enable_network_write: true` 后，将 Hub 签发的 `v2.FabricOperation` 原样转发至本地 Unix socket（`/run/pierops/net-helper.sock`，权限 `0660`）；`net-helper` 独立校验：
+  1. Linux `SO_PEERCRED` 调用方 UID 白名单（`allowed_uids`）；
+  2. Hub Ed25519 操作票据签名、节点 UUID、`network.interface.write` 动作、参数摘要、有效期及一次性防重放 nonce；
+  3. 本机策略白名单（仅允许 `pf0..pf99` 接口、本机 `allowed_cidrs` 内的私网地址与路由、专用路由表 `51800..51899`，拒绝默认路由 `0.0.0.0/0` 与现有 `wg0`/宿主网卡）。
+- **本地密钥生成**：使用 Go 标准库 `crypto/ecdh.X25519()` 生成私钥，以 `0600` 权限原子写入 `<state_dir>/keys/<iface>.key`，对外仅返回 Base64 公钥与指纹。
+- **最小防火墙保护与事务回滚**：
+  - `apply` 前先落盘 `<state_dir>/state/<iface>.json`（`pending_confirm` + `deadline_unix` + 上一 `committed` 快照）；
+  - 执行顺序强制**先布置独立 nftables 表 `inet pierops_fabric`（仅针对受管 `pf*` 接口默认丢弃转发，绝不清空宿主防火墙）**，再配置 WireGuard 接口与专用路由表；
+  - 未在期限内收到签名 `commit`，或 helper 崩溃/重启后超过期限，启动恢复与后台 watchdog 自动回滚至上一 `committed` 状态（或清理未提交接口）；若回滚本身失败，则进入 `quarantined` 人工介入状态，禁止无界重试。

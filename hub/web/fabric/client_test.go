@@ -9,7 +9,7 @@ import (
 )
 
 func TestCallRejectsForbiddenOps(t *testing.T) {
-	for _, op := range []string{"apply", "set_peer", "rotate_key", "commit", "rollback", "delete", ""} {
+	for _, op := range []string{"set_peer", "rotate_key", "flush_firewall", "delete", "shell", ""} {
 		if _, err := Call(context.Background(), "node-a", op, nil); err == nil {
 			t.Fatalf("expected forbidden fabric op %q to be rejected", op)
 		}

@@ -14,6 +14,8 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
 | `enable_docker_read` | `AGENT_ENABLE_DOCKER_READ` | `false`，通过本机 Docker Unix socket 只读查询引擎、容器、详情、有限日志与指标 |
 | `enable_docker_write` | `AGENT_ENABLE_DOCKER_WRITE` | `false`，仅允许受控容器启停/重启（`start`/`stop`/`restart`），禁止删除/exec/拉取 |
 | `enable_network_read` | `AGENT_ENABLE_NETWORK_READ` | `false`，PierOps Fabric P7 只读发现现有 WireGuard 接口/Peer（不修改配置、不回传私钥或 PSK；仍受 `disable_web_ssh` 总开关约束） |
+| `enable_network_write` | `AGENT_ENABLE_NETWORK_WRITE` | `false`，PierOps Fabric P8 允许将已签名的受控接口写入请求转发给本机独立 `pierops-net-helper`（仍受 `disable_web_ssh` 总开关与 helper 独立白名单双重约束） |
+| `fabric_helper_socket` | `AGENT_FABRIC_HELPER_SOCKET` | `/run/pierops/net-helper.sock`，本机 `pierops-net-helper` Unix socket 路径 |
 | `docker_socket` | `AGENT_DOCKER_SOCKET` | `/var/run/docker.sock`，本机 Docker Engine Unix socket 路径 |
 | `execution_user` | `AGENT_EXECUTION_USER` | 空；开启终端/命令必须指定已有非 root 用户 |
 | `node_uuid` | `AGENT_NODE_UUID` | 空；开启运维能力必须填写 Hub 中该节点的 UUID |

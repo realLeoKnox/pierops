@@ -1,0 +1,272 @@
+package nethelper
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
+)
+
+const (
+	maxHelperRequestBytes = 64 * 1024
+	connDeadline          = 10 * time.Second
+)
+
+// Server listens on a restricted Unix domain socket, verifies peer UID via
+// SO_PEERCRED, independently verifies Hub Ed25519 operation tickets and replay
+// nonces, and dispatches allowlisted P8 foundation operations to Manager.
+type Server struct {
+	policy       Policy
+	hubPublicKey ed25519.PublicKey
+	manager      *Manager
+	peerUIDFn    func(*net.UnixConn) (int, error)
+	now          func() time.Time
+
+	replayMu  sync.Mutex
+	seenNonce map[string]int64
+	lastNow   int64
+}
+
+func NewServer(policy Policy, manager *Manager) (*Server, error) {
+	if err := policy.Normalize(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(policy.NodeUUID) == "" {
+		return nil, errors.New("helper policy requires node_uuid")
+	}
+	pub, err := v2.ParsePublicKey(policy.HubPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	return &Server{
+		policy:       policy,
+		hubPublicKey: pub,
+		manager:      manager,
+		peerUIDFn:    peerCredUID,
+		now:          func() time.Time { return time.Now().UTC() },
+		seenNonce:    make(map[string]int64),
+		lastNow:      now.UnixMilli(),
+	}, nil
+}
+
+// Serve binds the Unix socket with 0660 permissions and handles requests until
+// ctx is canceled. It also runs a periodic watchdog for expired pending applies.
+func (s *Server) Serve(ctx context.Context) error {
+	if err := os.MkdirAll(filepath.Dir(s.policy.SocketPath), 0o750); err != nil {
+		return err
+	}
+	_ = os.Remove(s.policy.SocketPath)
+	ln, err := net.Listen("unix", s.policy.SocketPath)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(s.policy.SocketPath, 0o660); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer func() {
+		_ = ln.Close()
+		_ = os.Remove(s.policy.SocketPath)
+	}()
+
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+
+	go s.runWatchdog(ctx)
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			continue
+		}
+		go s.handleConn(ctx, conn)
+	}
+}
+
+func (s *Server) runWatchdog(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, _ = s.manager.RecoverExpired(ctx)
+		}
+	}
+}
+
+func (s *Server) handleConn(ctx context.Context, rawConn net.Conn) {
+	defer rawConn.Close()
+	_ = rawConn.SetDeadline(time.Now().Add(connDeadline))
+
+	uconn, ok := rawConn.(*net.UnixConn)
+	if !ok {
+		writeResult(rawConn, v2.FabricResult{Error: "unix socket required"})
+		return
+	}
+
+	uid, err := s.peerUIDFn(uconn)
+	if err != nil || !s.uidAllowed(uid) {
+		writeResult(rawConn, v2.FabricResult{Error: "unauthorized unix socket peer"})
+		return
+	}
+
+	limited := io.LimitReader(rawConn, maxHelperRequestBytes+1)
+	raw, err := io.ReadAll(limited)
+	if err != nil || len(raw) == 0 || len(raw) > maxHelperRequestBytes {
+		writeResult(rawConn, v2.FabricResult{Error: "invalid helper request payload"})
+		return
+	}
+
+	var op v2.FabricOperation
+	if err := json.Unmarshal(raw, &op); err != nil {
+		writeResult(rawConn, v2.FabricResult{Error: "malformed fabric operation"})
+		return
+	}
+	res := s.HandleOperation(ctx, op)
+	writeResult(rawConn, res)
+}
+
+// HandleOperation independently verifies the Hub Ed25519 ticket, prevents
+// replay, and executes the allowlisted P8 foundation operation.
+func (s *Server) HandleOperation(ctx context.Context, op v2.FabricOperation) v2.FabricResult {
+	res := v2.FabricResult{UUID: op.UUID, RequestID: op.RequestID}
+
+	if err := s.verifyAndConsumeTicket(op); err != nil {
+		res.Error = "helper ticket verification failed: " + err.Error()
+		return res
+	}
+
+	var (
+		payload any
+		err     error
+	)
+	switch op.Op {
+	case "keygen":
+		iface, _ := op.Args["interface"].(string)
+		payload, err = s.manager.Keygen(iface)
+	case "stage":
+		spec, parseErr := decodeInterfaceSpec(op.Args)
+		if parseErr != nil {
+			err = parseErr
+		} else {
+			payload, err = s.manager.Stage(spec)
+		}
+	case "apply":
+		spec, parseErr := decodeInterfaceSpec(op.Args)
+		if parseErr != nil {
+			err = parseErr
+		} else {
+			payload, err = s.manager.Apply(ctx, spec)
+		}
+	case "commit":
+		iface, _ := op.Args["interface"].(string)
+		opID, _ := op.Args["operation_id"].(string)
+		payload, err = s.manager.Commit(iface, opID)
+	case "rollback":
+		iface, _ := op.Args["interface"].(string)
+		reason, _ := op.Args["reason"].(string)
+		if reason == "" {
+			reason = "explicit_rollback"
+		}
+		payload, err = s.manager.Rollback(ctx, iface, reason)
+	default:
+		err = errors.New("unsupported or forbidden helper operation")
+	}
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		res.Error = "failed to encode helper response"
+		return res
+	}
+	res.OK = true
+	res.Result = encoded
+	return res
+}
+
+func (s *Server) verifyAndConsumeTicket(op v2.FabricOperation) error {
+	s.replayMu.Lock()
+	defer s.replayMu.Unlock()
+
+	now := s.now()
+	if now.UnixMilli() < s.lastNow {
+		now = time.UnixMilli(s.lastNow)
+	} else {
+		s.lastNow = now.UnixMilli()
+	}
+
+	t, err := v2.VerifyOperation(s.policy.NodeUUID, s.hubPublicKey, v2.MethodAgentFabric, op, now, 0)
+	if err != nil {
+		return err
+	}
+	if t.Action != "network.interface.write" {
+		return errors.New("ticket action is not permitted by net-helper")
+	}
+	for nonce, exp := range s.seenNonce {
+		if exp <= now.UnixMilli() {
+			delete(s.seenNonce, nonce)
+		}
+	}
+	if _, replayed := s.seenNonce[t.Nonce]; replayed {
+		return v2.ErrReplay
+	}
+	if len(s.seenNonce) >= 4096 {
+		return errors.New("helper replay cache is full")
+	}
+	s.seenNonce[t.Nonce] = t.ExpiresAt
+	return nil
+}
+
+func (s *Server) uidAllowed(uid int) bool {
+	if len(s.policy.AllowedUIDs) == 0 {
+		return uid == 0 || uid == os.Getuid()
+	}
+	for _, allowed := range s.policy.AllowedUIDs {
+		if allowed == uid {
+			return true
+		}
+	}
+	return false
+}
+
+func decodeInterfaceSpec(args map[string]any) (InterfaceSpec, error) {
+	if args == nil {
+		return InterfaceSpec{}, errors.New("missing interface specification")
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return InterfaceSpec{}, err
+	}
+	var spec InterfaceSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return InterfaceSpec{}, err
+	}
+	return spec, nil
+}
+
+func writeResult(conn net.Conn, res v2.FabricResult) {
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return
+	}
+	_, _ = conn.Write(raw)
+}

@@ -1,0 +1,334 @@
+package nethelper
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
+)
+
+type mockBackend struct {
+	mu               sync.Mutex
+	calls            []string
+	failApplyIface   error
+	failRollback     bool
+	lastAppliedSpecs []InterfaceSpec
+}
+
+func (m *mockBackend) ApplyFirewall(_ context.Context, spec InterfaceSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "apply_fw:"+spec.Interface)
+	return nil
+}
+
+func (m *mockBackend) ApplyInterface(_ context.Context, spec InterfaceSpec, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "apply_iface:"+spec.Interface)
+	if m.failApplyIface != nil {
+		err := m.failApplyIface
+		m.failApplyIface = nil
+		return err
+	}
+	m.lastAppliedSpecs = append(m.lastAppliedSpecs, spec)
+	return nil
+}
+
+func (m *mockBackend) RemoveInterface(_ context.Context, iface string, _ int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "remove_iface:"+iface)
+	if m.failRollback {
+		return errors.New("simulated kernel remove failure")
+	}
+	return nil
+}
+
+func (m *mockBackend) RemoveFirewall(_ context.Context, iface string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "remove_fw:"+iface)
+	return nil
+}
+
+func fixtureHubKeys(seed byte) (ed25519.PublicKey, ed25519.PrivateKey, string) {
+	var raw [ed25519.SeedSize]byte
+	for i := range raw {
+		raw[i] = seed + byte(i)
+	}
+	priv := ed25519.NewKeyFromSeed(raw[:])
+	pub := priv.Public().(ed25519.PublicKey)
+	encoded, _ := v2.FormatPublicKey(pub)
+	return pub, priv, encoded
+}
+
+func TestPolicyRejectsUnsafeInterfacesRoutesAndTables(t *testing.T) {
+	p := Policy{
+		NodeUUID:     "node-a",
+		StateDir:     t.TempDir(),
+		AllowedCIDRs: []string{"10.66.0.0/16"},
+	}
+	if err := p.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+
+	valid := InterfaceSpec{
+		Interface:     "pf0",
+		AddressCIDR:   "10.66.0.1/24",
+		ListenPort:    51820,
+		RouteTable:    51820,
+		AllowedRoutes: []string{"10.66.0.0/24"},
+		Revision:      1,
+		OperationID:   "op-0001",
+	}
+	if err := p.ValidateSpec(valid); err != nil {
+		t.Fatalf("expected valid spec accepted, got %v", err)
+	}
+
+	// Reject existing unmanaged WG interface name.
+	badIface := valid
+	badIface.Interface = "wg0"
+	if err := p.ValidateSpec(badIface); err == nil {
+		t.Fatal("wg0 should be rejected")
+	}
+
+	// Reject default route 0.0.0.0/0.
+	badRoute := valid
+	badRoute.AllowedRoutes = []string{"0.0.0.0/0"}
+	if err := p.ValidateSpec(badRoute); err == nil {
+		t.Fatal("default route 0.0.0.0/0 should be rejected")
+	}
+
+	// Reject route outside local allowed_cidrs.
+	outsideRoute := valid
+	outsideRoute.AllowedRoutes = []string{"10.99.0.0/24"}
+	if err := p.ValidateSpec(outsideRoute); err == nil {
+		t.Fatal("route outside allowed_cidrs should be rejected")
+	}
+
+	// Reject host main routing table.
+	badTable := valid
+	badTable.RouteTable = 254
+	if err := p.ValidateSpec(badTable); err == nil {
+		t.Fatal("main routing table 254 should be rejected")
+	}
+}
+
+func TestLocalKeygenPermissionsAndNoPrivateKeyLeak(t *testing.T) {
+	stateDir := t.TempDir()
+	info, err := EnsureKeypair(stateDir, "pf0")
+	if err != nil {
+		t.Fatalf("EnsureKeypair failed: %v", err)
+	}
+	if !info.Created || info.Interface != "pf0" || len(info.KeyID) != 16 {
+		t.Fatalf("unexpected KeyInfo: %+v", info)
+	}
+	pubRaw, err := base64.StdEncoding.DecodeString(info.PublicKey)
+	if err != nil || len(pubRaw) != 32 {
+		t.Fatalf("invalid WireGuard public key: %q", info.PublicKey)
+	}
+
+	keyPath := filepath.Join(stateDir, "keys", "pf0.key")
+	stat, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 permissions on private key file, got %o", stat.Mode().Perm())
+	}
+	privText, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privStr := strings.TrimSpace(string(privText))
+
+	// JSON output must never contain private key.
+	encoded, _ := json.Marshal(info)
+	if strings.Contains(string(encoded), privStr) {
+		t.Fatal("private key leaked into KeyInfo JSON")
+	}
+
+	// Repeat call is idempotent and returns same public key.
+	again, err := EnsureKeypair(stateDir, "pf0")
+	if err != nil || again.Created || again.PublicKey != info.PublicKey {
+		t.Fatalf("expected idempotent keygen, got %+v (%v)", again, err)
+	}
+}
+
+func TestApplyOrderCrashRestartRecoveryAndQuarantine(t *testing.T) {
+	stateDir := t.TempDir()
+	now := time.Unix(1800000000, 0).UTC()
+	policy := Policy{
+		NodeUUID:          "node-a",
+		StateDir:          stateDir,
+		AllowedCIDRs:      []string{"10.66.0.0/16"},
+		ConfirmTimeoutSec: 30,
+	}
+	backend := &mockBackend{}
+	mgr, err := NewManager(policy, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.now = func() time.Time { return now }
+
+	specV1 := InterfaceSpec{
+		Interface:     "pf0",
+		AddressCIDR:   "10.66.0.1/24",
+		ListenPort:    51820,
+		RouteTable:    51820,
+		AllowedRoutes: []string{"10.66.0.0/24"},
+		Revision:      1,
+		OperationID:   "op-rev1",
+	}
+
+	// Apply v1 -> verify firewall applied BEFORE interface.
+	st, err := mgr.Apply(context.Background(), specV1)
+	if err != nil {
+		t.Fatalf("Apply v1 failed: %v", err)
+	}
+	if st.Status != StatePendingConfirm || st.Pending == nil {
+		t.Fatalf("expected pending_confirm, got %+v", st)
+	}
+	if len(backend.calls) < 2 || backend.calls[0] != "apply_fw:pf0" || backend.calls[1] != "apply_iface:pf0" {
+		t.Fatalf("expected firewall before interface, got %v", backend.calls)
+	}
+
+	// Commit v1 before deadline.
+	st, err = mgr.Commit("pf0", "op-rev1")
+	if err != nil || st.Status != StateCommitted || st.Committed.Revision != 1 {
+		t.Fatalf("Commit v1 failed: %+v (%v)", st, err)
+	}
+
+	// Apply v2, then simulate helper crash/restart past confirm deadline.
+	specV2 := specV1
+	specV2.AddressCIDR = "10.66.0.2/24"
+	specV2.Revision = 2
+	specV2.OperationID = "op-rev2"
+	if _, err := mgr.Apply(context.Background(), specV2); err != nil {
+		t.Fatalf("Apply v2 failed: %v", err)
+	}
+
+	// Simulate fresh helper process after restart + timeout expiry.
+	restartedMgr, err := NewManager(policy, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedMgr.now = func() time.Time { return now.Add(35 * time.Second) }
+	rolled, err := restartedMgr.RecoverExpired(context.Background())
+	if err != nil || rolled != 1 {
+		t.Fatalf("expected 1 expired tx rolled back after restart, got rolled=%d err=%v", rolled, err)
+	}
+	// Verify v1 committed snapshot was restored.
+	after, err := restartedMgr.loadStateLocked("pf0")
+	if err != nil || after.Status != StateRolledBack || after.Committed == nil || after.Committed.Revision != 1 {
+		t.Fatalf("expected rollback to v1 committed state, got %+v (%v)", after, err)
+	}
+
+	// Simulate rollback failure on fresh interface -> must enter quarantine.
+	backend.failApplyIface = errors.New("kernel error")
+	backend.failRollback = true
+	specQ := specV1
+	specQ.Interface = "pf1"
+	specQ.OperationID = "op-quarantine"
+	stQ, err := restartedMgr.Apply(context.Background(), specQ)
+	if err == nil || stQ.Status != StateQuarantined {
+		t.Fatalf("expected quarantine after rollback failure, got status=%s err=%v", stQ.Status, err)
+	}
+	// Quarantined interface refuses subsequent automated applies.
+	backend.failRollback = false
+	if _, err := restartedMgr.Apply(context.Background(), specQ); err == nil {
+		t.Fatal("quarantined interface should refuse automated retries")
+	}
+}
+
+func TestUnixSocketPeerCredTicketAndReplayProtection(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "nh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "h.sock")
+
+	_, priv, pubEncoded := fixtureHubKeys(77)
+	policy := Policy{
+		NodeUUID:     "node-a",
+		HubPublicKey: pubEncoded,
+		SocketPath:   sockPath,
+		StateDir:     t.TempDir(),
+		AllowedCIDRs: []string{"10.66.0.0/16"},
+		AllowedUIDs:  []int{os.Getuid()},
+	}
+	mgr, err := NewManager(policy, &mockBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(policy, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+
+	// Wait briefly for socket to appear.
+	for i := 0; i < 40; i++ {
+		if _, err := os.Stat(sockPath); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	now := time.Now().UTC()
+	signedAny, err := v2.SignOperation("node-a", "00112233445566778899aabbccddeeff", "owner-1", priv, v2.MethodAgentFabric, v2.FabricOperation{
+		UUID:      "node-a",
+		RequestID: "fab-kg-1",
+		Op:        "keygen",
+		Args:      map[string]any{"interface": "pf0"},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedOp := signedAny.(v2.FabricOperation)
+
+	// 1. Valid signed keygen over Unix socket succeeds.
+	res, err := ForwardToHelper(ctx, sockPath, signedOp)
+	if err != nil || !res.OK {
+		t.Fatalf("expected valid helper keygen to succeed, got res=%+v err=%v", res, err)
+	}
+
+	// 2. Replaying the exact same ticket must be rejected.
+	replayRes, err := ForwardToHelper(ctx, sockPath, signedOp)
+	if err != nil || replayRes.OK {
+		t.Fatalf("expected replayed ticket rejected, got res=%+v err=%v", replayRes, err)
+	}
+
+	// 3. Unsigned request must be rejected.
+	unsignedRes, err := ForwardToHelper(ctx, sockPath, v2.FabricOperation{
+		UUID:      "node-a",
+		RequestID: "fab-unsigned",
+		Op:        "keygen",
+		Args:      map[string]any{"interface": "pf0"},
+	})
+	if err != nil || unsignedRes.OK {
+		t.Fatalf("expected unsigned operation rejected, got res=%+v err=%v", unsignedRes, err)
+	}
+
+	// 4. Unauthorized peer UID must be rejected before parsing JSON.
+	srv.peerUIDFn = func(_ *net.UnixConn) (int, error) { return 65534, nil }
+	unauthRes, err := ForwardToHelper(ctx, sockPath, signedOp)
+	if err != nil || unauthRes.OK || !strings.Contains(unauthRes.Error, "unauthorized") {
+		t.Fatalf("expected unauthorized peer UID rejected, got res=%+v err=%v", unauthRes, err)
+	}
+}
