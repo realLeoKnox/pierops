@@ -198,3 +198,22 @@
 - **验证：** 本机 `docker compose -f compose.yaml -f deploy/gateway/compose.yaml config` 使用示例变量解析通过：Hub 无主机端口，网关映射 `0.0.0.0:25774`，哈希中的 `$` 按字面保留。Caddyfile 尚未在本机校验（本机无 Caddy、Docker 守护进程未运行），在 Hub 机部署时用 `caddy validate` 校验。
 - **边界：** 证书由自建 CA 签发，浏览器会显示不受信任；这是验收用的门禁，不是正式部署方案，Hub 记录的客户端地址为网关容器地址。尚无运行结果，P1 验收结果另行记录。
 - **对应提交：** 本次提交；前序 `cd3dbb8`。
+
+## 2026-11-28 · 019 · 修复 P1 实机验收暴露的 basic_info 入库失败并增加字段白名单
+
+- **目标：** 修复 P1 Debian 13 实机验收中发现的 `agent.basic_info` 上报报错 `no such column: capabilities`，同时防止 Agent 通过基础信息接口覆盖管理员托管列。
+- **现象与原因：** 两台公网 Debian 13（x86_64，systemd 257）部署 Hub（Docker + Caddy HTTPS/Basic 门禁）与 Agent（systemd 以 root 运行、`execution_user=pierops-exec`）后，Agent 实时 WS 上报正常，但基础信息上报持续返回 400：`failed to save basic info: no such column: capabilities`，面板显示 CPU `(x0)`、内存/磁盘 `0 B`、系统/架构为空。原因是 M2 在 `agent/server/basicInfo.go` 加入了 `pierops_policy` 与 `capabilities` 字段，而 `hub/database/clients/client.go` 的 `SaveClientInfo` 直接将原始 map 传给 GORM `Updates`，既触发未知列报错，也未阻断 `token`/`name`/`hidden` 等管理列被 Agent 覆盖。
+- **改动：**
+  - `hub/database/clients/client.go`：`SaveClientInfo` 按白名单过滤后再执行数值校验与 `Updates`（仅允许 `cpu_name`、`cpu_cores`、`cpu_physical_cores`、`arch`、`os`、`kernel_version`、`ipv4`、`ipv6`、`region`、`mem_total`、`swap_total`、`disk_total`、`gpu_name`、`virtualization`、`version` 及服务端生成的 `updated_at`），以 `PierOps:` 注释标明偏离上游。
+  - `hub/web/api/client/uploadBasicInfo_test.go`：新增 `TestV2BasicInfoIgnoresM2MetadataAndBlocksAdminColumns`，覆盖 M2 元数据忽略、有效字段落库及 `token`/`name`/`hidden` 拒绝覆盖。
+- **验证：**
+  - 本机（macOS arm64，Go 1.26.11）：`go -C hub test -v ./web/api/client -run TestV2BasicInfo` 2 项通过；`make fmt-check protocol-check vet` 通过。
+  - P1 实机验收阶段结果（Debian 13 x86_64，两台公网机，系统时钟 NTP 已同步）：
+    - 公网 Caddy HTTPS 网关 + Basic 门禁生效，Agent 机导入本地 CA 根证书后不加 `-k` 验证通过并建立 WSS v2 连接。
+    - 远程命令执行切换到 `uid=1000(pierops-exec) gid=1000(pierops-exec) groups=1000(pierops-exec)`，工作目录 `/home/pierops-exec`，环境变量干净（无凭据），`ls /etc/pierops` 返回 `Permission denied`。
+    - Web 终端分配 `/dev/pts/4`（`stty size` `54 239`），`nano` 交互正常且在 root 属主目录写入被内核拒绝；未执行 `exit` 仅断连时，终端进程在会话保留窗口内仍存活（`systemctl restart pierops-agent` 后由 cgroup 清理）。
+    - 文件管理 `/` 仅暴露 `pierops-p1`；`hello.txt`、`sub/inside.txt` 正常读取；逃逸软链 `link-outside` 触发 `RPC Error -32041: file path is outside allowed roots`。
+    - `systemctl restart pierops-agent` 与 Hub 侧 `gateway` 重启断连后，Agent 均在 1–2 秒内自动重连 v2 WS。
+    - 本地配置将 `enable_exec` 改为 `false` 并重启后，Hub 面板执行命令被明确拒绝（`Agent must report PierOps M2 support and enable the requested local capability`）。
+- **未完成事项与边界：** 本次修复尚未在 Debian 13 Hub 机重建镜像并复验基础信息展示；票据过期、重放与重启会话边界在 Debian 13 上的实测，以及终端 `exit` 后进程回收确认待下一轮补全。
+- **对应提交：** 本次提交；前序 `e903997`。

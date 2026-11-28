@@ -36,7 +36,33 @@ func SaveClientInfo(update map[string]interface{}) error {
 		return fmt.Errorf("no fields to update")
 	}
 
-	update["updated_at"] = time.Now().UTC()
+	// PierOps: only persist allowlisted agent-reported basic-info columns so
+	// extra metadata (such as M2 capabilities/pierops_policy) does not fail
+	// SQL updates and agents cannot overwrite admin-managed client columns.
+	allowedKeys := map[string]struct{}{
+		"cpu_name":           {},
+		"cpu_cores":          {},
+		"cpu_physical_cores": {},
+		"arch":               {},
+		"os":                 {},
+		"kernel_version":     {},
+		"ipv4":               {},
+		"ipv6":               {},
+		"region":             {},
+		"mem_total":          {},
+		"swap_total":         {},
+		"disk_total":         {},
+		"gpu_name":           {},
+		"virtualization":     {},
+		"version":            {},
+	}
+	filtered := make(map[string]interface{}, len(allowedKeys)+1)
+	for key, value := range update {
+		if _, ok := allowedKeys[key]; ok {
+			filtered[key] = value
+		}
+	}
+	filtered["updated_at"] = time.Now().UTC()
 
 	toFloat64 := func(value interface{}) (float64, bool) {
 		switch typed := value.(type) {
@@ -110,11 +136,11 @@ func SaveClientInfo(update map[string]interface{}) error {
 		return nil
 	}
 
-	if err := verify(update); err != nil {
+	if err := verify(filtered); err != nil {
 		return err
 	}
 
-	err := db.Model(&models.Client{}).Where("uuid = ?", clientUUID).Updates(update).Error
+	err := db.Model(&models.Client{}).Where("uuid = ?", clientUUID).Updates(filtered).Error
 	if err != nil {
 		return err
 	}
