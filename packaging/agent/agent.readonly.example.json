@@ -11,6 +11,7 @@
   "enable_exec": false,
   "enable_docker_read": false,
   "enable_docker_write": false,
+  "enable_network_read": false,
   "docker_socket": "/var/run/docker.sock",
   "file_roots": "/srv/pierops-workspace",
   "execution_user": ""

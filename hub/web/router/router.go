@@ -10,6 +10,7 @@ import (
 	public_api "github.com/komari-monitor/komari/web/api/public"
 	"github.com/komari-monitor/komari/web/api/terminal"
 	docker_relay "github.com/komari-monitor/komari/web/docker"
+	fabric_relay "github.com/komari-monitor/komari/web/fabric"
 	"github.com/komari-monitor/komari/web/filemanager"
 	"github.com/komari-monitor/komari/web/platform"
 	"github.com/komari-monitor/komari/web/public"
@@ -94,6 +95,9 @@ func registerAdminRoutes(r *gin.Engine) {
 	g.GET("/dashboard/summary", platform.DashboardSummary)
 	g.GET("/docker/ui", platform.DockerPage)
 	g.GET("/docker/ui.js", platform.DockerScript)
+	g.GET("/fabric/ui", platform.FabricPage)
+	g.GET("/fabric/ui.js", platform.FabricScript)
+	g.GET("/fabric/nodes/:uuid/status", fabric_relay.HandleNodeStatus)
 	g.GET("/ops/ui", platform.OpsPage)
 	g.GET("/ops/ui.js", platform.OpsScript)
 	g.GET("/audit/ui", platform.AuditPage)

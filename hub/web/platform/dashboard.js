@@ -68,7 +68,7 @@
         tr.appendChild(td);
         nodeRows.appendChild(tr);
       } else {
-        const opsCaps = new Set(["file.read", "file.write", "docker.read", "docker.write", "command.exec", "terminal.open"]);
+        const opsCaps = new Set(["file.read", "file.write", "docker.read", "docker.write", "network.read", "command.exec", "terminal.open"]);
         for (const n of nodes) {
           const tr = document.createElement("tr");
 
@@ -124,8 +124,14 @@
           aDkr.href = "/api/admin/docker/ui";
           aDkr.textContent = "Docker";
           aDkr.style.color = "var(--accent)";
+          aDkr.style.marginRight = "8px";
+          const aFab = document.createElement("a");
+          aFab.href = "/api/admin/fabric/ui?node=" + encodeURIComponent(n.uuid);
+          aFab.textContent = "Fabric";
+          aFab.style.color = "var(--accent)";
           tdLinks.appendChild(aOps);
           tdLinks.appendChild(aDkr);
+          tdLinks.appendChild(aFab);
           tr.appendChild(tdLinks);
 
           nodeRows.appendChild(tr);

@@ -463,3 +463,33 @@
   - `/api/admin/audit/ui`：成功导出审计 JSON（1596 条记录），核验包含完整的 `docker.write`（`op=stop`/`start`/`restart`、容器短 ID、耗时 ms）与 `file.write` 审计记录，且不含凭据或原始内容。
 - **边界：** 033 对 `ops.js` 的退回上级目录小修将于下一轮随 P7 一并在 Debian 13 复验；接下来按 `docs/FABRIC-ROADMAP.md` 启动独立阶段 P7（只读发现）。
 - **对应提交：** 本次提交；前序 `18dfc1b`。
+
+## 2026-11-28 · 034 · P7 PierOps Fabric Discovery（WireGuard 只读发现）
+
+- **目标：** 按 `docs/FABRIC-ROADMAP.md` 第 08 节与第 11.1 节，在 P6 Debian 13 实机验收通过后独立实现 P7（Fabric Discovery / WireGuard 只读发现），不包含任何网络写能力，不扩大主 Agent 特权。
+- **改动：**
+  - **权限与 v2 协议（`hub/internal/access/access.go`、`hub/internal/access/access_test.go`、`hub/protocol/v2/{jsonrpc,ticket,ticket_test}.go`、`agent/protocol/v2/{jsonrpc,ticket,ticket_test}.go`、`hub/web/agent/operations.go`）：**
+    - 新增细粒度动作 `network.read`（`owner` 默认允许，`operator`/`viewer` 可按节点单独授予，跨节点拒绝）。
+    - 新增 `agent.fabric` / `agent.fabric.result` JSON-RPC 方法及 `FabricOperation` / `FabricResult` 结构，接入 Ed25519 v2 票据签名与校验。
+    - `FabricAction` 仅允许 `discover` / `status` → `network.read`，其余所有写操作或未知操作（`apply`、`set_peer`、`rotate_key`、`commit`、`rollback`、`delete` 等）在双端 fail-closed 拒绝。
+  - **Agent 只读 WireGuard 发现（`agent/cmd/flags/flag.go`、`agent/cmd/root.go`、`agent/internal/wireguard/discovery{,_test}.go`、`agent/server/fabric{,_test}.go`、`agent/server/websocket.go`）：**
+    - 新增本地 opt-in 开关 `enable_network_read`（`AGENT_ENABLE_NETWORK_READ` / `--enable-network-read`，默认 `false`，要求同时配置 `node_uuid` 与 `hub_public_key`，并受总开关 `disable_web_ssh` 约束）。
+    - 零新增第三方依赖：直接查找并执行 `wg show all dump`（无 shell、5 秒超时、256 KiB 输出上限、接口/Peer 数量上限）并结合 `net.InterfaceByName` 读取接口地址与 `/sys/module/wireguard` 内核模块状态。
+    - 严格脱敏：解析时立即丢弃接口私钥（第 2 列）与 Peer 预共享密钥（第 3 列），数据结构中无对应字段，Peer 仅返回布尔值 `preshared_key_set`；错误路径不回显原始 stdout/stderr。
+    - 清晰区分 `available`、`no_interfaces`、`not_installed`、`permission_denied`、`unsupported`、`error` 六类观测状态。
+  - **Hub Relay、审计与自研只读 UI（`hub/web/fabric/client{,_test}.go`、`hub/web/api/client/report_v2.go`、`hub/web/api/access.go`、`hub/web/router/router.go`、`hub/web/platform/fabric.{go,html,js}`、`hub/web/platform/{access,dashboard}.js`、`hub/web/platform/{dashboard,ops,docker,audit}.html`）：**
+    - 新增 `GET /api/admin/fabric/nodes/:uuid/status`，校验 `network.read` 节点权限、签发 Ed25519 票据、校验回包节点 UUID、记录 `network.read` 审计（含 `op` 与 `duration_ms`），并返回含 `planned_state`（`"unconfigured"`）与 `observed` 的结构化快照。
+    - 新增 `/api/admin/fabric/ui`（严格 CSP、零外部依赖），独立展示 Agent 在线状态、本地 `network.read` 能力、计划状态、实际观测状态、未知状态及 Peer 握手新鲜度（不将空闲 Peer 误判为故障），并在授权管理页与顶部导航统一接入。
+  - **文档与构建检查（`docs/FABRIC.md`、`docs/FABRIC-SECURITY.md`、`docs/AGENT-POLICY.md`、`docs/ROADMAP.md`、`README.md`、`packaging/agent/agent.readonly.example.json`、`Makefile`）：**
+    - 新增 Fabric 架构/特权边界文档与安全模型文档，明确读取 WG 内核状态需 `CAP_NET_ADMIN`/root 的现实约束及 P8 下沉至独立 `net-helper` 的演进路径；将 `hub/web/fabric` 纳入 `PIEROPS_GO_DIRS` 格式检查。
+- **关键决定：**
+  - 确认 `disable_web_ssh` 继续作为包括 `network.read` 在内的全部远程运维能力总开关，避免绕过既有本地紧急停用语义。
+  - P7 不为主 Agent 增加广泛权限；无权限时明确返回 `permission_denied` 并提示待 P8 由独立 `net-helper` 隔离特权访问。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `GOTOOLCHAIN=go1.26.11 make protocol-check fmt-check vet`（含 `GOOS=windows` Agent vet）通过。
+  - `go -C hub build` 与 `go -C agent build` 编译通过。
+  - Hub 单测：`go -C hub test ./protocol/v2 ./internal/access ./internal/audit ./web/fabric ./web/docker ./web/agent ./web/router` 全部通过（含 `TestNetworkReadGrantAndCrossNodeDenial`、`TestCallRejectsForbiddenOps`、`TestResolveValidatesNodeUUID`）。
+  - Agent 单测：`go -C agent test ./protocol/v2 ./internal/wireguard ./internal/docker ./internal/localpolicy ./server` 全部通过（含私钥/PSK 不可泄漏断言、六类状态分类及本地策略/禁用写操作测试）。
+  - `make check-public` 通过（tracked tree 与 reachable commits 均无敏感信息）。
+- **未完成事项与边界：** P7 尚未在 Debian 13 真机上完成实机验收（含无 WireGuard、有 WireGuard 接口、无权限、跨节点拒绝及旧 Agent 监控回归）；P8（`net-helper` / IPAM / 本地回滚）设计评审将在 P7 实机验收后启动。
+- **对应提交：** 本次提交；前序 `d23c251`。

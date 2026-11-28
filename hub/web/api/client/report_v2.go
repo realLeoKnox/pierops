@@ -21,6 +21,7 @@ import (
 	"github.com/komari-monitor/komari/web/api"
 	"github.com/komari-monitor/komari/web/connection"
 	docker_relay "github.com/komari-monitor/komari/web/docker"
+	fabric_relay "github.com/komari-monitor/komari/web/fabric"
 	"github.com/komari-monitor/komari/web/filemanager"
 )
 
@@ -125,6 +126,16 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		params.UUID = uuid
 		if !docker_relay.Resolve(params) {
 			return v2.Error(req.ID, -32004, "unknown or expired docker operation", nil)
+		}
+		return v2.Success(req.ID, gin.H{"status": "success"})
+	case v2.MethodAgentFabricResult:
+		var params v2.FabricResult
+		if err := bindV2Params(req.Params, &params); err != nil {
+			return v2.Error(req.ID, -32602, "invalid fabric result params", err.Error())
+		}
+		params.UUID = uuid
+		if !fabric_relay.Resolve(params) {
+			return v2.Error(req.ID, -32004, "unknown or expired fabric operation", nil)
 		}
 		return v2.Success(req.ID, gin.H{"status": "success"})
 	case v2.MethodAgentStartupConfigResult:

@@ -57,6 +57,9 @@ func RequirePlatformAccess() gin.HandlerFunc {
 		"POST /api/admin/client/:uuid/docker/containers/:id/start":   true,
 		"POST /api/admin/client/:uuid/docker/containers/:id/stop":    true,
 		"POST /api/admin/client/:uuid/docker/containers/:id/restart": true,
+		"GET /api/admin/fabric/ui":                                   true,
+		"GET /api/admin/fabric/ui.js":                                true,
+		"GET /api/admin/fabric/nodes/:uuid/status":                   true,
 	}
 	return func(c *gin.Context) {
 		if !operations[c.Request.Method+" "+c.FullPath()] && !AuthorizeOperation(c, access.Manage, "") {

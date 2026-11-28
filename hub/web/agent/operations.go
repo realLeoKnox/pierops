@@ -76,6 +76,12 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 			return nil, err
 		}
 		action = v2.DockerAction(p.Op)
+	case v2.MethodAgentFabric:
+		var p v2.FabricOperation
+		if err := bindV2EventParams(params, &p); err != nil {
+			return nil, err
+		}
+		action = v2.FabricAction(p.Op)
 	}
 	meta := rpc.MetaFromContext(ctx)
 	if action == "" || access.Default().Authorize(meta, action, node) != nil {

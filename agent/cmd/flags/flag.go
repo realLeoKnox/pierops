@@ -9,6 +9,7 @@ type Config struct {
 	EnableExec       bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
 	EnableDockerRead  bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
 	EnableDockerWrite bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
+	EnableNetworkRead bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
 	DockerSocket      string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
 	FileRoots        string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
 	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
@@ -67,6 +68,8 @@ func (c *Config) Allows(action string) bool {
 		return c.EnableDockerRead
 	case "docker.write":
 		return c.EnableDockerWrite
+	case "network.read":
+		return c.EnableNetworkRead
 	}
 	return false
 }
@@ -93,10 +96,13 @@ func (c *Config) Capabilities() []string {
 	if c.Allows("docker.write") {
 		out = append(out, "docker.write")
 	}
+	if c.Allows("network.read") {
+		out = append(out, "network.read")
+	}
 
 	return out
 }
 
 func (c *Config) RemoteControlEnabled() bool {
-	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write")
+	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read")
 }

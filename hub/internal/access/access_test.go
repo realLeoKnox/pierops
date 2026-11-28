@@ -206,3 +206,22 @@ func TestLegacyOwnerMigration(t *testing.T) {
 		t.Fatal("Existing installation owner lost access after migration")
 	}
 }
+
+func TestNetworkReadGrantAndCrossNodeDenial(t *testing.T) {
+	s := testService(t)
+	if err := s.ReplacePolicy(testMeta(Owner), Viewer, Viewer, []Grant{{"node-a", NetworkRead}}); err != nil {
+		t.Fatalf("failed to grant network.read to viewer: %v", err)
+	}
+	if err := s.Check(testMeta(Viewer), NetworkRead, "node-a"); err != nil {
+		t.Fatalf("expected viewer network.read on node-a allowed, got %v", err)
+	}
+	if err := s.Check(testMeta(Viewer), NetworkRead, "node-b"); err == nil {
+		t.Fatal("expected cross-node network.read on node-b denied")
+	}
+	if err := s.Check(testMeta(Operator), NetworkRead, "node-a"); err == nil {
+		t.Fatal("expected ungranted operator network.read denied")
+	}
+	if err := s.Check(testMeta(Owner), NetworkRead, "node-b"); err != nil {
+		t.Fatalf("expected owner network.read allowed, got %v", err)
+	}
+}

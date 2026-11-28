@@ -27,6 +27,7 @@ const (
 	CommandRead = "command.read"
 	DockerRead  = "docker.read"
 	DockerWrite = "docker.write"
+	NetworkRead = "network.read"
 	NodeList    = "node.list"
 	Self        = "access.self"
 )
@@ -90,7 +91,7 @@ func (s *Service) Resolve(meta *rpc.ContextMeta) (Subject, error) {
 
 func Grantable(role, action string) bool {
 	switch action {
-	case NodeRead, FileRead, CommandRead, DockerRead:
+	case NodeRead, FileRead, CommandRead, DockerRead, NetworkRead:
 		return role == Operator || role == Viewer
 	case Terminal, FileWrite, CommandExec, DockerWrite:
 		return role == Operator

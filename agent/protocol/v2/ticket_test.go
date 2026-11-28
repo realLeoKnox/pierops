@@ -165,6 +165,8 @@ func TestTicketBindsAllControlledMethods(t *testing.T) {
 		{MethodAgentFile, FileOperation{UUID: "node-a", RequestID: "f", Op: "mkdir", Args: map[string]any{"path": "/srv/work/a", "mode": "0755"}}},
 		{MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d", Op: "containers", Args: map[string]any{"all": true}}},
 		{MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d-w", Op: "restart", Args: map[string]any{"id": "abcdef123456"}}},
+		{MethodAgentFabric, FabricOperation{UUID: "node-a", RequestID: "fab-1", Op: "discover"}},
+		{MethodAgentFabric, FabricOperation{UUID: "node-a", RequestID: "fab-2", Op: "status"}},
 	} {
 		p, e := SignOperation("node-a", fixtureEpoch, "actor", priv, entry.method, entry.params, now)
 		if e != nil {
@@ -181,6 +183,14 @@ func TestTicketBindsAllControlledMethods(t *testing.T) {
 		if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d", Op: forbiddenOp}, now); e == nil {
 			t.Fatalf("forbidden docker op %q signed", forbiddenOp)
 		}
+	}
+	for _, forbiddenFabricOp := range []string{"apply", "set_peer", "rotate_key", "commit", "rollback", "delete", "exec", ""} {
+		if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentFabric, FabricOperation{UUID: "node-a", RequestID: "fab-bad", Op: forbiddenFabricOp}, now); e == nil {
+			t.Fatalf("forbidden fabric op %q signed", forbiddenFabricOp)
+		}
+	}
+	if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentFabric, FabricOperation{UUID: "node-b", RequestID: "fab-cross", Op: "discover"}, now); e == nil {
+		t.Fatal("cross-node fabric operation signed")
 	}
 }
 

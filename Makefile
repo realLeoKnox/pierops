@@ -37,7 +37,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/stubfrontend hub/protocol hub/web/agent hub/web/docker hub/web/platform agent/internal agent/protocol
+PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/stubfrontend hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

@@ -21,6 +21,8 @@ const (
 	MethodAgentFileResult          = "agent.file.result"
 	MethodAgentDocker              = "agent.docker"
 	MethodAgentDockerResult        = "agent.docker.result"
+	MethodAgentFabric              = "agent.fabric"
+	MethodAgentFabricResult        = "agent.fabric.result"
 	MethodAgentStartupConfig       = "agent.startupConfig"
 	MethodAgentStartupConfigResult = "agent.startupConfig.result"
 	MethodAgentSwitchVersion       = "agent.switchVersion"
@@ -235,6 +237,25 @@ type DockerOperation struct {
 }
 
 type DockerResult struct {
+	UUID      string          `json:"uuid"`
+	RequestID string          `json:"request_id"`
+	OK        bool            `json:"ok"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// FabricOperation represents a structured PierOps Fabric request dispatched
+// from Hub to Agent over the authenticated v2 control channel.
+// In P7 only read-only discovery operations ("discover", "status") are permitted.
+type FabricOperation struct {
+	Ticket    *OperationTicket `json:"ticket,omitempty"`
+	UUID      string           `json:"uuid"`
+	RequestID string           `json:"request_id"`
+	Op        string           `json:"op"`
+	Args      map[string]any   `json:"args,omitempty"`
+}
+
+type FabricResult struct {
 	UUID      string          `json:"uuid"`
 	RequestID string          `json:"request_id"`
 	OK        bool            `json:"ok"`

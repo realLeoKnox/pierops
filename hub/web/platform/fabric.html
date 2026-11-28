@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PierOps · Fabric 只读发现</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    header h1 { margin:0; font-size:16px; }
+    nav, .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    nav a, button, select { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
+    button { cursor:pointer; }
+    button:hover, nav a:hover { border-color:var(--accent); }
+    nav a.active { border-color:var(--accent); color:var(--accent); }
+    main { max-width:1360px; margin:0 auto; padding:16px 20px; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; }
+    .stat { background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:12px; }
+    .stat .k { font-size:12px; color:var(--muted); }
+    .stat .v { font-size:20px; font-weight:600; margin-top:4px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+    th { color:var(--muted); font-weight:600; }
+    tbody tr.selectable { cursor:pointer; }
+    tbody tr.selectable:hover, tbody tr.selected { background:rgba(88,166,255,.08); }
+    .pill { display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; margin:1px 3px 1px 0; border:1px solid var(--border); }
+    .pill.ok { border-color:rgba(63,185,80,.45); color:var(--ok); }
+    .pill.off { border-color:rgba(248,81,73,.45); color:var(--err); }
+    .pill.warn { border-color:rgba(210,153,34,.45); color:var(--warn); }
+    .pill.info { border-color:rgba(88,166,255,.45); color:var(--accent); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; word-break:break-all; }
+    .muted { color:var(--muted); }
+    .err { color:var(--err); }
+    .iface-card { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-top:12px; }
+    .note { padding:10px 12px; border-radius:6px; border:1px solid var(--border); background:var(--bg); font-size:13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <h1>PierOps · Fabric 只读发现</h1>
+      <span class="pill info">P7 只读 · 不接管接口 · 永不传输私钥/PSK</span>
+      <span id="roleBadge" class="pill">加载中...</span>
+    </div>
+    <nav>
+      <a href="/api/admin/dashboard/ui">总览</a>
+      <a href="/api/admin/ops/ui">运维工作台</a>
+      <a href="/api/admin/docker/ui">Docker</a>
+      <a href="/api/admin/fabric/ui" class="active">Fabric</a>
+      <a id="navAccess" href="/api/admin/access/ui" hidden>授权管理</a>
+      <a id="navAudit" href="/api/admin/audit/ui" hidden>审计与回放</a>
+      <button id="refreshAllBtn" type="button">扫描全部可见节点</button>
+    </nav>
+  </header>
+  <main>
+    <div id="statusBox" class="card muted" hidden></div>
+
+    <section class="grid">
+      <div class="stat"><div class="k">可见节点</div><div id="kNodes" class="v">-</div></div>
+      <div class="stat"><div class="k">Agent 在线</div><div id="kOnline" class="v" style="color:var(--ok)">-</div></div>
+      <div class="stat"><div class="k">已观测 WG 接口</div><div id="kIfaces" class="v" style="color:var(--accent)">-</div></div>
+      <div class="stat"><div class="k">已观测 Peer</div><div id="kPeers" class="v">-</div></div>
+      <div class="stat"><div class="k">计划状态（Desired）</div><div class="v" style="font-size:14px;color:var(--muted)">未配置（P7 只读）</div></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <strong>节点发现概览（独立区分 Agent 在线、计划状态、实际观测状态与未知状态）</strong>
+        <span class="muted" style="font-size:12px">点击节点行查看接口与 Peer 详情</span>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>节点</th>
+              <th>Agent 状态</th>
+              <th>本地 network.read</th>
+              <th>计划状态</th>
+              <th>实际观测状态</th>
+              <th>接口 / Peer</th>
+              <th>观测时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="nodeRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="detailCard" hidden>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <div class="row">
+          <strong id="detailTitle">节点详情</strong>
+          <span id="detailBadges" class="row"></span>
+        </div>
+        <button id="refreshOneBtn" type="button">重新观测该节点</button>
+      </div>
+      <div id="detailNote" class="note muted" hidden></div>
+      <div id="ifaceList"></div>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">
+        说明：Agent 在线状态与 WireGuard 握手新鲜度分别展示；WireGuard 为按需无状态隧道，长期无握手或空闲 Peer 并不代表链路故障。本页不包含任何网络写入或接口修改操作。
+      </p>
+    </section>
+  </main>
+  <script src="/api/admin/fabric/ui.js"></script>
+</body>
+</html>

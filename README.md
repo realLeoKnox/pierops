@@ -71,6 +71,7 @@ Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，�
 - 已实现 P4（原 M3）Docker 只读能力：Agent 本机 `enable_docker_read`（默认关闭）+ Unix socket 只读适配器，Hub 不挂载 Docker socket，管理员及获授 `docker.read` 的账户可通过 `/api/admin/docker/ui` 只读查看容器、详情、指标与有限日志。
 - 已实现 P5（原 M4）审计与交付：独立自研页面 `/api/admin/audit/ui`（操作审计检索与终端会话录制/回放，仅录输出流与缩放、不录原始键盘输入）及 `/api/admin/ops/ui`（受限账户运维工作台）；备份恢复与升级说明见 [运维与升级](docs/OPERATIONS.md)。
 - 已实现 P6（原 M5）受控写操作：在 `/api/admin/docker/ui` 与 `/api/admin/access/ui` 增加 `docker.write` 受控容器启停/重启（仅可逆 `start`/`stop`/`restart`，强制容器短 ID 二次确认、Ed25519 票据、Agent 本机 `enable_docker_write` 默认关闭、全量审计）。
+- 已实现 P7（PierOps Fabric 只读发现）：新增 `network.read` 节点权限、`agent.fabric` Ed25519 票据链路、Agent 本机 `enable_network_read`（默认关闭）WireGuard 只读发现（严格丢弃私钥与 PSK）及自研只读界面 `/api/admin/fabric/ui`；详见 [Fabric 说明](docs/FABRIC.md) 与 [Fabric 安全模型](docs/FABRIC-SECURITY.md)。
 - 2026-11-11 起的执行顺序：P0 接手基线 → P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → P4 Docker 只读（原 M3）→ P5 审计与交付。见 [开发路线](docs/ROADMAP.md)。
 - 开发时先阅读 [架构与边界](docs/ARCHITECTURE.md) 和 [阶段计划](docs/ROADMAP.md)。
 
