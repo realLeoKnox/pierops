@@ -344,3 +344,27 @@
     - 有限日志（`tail=100`）正常解复用并带时间戳输出 `pierops-p4-log-line-1..16`（无二进制帧头乱码）。
 - **边界：** 本轮实机验收以 owner 账户完成；受限账户（仅授 `docker.read`）的端到端验收将与 P5 受限账户运维界面一并覆盖。
 - **对应提交：** 本次提交；前序 `77ecd0a`。
+
+## 2026-11-28 · 027 · P5（原 M4）审计检索、终端录制回放、受限账户工作台与运维交付文档
+
+- **目标：** 落地 P5 审计与交付能力，全部采用 PierOps 自研轻量内嵌页面（不依赖无许可的上游 Web UI），补齐审计检索、终端录制与回放、受限账户运维工作台及备份恢复/升级文档。
+- **改动：**
+  - **审计检索与终端录制核心（`hub/internal/audit/`、`hub/database/models/access.go`、`hub/database/dbcore/dbcore.go`）：**
+    - 新增 `TerminalRecording` 表及自动迁移；`hub/internal/audit/search.go` 实现 `SearchEvents`（支持按 `actor`、`client_uuid`、`action`、`outcome`、`from`/`to` 时间范围、关键词与分页检索并返回总数）。
+    - `hub/internal/audit/recording.go` 实现有界终端录制器（默认 `./data/terminal-recordings/*.jsonl`，可用 `PIEROPS_RECORDING_DIR` 覆盖，文件权限 `0600`，单会话上限 4 MiB 超出自动标记 `truncated`，加载时校验文件名正则防路径穿越）。
+  - **终端录制接入（`hub/web/api/terminal/forward.go`）：**
+    - 在 `ForwardTerminal` 中录制 `agent -> browser` 输出流与 `resize` 窗口缩放帧，**明确不录制浏览器原始键盘输入**（避免明文捕获 `sudo`/`passwd` 等隐藏密码输入）；会话结束时自动落盘并更新时长、字节数与状态。
+  - **自研审计与回放页面（`hub/web/platform/audit.*`、`hub/web/router/router.go`）：**
+    - 新增 owner 专用接口 `GET /api/admin/audit/events`、`GET /api/admin/audit/recordings`、`GET /api/admin/audit/recordings/:id` 及页面 `/api/admin/audit/ui`（严格 CSP，支持多条件审计筛选分页及终端录制按时间倍速回放/立即展开）。
+  - **自研受限账户运维工作台（`hub/web/platform/ops.*`、`hub/web/api/access.go`、`hub/web/router/router.go`）：**
+    - 新增 `/api/admin/ops/ui`（`owner`、`operator`、`viewer` 均可访问）：读取 `/api/admin/access/self` 与 `/api/admin/client/list`，仅展示当前账户有权的节点与动作（节点概览、Docker 只读入口、`file.read` 目录浏览与文件预览、`command.exec` 远程命令下发与结果轮询），服务端仍逐项校验 M1 授权与 Ed25519 票据。
+  - **交付文档与打包模板：** 新增 `docs/OPERATIONS.md`（备份/恢复演练、Ed25519 私钥保护与轮换影响、Hub/Agent 升级与回滚顺序）；更新 `packaging/agent/agent.readonly.example.json`、`Makefile`、`README.md`、`docs/ROADMAP.md`。
+- **关键决定：**
+  - 经用户确认，P5 所有新增界面均采用 PierOps 自研轻量内嵌页面（与 `/api/admin/access/ui`、`/api/admin/docker/ui` 保持一致），不继续给上游 Web UI 打补丁。
+  - 终端录制仅捕获输出流与窗口缩放，不捕获原始键盘输入，并设 4 MiB 单会话上限，兼顾可追溯性、凭据隐私与磁盘边界。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `make protocol-check fmt-check vet`（含 Agent `GOOS=windows`）与 `make check-public` 通过。
+  - `go -C hub build` 与 `go -C agent build` 通过。
+  - `go -C hub test -v ./internal/audit ./internal/access ./web/docker ./web/agent ./web/router` 全部通过（覆盖审计多条件检索/分页、终端录制 `0600` 落盘/回放/4 MiB 截断/路径穿越文件名拒绝、路由与权限回归）。
+- **未完成事项与边界：** P5 尚未在两台 Debian 13 测试机上做真机验收（含创建受限账户登录 `/api/admin/ops/ui`、打开终端后在 `/api/admin/audit/ui` 回放录制、以及备份恢复演练）。
+- **对应提交：** 本次提交；前序 `4f439c0`。

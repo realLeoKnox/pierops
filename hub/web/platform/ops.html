@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PierOps · 受限账户运维工作台</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --err:#f85149; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    header h1 { margin:0; font-size:16px; }
+    nav, .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    nav a, button, select, input, textarea { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
+    button { cursor:pointer; }
+    button:hover, nav a:hover { border-color:var(--accent); }
+    main { max-width:1280px; margin:0 auto; padding:16px 20px; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .card h2 { margin:0 0 10px; font-size:14px; color:var(--muted); }
+    .badge { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
+    .badge.ok { border-color:rgba(63,185,80,.5); color:var(--ok); }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+    .stat { background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:10px; }
+    .stat .k { font-size:12px; color:var(--muted); }
+    .stat .v { font-size:14px; font-weight:600; margin-top:2px; word-break:break-word; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); }
+    tr.selectable:hover { background:rgba(88,166,255,0.08); cursor:pointer; }
+    pre { margin:0; background:#090c10; border:1px solid var(--border); border-radius:6px; padding:12px; overflow:auto; max-height:320px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; word-break:break-all; }
+    .err { color:var(--err); }
+    .muted { color:var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <h1>PierOps · 运维工作台</h1>
+      <span id="roleBadge" class="badge">加载中...</span>
+    </div>
+    <nav id="topNav">
+      <a href="/api/admin/docker/ui">Docker 只读</a>
+      <a id="navAccess" href="/api/admin/access/ui" hidden>授权管理</a>
+      <a id="navAudit" href="/api/admin/audit/ui" hidden>审计与回放</a>
+    </nav>
+  </header>
+  <main>
+    <div id="statusBox" class="card muted">正在加载账户权限与节点列表...</div>
+    <section id="nodeCard" class="card" hidden>
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row">
+          <select id="nodeSelect" aria-label="选择节点"></select>
+          <button id="reloadBtn" type="button">刷新</button>
+        </div>
+        <div id="grantBadges" class="row"></div>
+      </div>
+      <div id="nodeMeta" class="grid"></div>
+    </section>
+
+    <section id="fileCard" class="card" hidden>
+      <h2>文件只读浏览（file.read · 受 Agent file_roots 边界约束）</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="filePathInput" value="/" style="min-width:280px" aria-label="目录路径">
+        <button id="listFilesBtn" type="button">列出目录</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>路径</th></tr></thead>
+          <tbody id="fileRows"></tbody>
+        </table>
+      </div>
+      <div id="filePreviewBox" style="margin-top:12px" hidden>
+        <h2 id="filePreviewTitle">文件内容</h2>
+        <pre id="filePreviewPre"></pre>
+      </div>
+    </section>
+
+    <section id="execCard" class="card" hidden>
+      <h2>远程命令执行（command.exec · Ed25519 票据 · 非 root 执行身份）</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="cmdInput" placeholder="例如：id; uname -a" style="flex:1;min-width:260px">
+        <button id="runCmdBtn" type="button">执行命令</button>
+      </div>
+      <pre id="cmdOutput" class="muted">等待执行...</pre>
+    </section>
+  </main>
+  <script src="/api/admin/ops/ui.js"></script>
+</body>
+</html>

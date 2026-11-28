@@ -450,6 +450,7 @@ func doInitialize() error {
 		&models.User{},
 		&models.AccessGrant{},
 		&models.OperationAudit{},
+		&models.TerminalRecording{},
 		&models.Client{},
 		&models.Log{},
 		&models.OfflineNotification{},

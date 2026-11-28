@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PierOps · 审计检索与终端回放</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --err:#f85149; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
+    header h1 { margin:0; font-size:16px; }
+    nav { display:flex; gap:8px; flex-wrap:wrap; }
+    nav a, button, input, select { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
+    button { cursor:pointer; }
+    button:hover, nav a:hover { border-color:var(--accent); }
+    button.active { border-color:var(--accent); color:var(--accent); }
+    main { max-width:1280px; margin:0 auto; padding:16px 20px; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); vertical-align:top; }
+    th { color:var(--muted); font-weight:600; }
+    tr.selectable:hover { background:rgba(88,166,255,0.08); cursor:pointer; }
+    .ok { color:var(--ok); }
+    .err { color:var(--err); }
+    .muted { color:var(--muted); }
+    pre { margin:0; background:#090c10; border:1px solid var(--border); border-radius:6px; padding:12px; min-height:220px; max-height:420px; overflow:auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; word-break:break-all; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row" style="margin:0">
+      <h1>PierOps · 审计检索与终端回放</h1>
+      <button id="tabEvents" class="active" type="button">操作审计</button>
+      <button id="tabRecordings" type="button">终端录制回放</button>
+    </div>
+    <nav>
+      <a href="/api/admin/access/ui">授权管理</a>
+      <a href="/api/admin/docker/ui">Docker 只读</a>
+      <a href="/api/admin/ops/ui">运维工作台</a>
+    </nav>
+  </header>
+  <main>
+    <div id="statusBox" class="card muted" hidden></div>
+    <section id="eventsSection" class="card">
+      <div class="row">
+        <input id="fActor" placeholder="操作者 UUID / 身份">
+        <input id="fNode" placeholder="节点 UUID">
+        <input id="fAction" placeholder="动作（如 docker.read）">
+        <select id="fOutcome">
+          <option value="">全部结果</option>
+          <option value="allowed">allowed</option>
+          <option value="ok">ok</option>
+          <option value="denied">denied</option>
+          <option value="changed">changed</option>
+          <option value="error">error</option>
+          <option value="timeout">timeout</option>
+        </select>
+        <input id="fQuery" placeholder="关键词（原因/详情）">
+        <button id="searchBtn" type="button">检索</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>节点</th><th>结果</th><th>原因 / 详情</th></tr></thead>
+          <tbody id="eventRows"></tbody>
+        </table>
+      </div>
+      <div class="row" style="margin-top:10px;justify-content:space-between">
+        <span id="eventSummary" class="muted"></span>
+        <div class="row" style="margin:0">
+          <button id="prevPage" type="button">上一页</button>
+          <button id="nextPage" type="button">下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="recordingsSection" class="card" hidden>
+      <div class="row" style="justify-content:space-between">
+        <span class="muted">仅录制终端输出流与窗口缩放（单会话上限 4 MiB），不记录原始键盘输入，避免明文捕获密码提示。</span>
+        <button id="reloadRecsBtn" type="button">刷新列表</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>录制 ID</th><th>开始时间</th><th>操作者</th><th>节点</th><th>时长</th><th>字节</th><th>状态</th></tr></thead>
+          <tbody id="recRows"></tbody>
+        </table>
+      </div>
+      <div id="playerBox" style="margin-top:16px" hidden>
+        <div class="row" style="justify-content:space-between">
+          <strong id="playerTitle">回放</strong>
+          <div class="row" style="margin:0">
+            <select id="speedSelect"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option></select>
+            <button id="playBtn" type="button">按时间回放</button>
+            <button id="stopBtn" type="button">停止</button>
+            <button id="showAllBtn" type="button">立即显示全部</button>
+          </div>
+        </div>
+        <pre id="replayScreen"></pre>
+      </div>
+    </section>
+  </main>
+  <script src="/api/admin/audit/ui.js"></script>
+</body>
+</html>

@@ -42,6 +42,8 @@ func RequirePlatformAccess() gin.HandlerFunc {
 		"GET /api/admin/client/list":                              true,
 		"GET /api/admin/client/:uuid":                             true,
 		"GET /api/admin/access/self":                              true,
+		"GET /api/admin/ops/ui":                                   true,
+		"GET /api/admin/ops/ui.js":                                true,
 		"GET /api/admin/docker/ui":                                true,
 		"GET /api/admin/docker/ui.js":                             true,
 		"GET /api/admin/client/:uuid/docker/info":                 true,

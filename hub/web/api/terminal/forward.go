@@ -7,7 +7,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/komari-monitor/komari/database/auditlog"
+	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/internal/access"
+	"github.com/komari-monitor/komari/internal/audit"
 	"github.com/komari-monitor/komari/web/connection"
 )
 
@@ -32,6 +34,10 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 	}
 
 	auditlog.Log(requesterIp, userUUID, "established, terminal id:"+id, "terminal")
+	recorder, _ := audit.StartRecording(dbcore.GetDBInstance(), id, access.Actor(authMeta), nodeUUID)
+	if recorder != nil {
+		defer func() { _ = recorder.Close("completed") }()
+	}
 	established_time := time.Now()
 	errChan := make(chan error, 3)
 	done := make(chan struct{})
@@ -74,10 +80,15 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 			if messageType == websocket.TextMessage {
 				var control struct {
 					Type string `json:"type"`
+					Cols int    `json:"cols"`
+					Rows int    `json:"rows"`
 				}
 				if json.Unmarshal(data, &control) == nil {
 					if control.Type == "heartbeat" {
 						continue
+					}
+					if control.Type == "resize" && recorder != nil {
+						recorder.RecordResize(control.Cols, control.Rows)
 					}
 					if control.Type == "close" {
 						_ = agent.WriteJSON(gin.H{"type": "close"})
@@ -108,6 +119,9 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 			if err != nil {
 				errChan <- err
 				return
+			}
+			if recorder != nil {
+				recorder.RecordOutput(data)
 			}
 			err = browser.WriteMessage(websocket.BinaryMessage, data)
 			if err != nil {
