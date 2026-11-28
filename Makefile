@@ -39,7 +39,7 @@ test: stub-frontend
 	cd agent && GOWORK=off go test ./...
 
 test-race: stub-frontend
-	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./protocol/v2 ./web/router
+	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
 	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
 
 vet: stub-frontend

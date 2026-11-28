@@ -458,3 +458,7 @@ func adminOriginMatches(origin string, r *http.Request) bool {
 	ip := net.ParseIP(host)
 	return u.Scheme == "http" && r.TLS == nil && (host == "localhost" || (ip != nil && ip.IsLoopback()))
 }
+
+// AuthorizeAdminMutation shares the existing owner/RBAC, same-origin JSON and
+// sensitive-operation verification boundary with Identity Center.
+func AuthorizeAdminMutation(c *gin.Context) bool { return authorizeAdminMutation(c) }

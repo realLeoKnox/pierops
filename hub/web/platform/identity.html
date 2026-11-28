@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PierOps · Identity Center</title><style>
+    :root { color-scheme: dark; --bg: #0f131a; --card: #161c26; --border: #283244; --text: #e6edf3; --muted: #8b949e; --accent: #3b82f6; --danger: #ef4444; --ok: #22c55e; --warn: #f59e0b; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    h1, h2 { margin: 0 0 12px; font-size: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, select, button { background: #0c1016; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    button { background: var(--accent); border-color: var(--accent); cursor: pointer; font-weight: 600; }
+    button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); word-break: break-all; }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border); }
+    .ok { color: var(--ok); border-color: var(--ok); }
+    .warn { color: var(--warn); border-color: var(--warn); }
+    .danger-txt { color: var(--danger); }
+    .token-box { background: #0b1220; border: 1px solid var(--warn); padding: 12px; border-radius: 8px; margin-top: 10px; display: none; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  
+*{box-sizing:border-box}.layout>*{min-width:0}.card{min-width:0}h2{overflow-wrap:anywhere}.row>*{min-width:0}.scroll table{min-width:680px} .wrap{max-width:1400px} a{color:#93c5fd} .layout{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,3fr);gap:16px}.node{display:block;width:100%;text-align:left;background:transparent;border-color:var(--border);margin:8px 0;overflow-wrap:anywhere}.node[aria-pressed=true]{border-color:var(--accent)}dl{display:grid;grid-template-columns:135px minmax(0,1fr);gap:8px}dd{margin:0;overflow-wrap:anywhere}dt{color:var(--muted)}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}#notice{min-height:22px}button:disabled{opacity:.5;cursor:wait}input,select{max-width:100%}@media(max-width:760px){body{padding:12px}.layout{grid-template-columns:1fr}dl{grid-template-columns:110px minmax(0,1fr)}}
+</style></head><body><main class="wrap">
+<header class="card"><div class="row" style="justify-content:space-between"><h1>Identity Center · 机器身份</h1><nav class="row"><a href="/api/admin/dashboard/ui">节点总览</a><a href="/api/admin/enrollment/ui">新节点注册</a><button id="refresh" type="button">刷新</button></nav></div><p>查看证书、迁移与生命周期记录。冻结和撤销仅作用于控制面，WireGuard 数据平面需单独管理。</p><p id="notice" role="status" aria-live="polite"></p></header>
+<section id="credential" class="card" hidden><h2>一次性迁移凭证</h2><p>仅本次显示。通过安全通道传入 Agent 的注册命令，勿放入命令参数或日志。</p><pre id="token"></pre><button id="hideToken" type="button">清除显示</button></section>
+<div class="layout"><aside class="card"><h2>节点</h2><div id="nodes"></div><div class="row"><button id="previous" type="button">上一页</button><span id="page"></span><button id="next" type="button">下一页</button></div></aside>
+<div><section class="card"><h2 id="selected">请选择节点</h2><dl id="metadata"></dl><div class="scroll"><table><thead><tr><th>序列号 / 状态</th><th>完整证书指纹 / CA</th><th>签发与有效期</th></tr></thead><tbody id="certificates"></tbody></table></div></section>
+<section id="operations" class="card" style="margin-top:16px" hidden><h2>管理操作</h2><p>所有操作均要求完整 UUID 确认和原因。恢复冻结只允许返回 mTLS；永久撤销不可恢复。</p><form id="manage"><div class="row"><label>操作 <select id="action"><option value="migration">创建迁移 Grant（保留原 UUID）</option><option value="revoke-grant">撤销未使用的迁移 Grant</option><option value="freeze">冻结已确认身份</option><option value="resume">恢复已冻结的 mTLS 身份</option><option value="revoke-cert">撤销指定证书</option><option value="revoke-node">永久撤销身份</option><option value="reconcile">从外部账本恢复限制状态</option></select></label><label>证书序列号 <select id="serial"></select></label></div><p><label>完整节点 UUID <input id="confirmUUID" required autocomplete="off" size="40"></label></p><p><label>操作原因 <input id="reason" required maxlength="255" size="50"></label></p><div class="row"><label>二次验证码（若启用） <input id="code" type="password" inputmode="numeric" autocomplete="one-time-code"></label><button id="apply" type="submit">确认执行</button></div></form></section>
+<section class="card" style="margin-top:16px"><h2>身份生命周期审计（每类最近 100 条）</h2><div class="scroll"><table><thead><tr><th>时间</th><th>类型</th><th>操作者</th><th>事件 / 详情</th></tr></thead><tbody id="audits"></tbody></table></div></section></div></div></main><script src="/api/admin/identity/ui.js"></script></body></html>

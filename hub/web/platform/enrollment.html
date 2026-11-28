@@ -26,6 +26,7 @@
   </style>
 </head>
 <body>
+  <nav style="padding:8px"><a href="/api/admin/identity/ui">Identity Center · 机器身份</a></nav>
 <div class="wrap">
   <div class="card">
     <div class="row" style="justify-content: space-between;">
@@ -44,7 +45,7 @@
       <input id="nodeName" placeholder="节点名称（如 hk-edge-01）" maxlength="64">
       <select id="purpose">
         <option value="new_node">new_node（新节点注册）</option>
-        <option value="migration_reserved">migration_reserved（预留迁移，暂不开放兑换）</option>
+        
       </select>
       <input id="ttlMinutes" type="number" min="1" max="1440" value="15" style="width:90px" title="有效期（分钟）">
       <input id="caps" value="monitoring" placeholder="初始能力（逗号分隔）" style="min-width:220px">

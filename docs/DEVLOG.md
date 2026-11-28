@@ -883,3 +883,12 @@
 - 验证：`go test -race ./internal/enrollment ./internal/mtlstransport ./server` 通过。覆盖本地各写盘阶段故障、指针切换前后重启、旧私钥有界保留/删除、真实 TLS 1.3 续期响应丢失、同一请求恢复、新连接确认失败保留旧身份、重新创建 Agent transport 后恢复并验证新私钥和证书。
 - 未完成：Identity Center、完整 Hub/Agent 自动续期进程联调和最终 Linux CI 待完成；临时测试身份均动态生成，未接触正式 VPS。
 - 对应提交：本次提交。
+
+### 064 — 2026-11-29 — P10.4 Identity Center 与受控管理恢复（Codex）
+
+- 目标：将机器身份、迁移及审计接入现有 Dashboard，供 owner 审查和受控操作。
+- 模块：`hub/internal/machine/admin.go`、`web/platform/identity.*`、普通管理路由、Enrollment 公共管理验证边界及 Dashboard 导航。
+- 决定：显式响应投影不包含旧 Token、Grant 摘要、私钥或 PEM；分页展示认证模式、真实连接方式、完整 DER 指纹、CA、签发/到期/剩余时长、最近成功续期、迁移状态及三类身份审计。操作要求 owner、JSON 同源边界、现有敏感操作二次验证、完整 UUID 确认及原因。支持创建迁移 Grant、撤销未使用 Grant、冻结已确认身份、仅恢复 mTLS、证书撤销、永久身份撤销及限制账本恢复；跨节点证书/Grant 操作拒绝。未确认身份的迁移恢复仍通过受控重发 Grant，不能用恢复按钮重启 Legacy 控制权。
+- 验证：`go test -race ./web/router ./internal/machine -count=1` 通过；覆盖 owner/operator、CSRF/媒体类型、严格单对象与未知字段、2FA、查询无凭证、跨节点 Grant、冻结后仅恢复 mTLS、永久撤销不可恢复和审计。独立临时 Playwright + 本机 Chrome 验证桌面/390px 手机布局、恶意节点名按文字渲染、UUID 绑定提交、一次性凭证清除；首次检测到手机横向溢出，修复容器最小宽度后复验通过并检查截图。浏览器采用动态合成 API 数据，不冒充真实生产管理操作。
+- 未完成：最终 Docker 示例、文档与远端完整阶段 CI；没有部署正式服务。
+- 对应提交：本次提交。

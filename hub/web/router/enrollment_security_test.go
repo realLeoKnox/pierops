@@ -9,7 +9,7 @@ import (
 
 func TestEnrollmentAdministrationRejectsCrossSiteAndSimpleBodies(t *testing.T) {
 	r := operationRouter(t)
-	for _, route := range []string{"/api/admin/enrollment/grants", "/api/admin/enrollment/grants/test/revoke"} {
+	for _, route := range []string{"/api/admin/enrollment/grants", "/api/admin/enrollment/grants/test/revoke", "/api/admin/identity/nodes/test/manage"} {
 		for _, sample := range []struct {
 			role, origin, content string
 			status                int
