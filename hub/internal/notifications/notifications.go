@@ -1,3 +1,5 @@
+//go:build pierops_notifications
+
 // Package notifications wires the built-in notification channels into the
 // shared messageSender registry.
 package notifications

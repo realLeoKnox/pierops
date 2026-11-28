@@ -258,3 +258,28 @@
   - `go -C hub build .` 与 `go -C agent build .` 均编译通过。
 - **未完成事项与边界：** P2 尚未在两台 Debian 13 测试机上做真机端到端复验（升级 Hub 后需在 Agent 机配置 `hub_public_key` 并重启）；Linux 全量 CI 测试以推送后 GitHub Actions 结果为准。
 - **对应提交：** 本次提交；前序 `a2149e8`。
+
+## 2026-11-28 · 022 · P3 裁剪攻击面：默认构建关闭插件运行时、OAuth 提供商与内置通知渠道
+
+- **目标：** 以 Go 编译标签默认关闭 Hub 中的插件运行时（`hub/pkg/jsruntime`）、用不到的 OAuth 提供商及内置 webhook 通知渠道，确保默认构建二进制不含这些代码与路由入口，同时保持监控与核心运维链路正常。
+- **改动：**
+  - **插件运行时（`pierops_plugins`）：**
+    - 为 `hub/internal/plugin/*.go`（全部既有实现与测试文件）及 `hub/web/rpc/jsonrpc/admin.plugin*.go` 增加 `//go:build pierops_plugins`。
+    - 新增 `hub/internal/plugin/stub_disabled.go`（`//go:build !pierops_plugins`）与 `stub_disabled_test.go`：默认构建中 `Init`/`LoadAll`/`CloseAll` 为无操作，`WrapHandler`/`HTMLInjectHandler` 直接透传，`SetEnabled`/`InstallZip`/`ResolveFile`/`ResolvePublicFile` 等全部返回 `ErrDisabled`，彻底断开对 `hub/pkg/jsruntime` 与 `goja` 的依赖。
+    - `hub/web/router/router.go` 拆分插件路由至 `routes_plugins_enabled.go` 与 `routes_plugins_disabled.go`，默认不注册 `/api/plugin/:short/*filepath` 与 `/api/admin/plugin/*`。
+  - **OAuth 提供商（`pierops_oauth`）：**
+    - 为 `hub/web/oauth/all.go` 增加 `//go:build pierops_oauth`，新增 `all_disabled.go`（`//go:build !pierops_oauth`），默认构建不链接 `web/oauth/github`、`web/oauth/qq`、`web/oauth/generic`。
+    - `hub/web/router/router.go` 拆分 `/api/oauth` 与 `/api/oauth_callback` 至 `routes_oauth_enabled.go` 与 `routes_oauth_disabled.go`，默认不注册这两个入口。
+  - **内置通知渠道（`pierops_notifications`）：**
+    - 为 `hub/internal/notifications/notifications.go` 增加 `//go:build pierops_notifications`，新增 `notifications_disabled.go` 与 `notifications_disabled_test.go`，默认不链接或注册 `utils/messageSender/webhook`。
+  - **路由回归测试与文档：** 新增 `hub/web/router/surface_disabled_test.go` 验证默认构建不含插件与 OAuth 路由且保留核心监控/登录/Agent 路由；更新 `README.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`。
+- **关键决定：**
+  - 采用 opt-in 构建标签而非仅靠运行时开关，确保 `pkg/jsruntime`（含 `child_process`/`fs`/`net`/`fetch`）、`goja`、第三方 OAuth 与出站 webhook 代码不会进入默认发布的 Hub 二进制。
+  - 保留三个独立构建标签（`pierops_plugins`、`pierops_oauth`、`pierops_notifications`），不删除上游目录，便于后续同步上游或按需开启。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - 依赖排除核查：`go -C hub list -deps . | grep -E 'pkg/jsruntime|dop251/goja|web/oauth/(github|qq|generic)|messageSender/webhook'` 输出为空（确认零链接）。
+  - 启用标签编译检查：`go -C hub vet -tags 'pierops_plugins pierops_oauth pierops_notifications' ./...` 通过。
+  - 默认构建检查：`make protocol-check fmt-check vet`、`go -C hub build` 与 `make check-public` 通过。
+  - 默认构建测试：`go -C hub test` 覆盖 `internal/plugin`、`internal/notifications`、`internal/access`、`internal/server`、`internal/metricstore`、`protocol/v2`、`web/agent`、`web/api/client`、`web/api/public`、`web/api/admin`、`web/router`、`web/rpc/jsonrpc`、`web/filemanager`、`web/connection`、`web/install` 全部通过。
+- **未完成事项与边界：** P2 与 P3 尚未在两台 Debian 13 测试机上重建镜像并做端到端复验；启用 `-tags pierops_plugins` 时的 `internal/plugin` 全量测试待 Linux CI 或实机验证。
+- **对应提交：** 本次提交；前序 `de05b8d`。

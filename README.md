@@ -67,7 +67,8 @@ Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，�
 - 已加入 M1 授权核心：账户角色、具体节点/动作授权、拒绝与策略变更审计。入口及边界见 [授权说明](docs/ACCESS.md)。
 - owner 登录后打开 `/api/admin/access/ui`，可创建受限账户、分配节点动作和查看授权审计。
 - 已实现 M2：Agent 能力默认关闭、文件允许目录、非 root 执行身份、单次签名票据与断线队列重新授权。
-- 2026-11-11 起的执行顺序：P0 接手基线（CI 与全量测试）→ P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → Docker 只读（原 M3）→ 审计与交付。见 [开发路线](docs/ROADMAP.md)。
+- 已实现 P0–P3：全量 CI 与依赖漏洞清零（Go 1.26+）、Debian 13 M2 实机验收（含 `basic_info` 白名单修复）、操作票据升级为 Ed25519（Hub 私钥 + Agent 固定公钥）、默认构建裁剪插件运行时（`pkg/jsruntime`）及 OAuth/Webhook 通知渠道（如需启用，可通过 Go 构建标签 `-tags 'pierops_plugins pierops_oauth pierops_notifications'` 按需开启）。
+- 2026-11-11 起的执行顺序：P0 接手基线 → P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → P4 Docker 只读（原 M3）→ P5 审计与交付。见 [开发路线](docs/ROADMAP.md)。
 - 开发时先阅读 [架构与边界](docs/ARCHITECTURE.md) 和 [阶段计划](docs/ROADMAP.md)。
 
 Agent 本地配置与边界见 [M2 Agent 策略](docs/AGENT-POLICY.md)。

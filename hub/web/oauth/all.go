@@ -1,3 +1,5 @@
+//go:build pierops_oauth
+
 package oauth
 
 import (

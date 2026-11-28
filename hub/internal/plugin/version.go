@@ -1,3 +1,5 @@
+//go:build pierops_plugins
+
 package plugin
 
 import (
