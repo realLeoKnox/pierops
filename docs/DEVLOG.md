@@ -682,3 +682,22 @@
   - 修复：引入 `sync.WaitGroup` 等待 `stdout`/`stderr` 读取 goroutine 全部完成后再调用 `cmd.Wait()` 与触发 `"exit"`/`"close"`。
 - **验证：** 本地 `go -C hub test -count=20 ./pkg/jsruntime -run TestChildProcessPermissionAndExecution` 20/20 通过；`make vet` 通过；推送后核验远端 GitHub Actions Run #32 三项任务全部通过。
 - **对应提交：** 本次提交；前序 `aa3fc0c`。
+
+## 2026-11-28 · 046 · P10.1 最终收尾：资源所有权显式证明、全量内核收敛核验与 TCP 真实监听测试
+
+- **目标：** 完成独立源码审查提出的 P10.1 三项收尾加固（真实 TCP 18082 监听测试消除 `ECONNREFUSED` 假阳性、内核资源所有权显式证明防误接管/防误删、内核实际状态深度收敛验证），作为进入 P10.2 前的独立提交并通过远端 CI。
+- **改动：**
+  - `agent/internal/nethelper/verify.go`、`backend.go`、`backend_linux.go`、`backend_other.go`、`nftables.go`、`state.go`、`server.go`：
+    1. **资源所有权证明**：新增 `Backend.CheckPreexistingResources`，在首次纳管（`!st.Managed && st.Committed == nil`）的 `Stage`/`Apply` 阶段检查内核是否已存在同名接口、专用表路由、冲突 `ip rule` 或同名 nftables 表，任一存在即 fail-closed 拒绝且绝不触发回滚清理；受管网卡写入 `alias pierops-fabric:<iface>`，受管 nftables 表写入 `comment "pierops-fabric:<iface>"`，更新与 `RemoveInterface`/`RemoveFirewall`/`Rollback` 均校验所有权标记，拒绝覆盖或删除非 PierOps 资源。
+    2. **全量内核态收敛核验**：`ApplyFirewall` 与 `ApplyInterface` 完成后重读并严格校验：网卡 `UP` 状态与 `alias`、`wg` 监听端口、Peer 集合与逐 Peer 精确 `AllowedIPs` 前缀、接口 IPv4 CIDR（含掩码位数）与 `noprefixroute`、`main` 路由表零残留、专用路由表前缀集合、`ip rule` 优先级与目标、`forwarding` sysctl 实际值（`1`/`0`），以及 nftables `input`/`forward`/`output` 三链 ACL、出站路由与默认 `drop` 规则。
+  - `agent/internal/nethelper/linux_netns_integration_test.go`：
+    - 在 `sp2`（`10.66.0.3:18082`）启动持久 TCP 监听服务并先在 `sp2` 本机确认监听就绪，随后依次实测 `sp1 -> sp2:18082` **未授权拒绝（排除 `ECONNREFUSED` 假阳性）→ ACL 放行连通 → ACL 撤权阻断 → ACL 重新授权恢复连通**；
+    - 新增真实内核下预先手工创建无标记 `pf1` WireGuard 接口的场景，验证 `stage`/`apply`/`rollback` 全部拒绝接管且不删除既有 `pf1`。
+  - `agent/internal/nethelper/nethelper_test.go`：新增 `TestP101PreexistingResourceOwnershipAndKernelVerification` 覆盖所有权拒绝、无删回滚与全部内核状态解析校验器正反用例。
+  - 同步更新 `docs/FABRIC.md` 与 `docs/FABRIC-SECURITY.md`。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `make protocol-check fmt-check vet test-race check-public` 全部通过。
+  - `GOOS=linux GOARCH=amd64 go -C agent vet ./...` 与 `go -C agent test -tags=integration -c ./internal/nethelper` 通过。
+  - 推送后核验远端 GitHub Actions 三项任务（含 3 节点真实 Linux netns 内核集成测试）全部通过。
+- **边界：** 真实公网跨地域多 VPS 数据平面验收保留为 Fabric 生产上线前强制关口。
+- **对应提交：** 本次提交；前序 `c9ca683`。

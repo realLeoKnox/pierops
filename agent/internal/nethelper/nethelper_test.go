@@ -19,10 +19,22 @@ import (
 
 type mockBackend struct {
 	mu               sync.Mutex
+	precheckCalls    []string
 	calls            []string
+	failPreexisting  error
 	failApplyIface   error
 	failRollback     bool
 	lastAppliedSpecs []InterfaceSpec
+}
+
+func (m *mockBackend) CheckPreexistingResources(_ context.Context, spec InterfaceSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.precheckCalls = append(m.precheckCalls, spec.Interface)
+	if m.failPreexisting != nil {
+		return m.failPreexisting
+	}
+	return nil
 }
 
 func (m *mockBackend) ApplyFirewall(_ context.Context, spec InterfaceSpec) error {
@@ -589,5 +601,153 @@ func TestP101SymlinkDefensePersistentReplayAndCommittedRestore(t *testing.T) {
 	}
 	if len(freshBackend.calls) != 2 || freshBackend.calls[0] != "apply_fw:pf0" || freshBackend.calls[1] != "apply_iface:pf0" {
 		t.Fatalf("unexpected restore call order: %v", freshBackend.calls)
+	}
+}
+
+func TestP101PreexistingResourceOwnershipAndKernelVerification(t *testing.T) {
+	// 1. Manager must refuse to stage, apply, or rollback over pre-existing unmanaged resources,
+	//    and must NEVER call RemoveInterface or RemoveFirewall on unowned kernel state.
+	policy := Policy{
+		NodeUUID:     "node-own",
+		StateDir:     t.TempDir(),
+		AllowedCIDRs: []string{"10.66.0.0/16"},
+	}
+	backend := &mockBackend{
+		failPreexisting: errors.New("refusing to take over pre-existing unmanaged interface pf0"),
+	}
+	mgr, err := NewManager(policy, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := InterfaceSpec{
+		Interface:        "pf0",
+		AddressCIDR:      "10.66.0.1/24",
+		ListenPort:       51820,
+		RouteTable:       51820,
+		AllowedRoutes:    []string{"10.66.0.0/24"},
+		EnableForwarding: true,
+		ACLRules: []ACLRuleSpec{
+			{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.3/32", Protocol: "tcp", Ports: []int{18080}},
+			{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "icmp"},
+		},
+		Revision:    1,
+		OperationID: "op-own-1",
+	}
+	if _, err := mgr.Stage(context.Background(), spec); err == nil {
+		t.Fatal("Stage must reject pre-existing unmanaged interface")
+	}
+	if _, err := mgr.Apply(context.Background(), spec); err == nil {
+		t.Fatal("Apply must reject pre-existing unmanaged interface")
+	}
+	if _, err := mgr.Rollback(context.Background(), "pf0", "manual"); err == nil {
+		t.Fatal("Rollback must refuse to delete resources for an interface PierOps never owned")
+	}
+	if len(backend.calls) != 0 {
+		t.Fatalf("expected zero kernel mutation/delete calls on unowned interface, got %v", backend.calls)
+	}
+
+	// 2. Ownership helpers: `pf*` + `wireguard` without PierOps alias must be rejected.
+	unmanagedWGLink := "4: pf0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 state UNKNOWN\n    link/none \n    wireguard\n"
+	if HasLinkOwnershipMarker(unmanagedWGLink, "pf0") {
+		t.Fatal("unmanaged wireguard pf0 without alias must not pass ownership check")
+	}
+	if err := VerifyLinkState(unmanagedWGLink, "pf0"); err == nil {
+		t.Fatal("VerifyLinkState must reject wireguard interface lacking PierOps alias")
+	}
+	managedWGLink := unmanagedWGLink + "    alias pierops-fabric:pf0\n"
+	if err := VerifyLinkState(managedWGLink, "pf0"); err != nil {
+		t.Fatalf("expected managed UP wireguard link accepted, got %v", err)
+	}
+	downLink := "4: pf0: <POINTOPOINT,NOARP> mtu 1420 state DOWN\n    wireguard\n    alias pierops-fabric:pf0\n"
+	if err := VerifyLinkState(downLink, "pf0"); err == nil {
+		t.Fatal("VerifyLinkState must reject link that is not UP")
+	}
+
+	// 3. Policy rule & route table ownership conflict checks.
+	rulesWithConflict := "0:\tfrom all lookup local\n10020:\tfrom all to 10.99.0.0/24 lookup 200\n32766:\tfrom all lookup main\n"
+	if err := CheckNoConflictingPolicyRules(rulesWithConflict, 51820, 10020); err == nil {
+		t.Fatal("expected pre-existing priority conflict rejected")
+	}
+	if err := VerifyRulesOwnedByTableAndPriority(rulesWithConflict, 51820, 10020); err == nil {
+		t.Fatal("expected foreign table at PierOps priority rejected")
+	}
+	if err := VerifyTableOwnedByInterface("10.66.0.0/24 dev eth0 scope link\n", "pf0"); err == nil {
+		t.Fatal("expected route bound to foreign device eth0 rejected")
+	}
+
+	// 4. WG Peer + AllowedIPs convergence verification.
+	pubA := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	specWithPeers := spec
+	specWithPeers.Peers = []PeerSpec{{PublicKey: pubA, AllowedIPs: []string{"10.66.0.2/32", "10.66.2.0/24"}}}
+	if err := VerifyWGPeersAndPort("51820\n", pubA+"\t10.66.0.2/32 10.66.2.0/24\n", specWithPeers); err != nil {
+		t.Fatalf("expected matching wg peers+allowed-ips accepted, got %v", err)
+	}
+	if err := VerifyWGPeersAndPort("51820\n", pubA+"\t10.66.0.2/32\n", specWithPeers); err == nil {
+		t.Fatal("missing peer AllowedIP prefix must fail verification")
+	}
+	if err := VerifyWGPeersAndPort("51821\n", pubA+"\t10.66.0.2/32 10.66.2.0/24\n", specWithPeers); err == nil {
+		t.Fatal("mismatched listen-port must fail verification")
+	}
+
+	// 5. Interface CIDR + noprefixroute + main-table non-pollution verification.
+	goodAddr := "4: pf0    inet 10.66.0.1/24 scope global noprefixroute pf0\\ valid_lft forever\n"
+	if err := VerifyInterfaceAddressAndMainTable(goodAddr, "default via 198.18.250.1 dev eth0\n", spec); err != nil {
+		t.Fatalf("expected valid address+noprefixroute accepted, got %v", err)
+	}
+	if err := VerifyInterfaceAddressAndMainTable("4: pf0    inet 10.66.0.1/16 scope global noprefixroute pf0\n", "", spec); err == nil {
+		t.Fatal("wrong prefix length /16 vs /24 must fail verification")
+	}
+	if err := VerifyInterfaceAddressAndMainTable("4: pf0    inet 10.66.0.1/24 scope global pf0\n", "", spec); err == nil {
+		t.Fatal("missing noprefixroute must fail verification")
+	}
+	if err := VerifyInterfaceAddressAndMainTable(goodAddr, "10.66.0.0/24 dev pf0 proto kernel scope link\n", spec); err == nil {
+		t.Fatal("main routing table route leak on pf0 must fail verification")
+	}
+
+	// 6. Dedicated route table + ip rule + forwarding sysctl + nftables readback verification.
+	if err := VerifyDedicatedRoutesAndRules(
+		"10.66.0.0/24 dev pf0 scope link\n",
+		"0:\tfrom all lookup local\n10020:\tfrom all to 10.66.0.0/24 lookup 51820\n32766:\tfrom all lookup main\n",
+		spec, 10020,
+	); err != nil {
+		t.Fatalf("expected valid route+rule accepted, got %v", err)
+	}
+	if err := VerifyDedicatedRoutesAndRules("10.66.0.0/24 dev pf0 scope link\n", "0:\tfrom all lookup local\n", spec, 10020); err == nil {
+		t.Fatal("missing ip rule must fail verification")
+	}
+	if err := VerifyForwardingSysctl("1\n", true); err != nil || VerifyForwardingSysctl("0\n", true) == nil {
+		t.Fatal("forwarding sysctl verification failed")
+	}
+
+	// Simulate kernel nftables readback where /32 is printed as bare IP and single port has no braces.
+	kernelNftReadback := `table inet pierops_fabric_pf0 {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "pf0" ct state established,related accept
+		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 tcp dport 18080 accept
+		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.1 icmp type { echo-reply, echo-request } accept
+		iifname "pf0" drop comment "pierops-fabric:pf0"
+	}
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		iifname "pf0" oifname "pf0" ct state established,related accept
+		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 tcp dport 18080 accept
+		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.1 icmp type { echo-reply, echo-request } accept
+		iifname "pf0" drop comment "pierops-fabric:pf0"
+		oifname "pf0" drop comment "pierops-fabric:pf0"
+	}
+	chain output {
+		type filter hook output priority filter; policy accept;
+		oifname "pf0" ip daddr 10.66.0.0/24 accept
+		oifname "pf0" drop comment "pierops-fabric:pf0"
+	}
+}`
+	if err := VerifyNftablesState(kernelNftReadback, spec); err != nil {
+		t.Fatalf("expected canonical kernel nftables readback accepted, got %v", err)
+	}
+	spokeSpec := spec
+	spokeSpec.EnableForwarding = false
+	if err := VerifyNftablesState(kernelNftReadback, spokeSpec); err == nil {
+		t.Fatal("spoke with forward allow rules in kernel nftables must fail verification")
 	}
 }

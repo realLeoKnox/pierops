@@ -183,7 +183,7 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 			HubPublicKey:      pubEncoded,
 			SocketPath:        n.sockPath,
 			StateDir:          n.stateDir,
-			AllowedInterfaces: []string{"pf0"},
+			AllowedInterfaces: []string{"pf0", "pf1"},
 			AllowedCIDRs:      []string{"10.66.0.0/16"},
 			MinRouteTable:     51800,
 			MaxRouteTable:     51899,
@@ -218,6 +218,31 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 	}
 
 	hub, sp1, sp2 := nodes[0], nodes[1], nodes[2]
+
+	// 1b. Ownership protection: pre-existing WireGuard interface `pf1` (without PierOps
+	//     ownership alias) MUST NOT be adopted, overwritten, or deleted by stage/apply/rollback.
+	mustRun(t, "ip", "netns", "exec", sp2.ns, "ip", "link", "add", "dev", "pf1", "type", "wireguard")
+	unmanagedSpec := InterfaceSpec{
+		Interface:     "pf1",
+		AddressCIDR:   "10.66.9.1/24",
+		ListenPort:    51821,
+		RouteTable:    51821,
+		AllowedRoutes: []string{"10.66.9.0/24"},
+		Revision:      1,
+		OperationID:   "op-unmanaged-pf1",
+	}
+	if r := sendSignedOp(t, priv, sp2, "st-unmanaged", "stage", specArgs(t, unmanagedSpec)); r.OK {
+		t.Fatal("stage unexpectedly succeeded on pre-existing unmanaged wireguard interface pf1")
+	}
+	if r := sendSignedOp(t, priv, sp2, "ap-unmanaged", "apply", specArgs(t, unmanagedSpec)); r.OK {
+		t.Fatal("apply unexpectedly took over pre-existing unmanaged wireguard interface pf1")
+	}
+	if r := sendSignedOp(t, priv, sp2, "rb-unmanaged", "rollback", map[string]any{"interface": "pf1", "reason": "probe"}); r.OK {
+		t.Fatal("rollback unexpectedly succeeded on unowned interface pf1")
+	}
+	// Verify pre-existing pf1 still exists in sp2 kernel untouched, then clean it up.
+	mustRun(t, "ip", "netns", "exec", sp2.ns, "ip", "link", "show", "dev", "pf1")
+	mustRun(t, "ip", "netns", "exec", sp2.ns, "ip", "link", "del", "dev", "pf1")
 
 	applyAll := func(rev int64, hubACLs, sp1ACLs, sp2ACLs []ACLRuleSpec, includeSp2 bool) {
 		hubPeers := []PeerSpec{{PublicKey: sp1.pubKey, AllowedIPs: []string{sp1.fabricIP + "/32"}}}
@@ -344,10 +369,26 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 	}
 	_ = tcpAllowedCmd.Wait()
 
-	// TCP 18082 must be dropped by default-deny ACL.
+	// Start a persistent live TCP listener on 10.66.0.3:18082 inside sp2 to eliminate
+	// false-positive ECONNREFUSED and test ACL deny -> allow -> revoke -> re-authorize.
+	tcp18082Cmd := exec.Command("ip", "netns", "exec", sp2.ns, "python3", "-c",
+		"import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('10.66.0.3',18082)); s.listen(8)\nwhile True:\n c,_=s.accept(); c.sendall(b'ok-18082'); c.close()")
+	if err := tcp18082Cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tcp18082Cmd.Process.Kill() }()
+	time.Sleep(250 * time.Millisecond)
+	// Confirm locally inside sp2 (via loopback, not pf0) that 10.66.0.3:18082 is actively listening.
+	localCheck := mustRun(t, "ip", "netns", "exec", sp2.ns, "python3", "-c",
+		"import socket; s=socket.create_connection(('10.66.0.3',18082), timeout=2); print(s.recv(16).decode()); s.close()")
+	if strings.TrimSpace(localCheck) != "ok-18082" {
+		t.Fatalf("expected live local TCP 18082 listener on sp2, got %q", localCheck)
+	}
+
+	// (a) Unauthorized port: TCP 18082 is actively listening, yet sp1->sp2 MUST be dropped by ACL!
 	if _, err := runNoFail("ip", "netns", "exec", sp1.ns, "python3", "-c",
-		"import socket; socket.create_connection(('10.66.0.3',18082), timeout=1)"); err == nil {
-		t.Fatal("blocked TCP port 18082 unexpectedly connected")
+		"import socket; socket.create_connection(('10.66.0.3',18082), timeout=1.5)"); err == nil {
+		t.Fatal("blocked TCP port 18082 unexpectedly connected despite missing ACL")
 	}
 
 	// Verify UDP 18081 allowed between sp1 and sp2 via hub.
@@ -365,8 +406,35 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 	}
 	_ = udpSrvCmd.Wait()
 
-	// 4. Peer revocation: remove sp2 from hub (rev=3) -> verify sp2 removed and sp1->sp2 ICMP blocked.
-	applyAll(3, allowAll, nil, allowAll[1:], false)
+	// (b) Authorize TCP 18082 (rev=3) -> live listener MUST now be reachable.
+	allowWith18082 := append([]ACLRuleSpec{}, allowAll...)
+	allowWith18082 = append(allowWith18082, ACLRuleSpec{
+		SrcCIDR: sp1.fabricIP + "/32", DstCIDR: sp2.fabricIP + "/32", Protocol: "tcp", Ports: []int{18082},
+	})
+	applyAll(3, allowWith18082, nil, allowWith18082[1:], true)
+	tcp18082Allow1 := mustRun(t, "ip", "netns", "exec", sp1.ns, "python3", "-c",
+		"import socket; s=socket.create_connection(('10.66.0.3',18082), timeout=3); print(s.recv(16).decode()); s.close()")
+	if strings.TrimSpace(tcp18082Allow1) != "ok-18082" {
+		t.Fatalf("expected TCP 18082 ok-18082 after ACL allow, got %q", tcp18082Allow1)
+	}
+
+	// (c) Revoke TCP 18082 from ACL (rev=4) while listener stays up -> new connections MUST be dropped again.
+	applyAll(4, allowAll, nil, allowAll[1:], true)
+	if _, err := runNoFail("ip", "netns", "exec", sp1.ns, "python3", "-c",
+		"import socket; socket.create_connection(('10.66.0.3',18082), timeout=1.5)"); err == nil {
+		t.Fatal("revoked TCP port 18082 unexpectedly remained reachable")
+	}
+
+	// (d) Re-authorize TCP 18082 (rev=5) -> live listener MUST be reachable again.
+	applyAll(5, allowWith18082, nil, allowWith18082[1:], true)
+	tcp18082Allow2 := mustRun(t, "ip", "netns", "exec", sp1.ns, "python3", "-c",
+		"import socket; s=socket.create_connection(('10.66.0.3',18082), timeout=3); print(s.recv(16).decode()); s.close()")
+	if strings.TrimSpace(tcp18082Allow2) != "ok-18082" {
+		t.Fatalf("expected TCP 18082 ok-18082 after ACL re-authorization, got %q", tcp18082Allow2)
+	}
+
+	// 4. Peer revocation: remove sp2 from hub (rev=6) -> verify sp2 removed and sp1->sp2 ICMP blocked.
+	applyAll(6, allowAll, nil, allowAll[1:], false)
 	hubPeersAfterRevoke := mustRun(t, "ip", "netns", "exec", hub.ns, "wg", "show", "pf0", "peers")
 	if strings.Contains(hubPeersAfterRevoke, sp2.pubKey) {
 		t.Fatalf("revoked peer sp2 still present on hub:\n%s", hubPeersAfterRevoke)
@@ -375,7 +443,7 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 		t.Fatal("revoked peer sp2 remained reachable after revocation")
 	}
 
-	// 5. Key rotation on sp1 + re-apply rev=4 -> verify new handshake & ICMP pass.
+	// 5. Key rotation on sp1 + re-apply rev=7 -> verify new handshake & ICMP pass.
 	rotRes := sendSignedOp(t, priv, sp1, "rot-sp1", "rotate_key", map[string]any{"interface": "pf0"})
 	if !rotRes.OK {
 		t.Fatalf("rotate_key failed on sp1: %s", rotRes.Error)
@@ -385,7 +453,7 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 		t.Fatalf("unexpected rotation result: %s", string(rotRes.Result))
 	}
 	sp1.pubKey = rot.PublicKey
-	applyAll(4, allowAll, nil, nil, false)
+	applyAll(7, allowAll, nil, nil, false)
 	mustRun(t, "ip", "netns", "exec", sp1.ns, "ping", "-c", "2", "-W", "2", hub.fabricIP)
 
 	// 6. Confirm-timeout auto-rollback across helper crash/restart (Hub offline).
@@ -396,12 +464,12 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 		RouteTable:        51820,
 		AllowedRoutes:     []string{"10.66.0.0/24"},
 		Peers:             []PeerSpec{{PublicKey: hub.pubKey, Endpoint: hub.underlayIP + ":51820", AllowedIPs: []string{"10.66.0.0/24"}, PersistentKeepaliveSec: 25}},
-		Revision:          5,
-		OperationID:       "op-r5-timeout",
+		Revision:          8,
+		OperationID:       "op-r8-timeout",
 		ConfirmTimeoutSec: 10,
 	}
-	if r := sendSignedOp(t, priv, sp1, "ap-r5-sp1", "apply", specArgs(t, unconfirmedSpec)); !r.OK {
-		t.Fatalf("unconfirmed apply r5 failed: %s", r.Error)
+	if r := sendSignedOp(t, priv, sp1, "ap-r8-sp1", "apply", specArgs(t, unconfirmedSpec)); !r.OK {
+		t.Fatalf("unconfirmed apply r8 failed: %s", r.Error)
 	}
 	// Simulate helper crash right after unconfirmed apply, wait past 10s deadline, then restart helper.
 	stopHelper(sp1)

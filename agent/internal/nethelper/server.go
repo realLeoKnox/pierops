@@ -192,7 +192,7 @@ func (s *Server) HandleOperation(ctx context.Context, op v2.FabricOperation) v2.
 		if parseErr != nil {
 			err = parseErr
 		} else {
-			payload, err = s.manager.Stage(spec)
+			payload, err = s.manager.Stage(ctx, spec)
 		}
 	case "apply":
 		spec, parseErr := decodeInterfaceSpec(op.Args)

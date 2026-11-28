@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -17,8 +16,16 @@ import (
 // LinuxBackend applies managed Fabric interface, dedicated policy routing table,
 // per-interface IPv4 forwarding (hub only), and isolated nftables rules using
 // fixed binaries with bounded timeouts and zero shell invocation.
-// It never flushes host nftables, never touches default routes, and verifies
-// actual kernel state after apply.
+//
+// Ownership & convergence guarantees:
+//   - Never adopts, modifies, or deletes pre-existing interfaces, route tables,
+//     policy rules, or nftables tables lacking explicit PierOps ownership markers.
+//   - Never flushes host nftables, never touches default routes, and never
+//     modifies global ip_forward.
+//   - Re-reads and verifies actual kernel state (link UP + alias, listen port,
+//     peers + AllowedIPs, IPv4 CIDR + noprefixroute + clean main table,
+//     dedicated routes, ip rules, per-interface forwarding sysctl, and nftables
+//     chains/rules) after every apply.
 type LinuxBackend struct{}
 
 func NewPlatformBackend() Backend { return &LinuxBackend{} }
@@ -29,17 +36,80 @@ func policyRulePriority(routeTable int) int {
 	return 10000 + (routeTable - DefaultMinRouteTable)
 }
 
+func (b *LinuxBackend) CheckPreexistingResources(ctx context.Context, spec InterfaceSpec) error {
+	ipPath, err := findBin("ip", "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
+	if err != nil {
+		return fmt.Errorf("ip binary not found: %w", err)
+	}
+	nftPath, err := findBin("nft", "/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft")
+	if err != nil {
+		return fmt.Errorf("nft binary not found: %w", err)
+	}
+
+	// 1. Pre-existing interface check (`pf*` name + wireguard type alone is NOT proof of ownership).
+	if _, showErr := runCmdOutput(ctx, ipPath, "-d", "link", "show", "dev", spec.Interface); showErr == nil {
+		return fmt.Errorf("refusing to take over pre-existing unmanaged interface %s", spec.Interface)
+	} else if !isNotFoundErr(showErr) {
+		return fmt.Errorf("failed to inspect interface %s: %w", spec.Interface, showErr)
+	}
+
+	// 2. Pre-existing dedicated routing table check.
+	tableStr := strconv.Itoa(spec.RouteTable)
+	if routeOut, rErr := runCmdOutput(ctx, ipPath, "-4", "route", "show", "table", tableStr); rErr == nil {
+		if strings.TrimSpace(routeOut) != "" {
+			return fmt.Errorf("refusing to take over pre-existing routes in table %d", spec.RouteTable)
+		}
+	} else if !isNotFoundErr(rErr) {
+		return fmt.Errorf("failed to inspect route table %d: %w", spec.RouteTable, rErr)
+	}
+
+	// 3. Pre-existing policy routing rule check.
+	ruleOut, ruleErr := runCmdOutput(ctx, ipPath, "-4", "rule", "show")
+	if ruleErr != nil {
+		return fmt.Errorf("failed to inspect ip rules: %w", ruleErr)
+	}
+	if err := CheckNoConflictingPolicyRules(ruleOut, spec.RouteTable, policyRulePriority(spec.RouteTable)); err != nil {
+		return err
+	}
+
+	// 4. Pre-existing nftables table check.
+	tableName := NftTableName(spec.Interface)
+	if _, nftErr := runCmdOutput(ctx, nftPath, "list", "table", "inet", tableName); nftErr == nil {
+		return fmt.Errorf("refusing to take over pre-existing unmanaged nftables table inet %s", tableName)
+	} else if !isNotFoundErr(nftErr) {
+		return fmt.Errorf("failed to inspect nftables table inet %s: %w", tableName, nftErr)
+	}
+
+	return nil
+}
+
 func (b *LinuxBackend) ApplyFirewall(ctx context.Context, spec InterfaceSpec) error {
 	nftPath, err := findBin("nft", "/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft")
 	if err != nil {
 		return fmt.Errorf("nft binary not found: %w", err)
 	}
+	tableName := NftTableName(spec.Interface)
+
+	// Verify ownership before replacing an already-present nftables table.
+	if existing, showErr := runCmdOutput(ctx, nftPath, "list", "table", "inet", tableName); showErr == nil {
+		if !HasNftOwnershipMarker(existing, spec.Interface) {
+			return fmt.Errorf("refusing to overwrite unmanaged nftables table inet %s", tableName)
+		}
+	} else if !isNotFoundErr(showErr) {
+		return fmt.Errorf("failed to inspect nftables table inet %s: %w", tableName, showErr)
+	}
+
 	if err := runWithInput(ctx, nftPath, []string{"-f", "-"}, RenderNftablesScript(spec)); err != nil {
 		return err
 	}
-	// Verify the isolated table actually exists in kernel after apply.
-	if _, err := runCmdOutput(ctx, nftPath, "list", "table", "inet", NftTableName(spec.Interface)); err != nil {
-		return fmt.Errorf("post-apply nftables verification failed: %w", err)
+
+	// Re-read and verify actual nftables chains, ACL rules, output routes, and drop policies.
+	actualNFT, err := runCmdOutput(ctx, nftPath, "list", "table", "inet", tableName)
+	if err != nil {
+		return fmt.Errorf("post-apply nftables readback failed: %w", err)
+	}
+	if err := VerifyNftablesState(actualNFT, spec); err != nil {
+		return err
 	}
 	return nil
 }
@@ -54,16 +124,20 @@ func (b *LinuxBackend) ApplyInterface(ctx context.Context, spec InterfaceSpec, p
 		return fmt.Errorf("wg binary not found: %w", err)
 	}
 
-	// 1. Check existing interface: refuse to take over a non-WireGuard interface!
+	// 1. Check existing interface ownership or create fresh WireGuard link with PierOps alias.
 	if details, showErr := runCmdOutput(ctx, ipPath, "-d", "link", "show", "dev", spec.Interface); showErr == nil {
-		if !strings.Contains(details, "wireguard") {
-			return fmt.Errorf("refusing to take over existing non-wireguard interface %s", spec.Interface)
+		if !HasLinkOwnershipMarker(details, spec.Interface) {
+			return fmt.Errorf("refusing to modify unmanaged interface %s (missing PierOps ownership alias)", spec.Interface)
 		}
 	} else if !isNotFoundErr(showErr) {
 		return fmt.Errorf("failed to inspect interface %s: %w", spec.Interface, showErr)
 	} else {
-		if addErr := runCmd(ctx, ipPath, "link", "add", "dev", spec.Interface, "type", "wireguard"); addErr != nil && !isFileExistsErr(addErr) {
+		if addErr := runCmd(ctx, ipPath, "link", "add", "dev", spec.Interface, "type", "wireguard"); addErr != nil {
 			return fmt.Errorf("ip link add %s failed: %w", spec.Interface, addErr)
+		}
+		if aliasErr := runCmd(ctx, ipPath, "link", "set", "dev", spec.Interface, "alias", InterfaceOwnershipMarker(spec.Interface)); aliasErr != nil {
+			_ = runCmd(ctx, ipPath, "link", "del", "dev", spec.Interface)
+			return fmt.Errorf("ip link set alias on %s failed: %w", spec.Interface, aliasErr)
 		}
 	}
 
@@ -131,9 +205,9 @@ func (b *LinuxBackend) ApplyInterface(ctx context.Context, spec InterfaceSpec, p
 		return fmt.Errorf("failed to set per-interface IPv4 forwarding on %s: %w", spec.Interface, err)
 	}
 
-	// 6. Configure dedicated routing table + scoped `ip rule` entries.
+	// 6. Verify table/rule ownership, then configure dedicated routing table + scoped `ip rule` entries.
 	tableStr := strconv.Itoa(spec.RouteTable)
-	if err := flushTableAndRules(ctx, ipPath, spec.RouteTable); err != nil {
+	if err := flushOwnedTableAndRules(ctx, ipPath, spec.Interface, spec.RouteTable); err != nil {
 		return err
 	}
 	prioStr := strconv.Itoa(policyRulePriority(spec.RouteTable))
@@ -146,41 +220,62 @@ func (b *LinuxBackend) ApplyInterface(ctx context.Context, spec InterfaceSpec, p
 		}
 	}
 
-	// 7. Post-apply kernel state convergence verification.
+	// 7. Comprehensive post-apply kernel state convergence verification.
 	return verifyAppliedKernelState(ctx, ipPath, wgPath, spec)
 }
 
 func verifyAppliedKernelState(ctx context.Context, ipPath, wgPath string, spec InterfaceSpec) error {
-	// Verify peer set in kernel matches desired peers exactly.
-	actualPeersOut, err := runCmdOutput(ctx, wgPath, "show", spec.Interface, "peers")
+	linkOut, err := runCmdOutput(ctx, ipPath, "-d", "link", "show", "dev", spec.Interface)
 	if err != nil {
-		return fmt.Errorf("post-apply wg peer verification failed: %w", err)
+		return fmt.Errorf("post-apply link verification failed: %w", err)
 	}
-	actualSet := make(map[string]struct{})
-	for _, line := range strings.Split(strings.TrimSpace(actualPeersOut), "\n") {
-		if k := strings.TrimSpace(line); k != "" {
-			actualSet[k] = struct{}{}
-		}
-	}
-	if len(actualSet) != len(spec.Peers) {
-		return fmt.Errorf("post-apply peer count mismatch: kernel=%d desired=%d", len(actualSet), len(spec.Peers))
-	}
-	for _, p := range spec.Peers {
-		if _, ok := actualSet[strings.TrimSpace(p.PublicKey)]; !ok {
-			return fmt.Errorf("post-apply missing desired peer in kernel")
-		}
+	if err := VerifyLinkState(linkOut, spec.Interface); err != nil {
+		return err
 	}
 
-	// Verify expected IPv4 address is present on the interface.
-	addrPrefix, parseErr := netip.ParsePrefix(strings.TrimSpace(spec.AddressCIDR))
-	if parseErr == nil {
-		addrOut, err := runCmdOutput(ctx, ipPath, "-4", "addr", "show", "dev", spec.Interface)
-		if err != nil {
-			return fmt.Errorf("post-apply addr verification failed: %w", err)
-		}
-		if !strings.Contains(addrOut, addrPrefix.Addr().String()) {
-			return fmt.Errorf("post-apply address %s not found on %s", addrPrefix.Addr().String(), spec.Interface)
-		}
+	portOut, err := runCmdOutput(ctx, wgPath, "show", spec.Interface, "listen-port")
+	if err != nil {
+		return fmt.Errorf("post-apply wg listen-port verification failed: %w", err)
+	}
+	allowedOut, err := runCmdOutput(ctx, wgPath, "show", spec.Interface, "allowed-ips")
+	if err != nil {
+		return fmt.Errorf("post-apply wg allowed-ips verification failed: %w", err)
+	}
+	if err := VerifyWGPeersAndPort(portOut, allowedOut, spec); err != nil {
+		return err
+	}
+
+	addrOut, err := runCmdOutput(ctx, ipPath, "-4", "-o", "addr", "show", "dev", spec.Interface)
+	if err != nil {
+		return fmt.Errorf("post-apply addr verification failed: %w", err)
+	}
+	mainOut, err := runCmdOutput(ctx, ipPath, "-4", "route", "show", "table", "main")
+	if err != nil {
+		return fmt.Errorf("post-apply main route table verification failed: %w", err)
+	}
+	if err := VerifyInterfaceAddressAndMainTable(addrOut, mainOut, spec); err != nil {
+		return err
+	}
+
+	tableStr := strconv.Itoa(spec.RouteTable)
+	tableOut, err := runCmdOutput(ctx, ipPath, "-4", "route", "show", "table", tableStr)
+	if err != nil {
+		return fmt.Errorf("post-apply route table %s verification failed: %w", tableStr, err)
+	}
+	ruleOut, err := runCmdOutput(ctx, ipPath, "-4", "rule", "show")
+	if err != nil {
+		return fmt.Errorf("post-apply ip rule verification failed: %w", err)
+	}
+	if err := VerifyDedicatedRoutesAndRules(tableOut, ruleOut, spec, policyRulePriority(spec.RouteTable)); err != nil {
+		return err
+	}
+
+	fwdBytes, err := os.ReadFile(fmt.Sprintf("/proc/sys/net/ipv4/conf/%s/forwarding", spec.Interface))
+	if err != nil {
+		return fmt.Errorf("post-apply forwarding sysctl readback failed: %w", err)
+	}
+	if err := VerifyForwardingSysctl(string(fwdBytes), spec.EnableForwarding); err != nil {
+		return err
 	}
 	return nil
 }
@@ -190,13 +285,25 @@ func (b *LinuxBackend) RemoveInterface(ctx context.Context, iface string, routeT
 	if err != nil {
 		return fmt.Errorf("ip binary not found: %w", err)
 	}
+	linkExists := false
+	if details, showErr := runCmdOutput(ctx, ipPath, "-d", "link", "show", "dev", iface); showErr == nil {
+		if !HasLinkOwnershipMarker(details, iface) {
+			return fmt.Errorf("refusing to remove unmanaged interface %s (missing PierOps ownership alias)", iface)
+		}
+		linkExists = true
+	} else if !isNotFoundErr(showErr) {
+		return fmt.Errorf("failed to inspect interface %s before removal: %w", iface, showErr)
+	}
+
 	if routeTable >= DefaultMinRouteTable && routeTable <= DefaultMaxRouteTable {
-		if err := flushTableAndRules(ctx, ipPath, routeTable); err != nil {
+		if err := flushOwnedTableAndRules(ctx, ipPath, iface, routeTable); err != nil {
 			return err
 		}
 	}
-	if err := runCmd(ctx, ipPath, "link", "del", "dev", iface); err != nil && !isNotFoundErr(err) {
-		return fmt.Errorf("ip link del %s failed: %w", iface, err)
+	if linkExists {
+		if err := runCmd(ctx, ipPath, "link", "del", "dev", iface); err != nil && !isNotFoundErr(err) {
+			return fmt.Errorf("ip link del %s failed: %w", iface, err)
+		}
 	}
 	return nil
 }
@@ -206,15 +313,44 @@ func (b *LinuxBackend) RemoveFirewall(ctx context.Context, iface string) error {
 	if err != nil {
 		return fmt.Errorf("nft binary not found: %w", err)
 	}
-	if err := runCmd(ctx, nftPath, "delete", "table", "inet", NftTableName(iface)); err != nil && !isNotFoundErr(err) {
+	tableName := NftTableName(iface)
+	existing, showErr := runCmdOutput(ctx, nftPath, "list", "table", "inet", tableName)
+	if showErr != nil {
+		if isNotFoundErr(showErr) {
+			return nil
+		}
+		return fmt.Errorf("failed to inspect nftables table inet %s before removal: %w", tableName, showErr)
+	}
+	if !HasNftOwnershipMarker(existing, iface) {
+		return fmt.Errorf("refusing to remove unmanaged nftables table inet %s", tableName)
+	}
+	if err := runCmd(ctx, nftPath, "delete", "table", "inet", tableName); err != nil && !isNotFoundErr(err) {
 		return fmt.Errorf("nft delete table failed: %w", err)
 	}
 	return nil
 }
 
-func flushTableAndRules(ctx context.Context, ipPath string, routeTable int) error {
+func flushOwnedTableAndRules(ctx context.Context, ipPath, iface string, routeTable int) error {
 	tableStr := strconv.Itoa(routeTable)
-	prioStr := strconv.Itoa(policyRulePriority(routeTable))
+	prio := policyRulePriority(routeTable)
+	prioStr := strconv.Itoa(prio)
+
+	if routeOut, rErr := runCmdOutput(ctx, ipPath, "-4", "route", "show", "table", tableStr); rErr == nil {
+		if err := VerifyTableOwnedByInterface(routeOut, iface); err != nil {
+			return err
+		}
+	} else if !isNotFoundErr(rErr) {
+		return fmt.Errorf("failed to inspect route table %s: %w", tableStr, rErr)
+	}
+
+	ruleOut, ruleErr := runCmdOutput(ctx, ipPath, "-4", "rule", "show")
+	if ruleErr != nil {
+		return fmt.Errorf("failed to inspect ip rules: %w", ruleErr)
+	}
+	if err := VerifyRulesOwnedByTableAndPriority(ruleOut, routeTable, prio); err != nil {
+		return err
+	}
+
 	// Remove all rules referencing this exact priority + table (bounded loop).
 	for i := 0; i < 64; i++ {
 		err := runCmd(ctx, ipPath, "rule", "del", "priority", prioStr, "lookup", tableStr)

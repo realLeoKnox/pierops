@@ -56,3 +56,4 @@
   - 若某节点失联导致无法在线轮换，操作者应立即从对应网络的成员列表中移除该节点并执行一次新的星型计划，将其旧公钥从 `hub` 与其他节点清除；若 Hub 本身怀疑受损，须通过节点带外管理通道（SSH/控制台）停止 `pierops-net-helper` 并清理 `pf*` 接口与 `inet pierops_fabric_*` 表。
 - **生产上线前强制实机门槛**：P10 代码与单测在本地通过不代表已完成生产验证；启用生产级网络写能力前，必须在隔离 Linux 环境中完成真实抓包验证（默认拒绝、放行端口、跨网络拒绝、错误 `AllowedIPs`/伪造源地址拒绝、不覆盖宿主防火墙、密钥轮换窗口、Hub 签名密钥轮换与备份恢复演练）。
 - **已建立连接在 ACL 撤权后的语义说明**：`inet pierops_fabric_<iface>` 在 `input`/`forward` 链保留 `ct state established,related accept` 以保障正常双向回包；因此删除一条 ACL 规则后，**新连接会立即被拒绝，但已处于 `ESTABLISHED` 状态的既有长连接在内核 conntrack 超时或 Peer 撤权前可能继续存活**。需立即阻断某节点既有会话时，应同步撤销该节点 Peer 公钥或轮换密钥。
+- **既有内核资源防误接管与防误删边界**：`pf0..pf99` 命名与 `wireguard` 类型不足以证明资源归属 PierOps。首次纳管前若内核已存在同名网卡、专用表路由、同优先级/同表 `ip rule` 或同名 nftables 表，`Stage`、`Apply` 与 `Rollback` 均直接拒绝且不执行任何删除；受管网卡与 nftables 表均携带 `pierops-fabric:<iface>` 标记，缺失标记的资源在更新与回滚时一律拒绝修改或清理。

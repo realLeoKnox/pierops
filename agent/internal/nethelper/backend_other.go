@@ -11,6 +11,10 @@ type unsupportedBackend struct{}
 
 func NewPlatformBackend() Backend { return &unsupportedBackend{} }
 
+func (u *unsupportedBackend) CheckPreexistingResources(context.Context, InterfaceSpec) error {
+	return errors.New("pierops-net-helper kernel backend is supported on Linux only")
+}
+
 func (u *unsupportedBackend) ApplyFirewall(context.Context, InterfaceSpec) error {
 	return errors.New("pierops-net-helper kernel backend is supported on Linux only")
 }

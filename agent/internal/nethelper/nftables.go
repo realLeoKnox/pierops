@@ -25,6 +25,7 @@ func NftTableName(iface string) string {
 //     accidental egress leakage out the managed tunnel); default drop.
 func RenderNftablesScript(spec InterfaceSpec) string {
 	table := NftTableName(spec.Interface)
+	marker := InterfaceOwnershipMarker(spec.Interface)
 	var b strings.Builder
 	fmt.Fprintf(&b, "add table inet %s\n", table)
 	fmt.Fprintf(&b, "delete table inet %s\n", table)
@@ -38,7 +39,7 @@ func RenderNftablesScript(spec InterfaceSpec) string {
 	for _, rule := range spec.ACLRules {
 		writeNFTAllowRule(&b, spec.Interface, false, rule)
 	}
-	fmt.Fprintf(&b, "    iifname \"%s\" drop\n", spec.Interface)
+	fmt.Fprintf(&b, "    iifname \"%s\" drop comment \"%s\"\n", spec.Interface, marker)
 	b.WriteString("  }\n")
 
 	// Forward chain: default-deny cross-peer forwarding on the managed interface.
@@ -52,8 +53,8 @@ func RenderNftablesScript(spec InterfaceSpec) string {
 			writeNFTAllowRule(&b, spec.Interface, true, rule)
 		}
 	}
-	fmt.Fprintf(&b, "    iifname \"%s\" drop\n", spec.Interface)
-	fmt.Fprintf(&b, "    oifname \"%s\" drop\n", spec.Interface)
+	fmt.Fprintf(&b, "    iifname \"%s\" drop comment \"%s\"\n", spec.Interface, marker)
+	fmt.Fprintf(&b, "    oifname \"%s\" drop comment \"%s\"\n", spec.Interface, marker)
 	b.WriteString("  }\n")
 
 	// Output chain: only allow host-originated traffic out <iface> towards
@@ -63,7 +64,7 @@ func RenderNftablesScript(spec InterfaceSpec) string {
 	for _, route := range spec.AllowedRoutes {
 		fmt.Fprintf(&b, "    oifname \"%s\" ip daddr %s accept\n", spec.Interface, strings.TrimSpace(route))
 	}
-	fmt.Fprintf(&b, "    oifname \"%s\" drop\n", spec.Interface)
+	fmt.Fprintf(&b, "    oifname \"%s\" drop comment \"%s\"\n", spec.Interface, marker)
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	return b.String()

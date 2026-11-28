@@ -31,8 +31,12 @@ type PendingTx struct {
 }
 
 // InterfaceState is persisted at `<state_dir>/state/<iface>.json` (mode 0600).
+// Managed records whether PierOps has explicitly created/adopted the kernel
+// resources for this interface; unowned pre-existing resources are never
+// overwritten or removed.
 type InterfaceState struct {
 	Interface string         `json:"interface"`
+	Managed   bool           `json:"managed,omitempty"`
 	Status    string         `json:"status"`
 	Committed *InterfaceSpec `json:"committed,omitempty"`
 	Pending   *PendingTx     `json:"pending,omitempty"`
@@ -94,7 +98,7 @@ func (m *Manager) RotateKey(iface string) (RotateKeyResult, error) {
 	return RotateKeypair(m.policy.StateDir, iface)
 }
 
-func (m *Manager) Stage(spec InterfaceSpec) (map[string]any, error) {
+func (m *Manager) Stage(ctx context.Context, spec InterfaceSpec) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.policy.ValidateSpec(spec); err != nil {
@@ -112,6 +116,11 @@ func (m *Manager) Stage(spec InterfaceSpec) (map[string]any, error) {
 	}
 	if st.Committed != nil && spec.Revision <= st.Committed.Revision {
 		return nil, fmt.Errorf("stale revision %d (committed=%d)", spec.Revision, st.Committed.Revision)
+	}
+	if !st.Managed && st.Committed == nil {
+		if err := m.backend.CheckPreexistingResources(ctx, spec); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{
 		"interface":     spec.Interface,
@@ -147,6 +156,11 @@ func (m *Manager) Apply(ctx context.Context, spec InterfaceSpec) (InterfaceState
 	if st.Committed != nil && spec.Revision <= st.Committed.Revision {
 		return st, fmt.Errorf("stale revision %d (committed=%d)", spec.Revision, st.Committed.Revision)
 	}
+	if !st.Managed && st.Committed == nil {
+		if err := m.backend.CheckPreexistingResources(ctx, spec); err != nil {
+			return st, err
+		}
+	}
 
 	if _, err := EnsureKeypair(m.policy.StateDir, spec.Interface); err != nil {
 		return st, err
@@ -166,6 +180,7 @@ func (m *Manager) Apply(ctx context.Context, spec InterfaceSpec) (InterfaceState
 		c := *st.Committed
 		prevCopy = &c
 	}
+	st.Managed = true
 	st.Status = StatePendingConfirm
 	st.Pending = &PendingTx{
 		OperationID:  spec.OperationID,
@@ -234,7 +249,8 @@ func (m *Manager) Commit(iface, operationID string) (InterfaceState, error) {
 }
 
 // Rollback reverts a pending transaction (or tears down an unconfirmed apply)
-// back to the previous committed snapshot.
+// back to the previous committed snapshot. It refuses to touch kernel state
+// when PierOps has never claimed ownership of the target interface.
 func (m *Manager) Rollback(ctx context.Context, iface, reason string) (InterfaceState, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,6 +263,9 @@ func (m *Manager) Rollback(ctx context.Context, iface, reason string) (Interface
 	}
 	if st.Status == StateQuarantined {
 		return st, errors.New("interface is already quarantined; manual recovery required")
+	}
+	if !st.Managed && st.Pending == nil && st.Committed == nil {
+		return st, errors.New("interface is not managed by PierOps; refusing rollback on unowned resources")
 	}
 	return m.rollbackLocked(ctx, st, reason)
 }
@@ -365,7 +384,7 @@ func (m *Manager) rollbackLocked(ctx context.Context, st InterfaceState, reason 
 		} else if err := m.backend.ApplyInterface(ctx, *prev, keyPath); err != nil {
 			rbErr = err
 		}
-	} else {
+	} else if st.Managed {
 		if err := m.backend.RemoveInterface(ctx, st.Interface, pendingTable); err != nil {
 			rbErr = err
 		} else if err := m.backend.RemoveFirewall(ctx, st.Interface); err != nil {
@@ -385,8 +404,10 @@ func (m *Manager) rollbackLocked(ctx context.Context, st InterfaceState, reason 
 	if prev != nil {
 		c := *prev
 		st.Committed = &c
+		st.Managed = true
 	} else {
 		st.Committed = nil
+		st.Managed = false
 	}
 	st.Status = StateRolledBack
 	st.LastError = reason
@@ -416,6 +437,9 @@ func (m *Manager) loadStateLocked(iface string) (InterfaceState, error) {
 	}
 	if st.Interface == "" {
 		st.Interface = iface
+	}
+	if st.Committed != nil || st.Pending != nil {
+		st.Managed = true
 	}
 	return st, nil
 }
