@@ -17,6 +17,7 @@ import (
 )
 
 func TestDockerReadCallAuthorizedAndRejectsWriteOps(t *testing.T) {
+	t.Cleanup(agent_runtime.ConfigureMachineAuthorization(unitMachineAuthorization{}))
 	flags.DatabaseType = flags.DatabaseTypeSQLite
 	flags.DatabaseFile = "file:pierops_docker_relay_test?mode=memory&cache=shared"
 	db := dbcore.GetDBInstance()
@@ -182,4 +183,11 @@ func TestDockerReadCallAuthorizedAndRejectsWriteOps(t *testing.T) {
 	if string(writeGot) != `{"id":"abcdef123456","action":"restart","status":"ok"}` {
 		t.Fatalf("unexpected write result: %s", string(writeGot))
 	}
+}
+
+type unitMachineAuthorization struct{}
+
+func (unitMachineAuthorization) CanControl(string) bool { return true }
+func (unitMachineAuthorization) WithControl(_ context.Context, _ string, fn func() error) error {
+	return fn()
 }

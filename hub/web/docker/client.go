@@ -281,3 +281,18 @@ func respondDockerError(c *gin.Context, err error) {
 	}
 	api.RespondError(c, status, err.Error())
 }
+
+// CancelNode wakes pending callers after control-plane identity revocation.
+func CancelNode(node string) {
+	pendingMu.Lock()
+	defer pendingMu.Unlock()
+	for id, call := range pending {
+		if call.uuid == node {
+			delete(pending, id)
+			select {
+			case call.response <- v2.DockerResult{UUID: node, RequestID: id, OK: false, Error: "machine identity unavailable"}:
+			default:
+			}
+		}
+	}
+}

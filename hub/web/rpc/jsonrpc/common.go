@@ -454,11 +454,7 @@ func getMe(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) 
 		resp.SSOId = "client"
 		resp.SSOType = "client"
 		resp.Username = "client"
-		resp.UUID = meta.ClientToken
-		client, err := clients.GetClientUUIDByToken(meta.ClientToken)
-		if err != nil {
-			resp.UUID = client
-		}
+		resp.UUID = meta.ClientUUID
 		return resp, nil
 	default:
 		resp.LoggedIn = false

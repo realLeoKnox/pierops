@@ -19,6 +19,7 @@ import (
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/internal/access"
 	enrollsvc "github.com/komari-monitor/komari/internal/enrollment"
+	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/internal/pki"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
@@ -54,10 +55,25 @@ var (
 func DefaultHandler() (*Handler, error) {
 	defaultHandlerMu.Lock()
 	defer defaultHandlerMu.Unlock()
+	if service := machine.Default(); service != nil {
+		if current := service.Enrollment(); current != nil {
+			if defaultHandler == nil || defaultHandler.svc != current {
+				defaultHandler = NewHandler(current)
+			}
+			return defaultHandler, nil
+		}
+	}
 	if defaultHandler != nil {
 		return defaultHandler, nil
 	}
-	svc, err := enrollsvc.NewService(dbcore.GetDBInstance(), pki.DefaultService(), agent_runtime.SigningPublicKeyInfo)
+	var svc *enrollsvc.Service
+	var err error
+	if service := machine.Default(); service != nil {
+		svc = service.Enrollment()
+	}
+	if svc == nil {
+		svc, err = enrollsvc.NewService(dbcore.GetDBInstance(), pki.DefaultService(), agent_runtime.SigningPublicKeyInfo)
+	}
 	if err != nil {
 		return nil, err
 	}

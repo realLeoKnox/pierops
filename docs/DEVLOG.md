@@ -846,3 +846,13 @@
 - **验证：** 新增真实共享/排他锁并发测试：阻塞中的已授权派发与撤销顺序、撤销提交后回调不执行；两个独立 Service 并发撤销不丢账本条目/水位，未撤销证书继续可验。PKI 全包 race 通过，原有断言保持。
 - **边界：** 该提交提供在线调用方的授权 primitive，mTLS 路由和 Agent 传输仍在实施。没有改动 Fabric 数据面或生产 CA。
 - **对应提交：** 本次提交；前序 `d479fa0`。执行者 Codex。
+
+## 2026-11-29 · 060 · Codex P10.4 Hub 独立 TLS 1.3 入口、统一身份与长连接撤权
+
+- **改动：** `internal/mtlstransport`、`web/machine`、`internal/machine/connections.go` 与 server bootstrap/runtime：独立显式启用的 TLS 1.3 Listener、强制客户端证书、独立 ServerAuth/ClientAuth 层级、禁用 Session Tickets、专用机器路由、每次请求/WS 消息实时正向登记及模式验证、固定真实连接上下文。专用入口没有管理、插件、通用 RPC2 或 Enrollment；WebSocket frame hook 同样不进入机器通道。新增受控 RunContext 用于真实运行与联调关闭。
+- **兼容与运维安全：** Legacy 保留监控/心跳/探测和迁移，不再派发敏感票据；统一 Token 查询检查持久模式/fence，凭证查询不记录 SQL 参数，getMe 不再把原 Token 当作 UUID 返回。所有 payload UUID 与真实节点一致，任务结果必须匹配原节点任务行。原 RBAC、票据、公钥绑定与本地能力断言保留，现有孤立票据/RBAC 单测显式注入 transport dependency；新增默认缺少机器授权必须拒绝测试，未删除旧负例。
+- **生命周期：** NotAfter 关闭计时器、周期实时状态检查、模式变更主动关闭、能力/队列/待处理调用清理、终端/流撤权，PKI 共享锁覆盖有界派发/回包，长轮询等待不占锁。Unix 运行锁限制同一状态目录单 Hub。模式与连接只影响控制面，不修改 Fabric 内核资源。
+- **实际回归：** 临时测试 CA 与真实 HTTP/WSS 连接验证强制证书、错误 CA/主机名/TLS 版本、未登记证书、伪造 Header、错误 UUID、专用路由隔离、禁用会话恢复、插件 hook 绕过、证书到期/撤销、节点冻结/撤销和 CA 撤销断连；相关包 race 通过。首次 ServerAuth 测试夹具误用专用 ClientAuth Root，被正确拒绝；改用独立 ServerAuth 测试根，没有放松生产校验。阻塞写回归在原 Close 实现确认失败，修复为先关闭底层 socket、再处理写互斥与一次性 hook，回归通过。
+- **检查：** 扩展 Makefile 的 race 和格式范围到所有新增安全模块、Agent HTTP/WS 入口、连接和任务结果绑定；当前完整核心 race、Hub/Agent vet、Windows Agent vet、fmt-check、protocol-check 通过。新增最后生命周期用例及连接关闭修复后相关包 race 继续通过。没有使用生产 CA/VPS；P10.4 最终远端 CI 仍待完整 Agent/续期/UI 完成后验证。
+- **边界与下一步：** 当前为 Hub 侧实际实现；Agent 正式 mTLS Transport、自动续期/密钥轮换、Identity Center、Docker 示例和完整 Hub/Agent 联调仍继续开发。当前 TLS 用例是实际 Hub 路由加测试客户端，不冒充正式 Agent 或生产实机验收。首版 Unix 单 Hub、HTTP/1.1，周期撤销检测受调度/负载影响，已经送达票据不能保证收回。
+- **对应提交：** 本次提交；前序 `d295c94`。执行者 Codex。

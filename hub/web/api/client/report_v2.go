@@ -3,7 +3,10 @@ package client
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
+	"github.com/komari-monitor/komari/internal/machine"
 	logger "github.com/komari-monitor/komari/utils/log"
 	"io"
 	"net"
@@ -33,9 +36,22 @@ func readMaybeCompressedBody(r *http.Request) ([]byte, error) {
 			return nil, err
 		}
 		defer zr.Close()
-		return io.ReadAll(zr)
+		return readBoundedRPCBody(zr)
 	}
-	return io.ReadAll(r.Body)
+	return readBoundedRPCBody(r.Body)
+}
+
+const maxRPCBody = 8 * 1024 * 1024
+
+func readBoundedRPCBody(reader io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(reader, maxRPCBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxRPCBody {
+		return nil, errors.New("RPC body limit exceeded")
+	}
+	return raw, nil
 }
 
 func bindV2Params[T any](raw any, target *T) error {
@@ -47,6 +63,21 @@ func bindV2Params[T any](raw any, target *T) error {
 }
 
 func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
+	return handleV2RPCContext(context.Background(), uuid, req, allowWait)
+}
+func handleV2RPCContext(ctx context.Context, uuid string, req v2.Request, allowWait bool) v2.Response {
+	if identity := machine.FromContext(ctx); identity != nil {
+		if identity.NodeUUID() != uuid {
+			return v2.Error(req.ID, -32001, "machine identity mismatch", nil)
+		}
+	} else if machine.Default() != nil {
+		switch req.Method {
+		case v2.MethodAgentReport, v2.MethodAgentBasicInfo, v2.MethodAgentPingResult, v2.MethodAgentPull, v2.MethodAgentStartupConfigResult:
+		default:
+			return v2.Error(req.ID, -32041, "mTLS transport required", nil)
+		}
+	}
+
 	if req.JSONRPC != v2.Version {
 		return v2.Error(req.ID, -32600, "invalid jsonrpc version", nil)
 	}
@@ -55,6 +86,19 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		var params v2.ReportParams
 		if err := bindV2Params(req.Params, &params); err != nil {
 			return v2.Error(req.ID, -32602, "invalid report params", err.Error())
+		}
+		if params.Report.UUID != "" && params.Report.UUID != uuid {
+			return v2.Error(req.ID, -32602, "report node identity mismatch", nil)
+		}
+		if machine.FromContext(ctx) != nil && params.Report.ControlPolicy != nil && params.Report.ControlPolicy.Node != uuid {
+			return v2.Error(req.ID, -32602, "capability identity mismatch", nil)
+		}
+		if identity := machine.FromContext(ctx); identity != nil {
+			if err := identity.RecordControl(ctx); err != nil {
+				return v2.Error(req.ID, -32041, "machine identity rejected", nil)
+			}
+		} else if machine.Default() != nil {
+			params.Report.ControlPolicy = nil
 		}
 		if err := ingestReport(uuid, params.Report, true); err != nil {
 			return v2.Error(req.ID, -32000, "failed to save report", err.Error())
@@ -67,6 +111,9 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		var params v2.BasicInfoParams
 		if err := bindV2Params(req.Params, &params); err != nil {
 			return v2.Error(req.ID, -32602, "invalid basic info params", err.Error())
+		}
+		if claim, exists := params.Info["uuid"]; exists && claim != uuid {
+			return v2.Error(req.ID, -32602, "basic-info node identity mismatch", nil)
 		}
 		if err := ingestBasicInfo(uuid, params.Info, ""); err != nil {
 			return v2.Error(req.ID, -32000, "failed to save basic info", err.Error())
@@ -113,6 +160,9 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		if err := bindV2Params(req.Params, &params); err != nil {
 			return v2.Error(req.ID, -32602, "invalid file result params", err.Error())
 		}
+		if params.UUID != "" && params.UUID != uuid {
+			return v2.Error(req.ID, -32602, "operation result node identity mismatch", nil)
+		}
 		params.UUID = uuid
 		if !filemanager.Resolve(params) {
 			return v2.Error(req.ID, -32004, "unknown or expired file operation", nil)
@@ -123,6 +173,9 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		if err := bindV2Params(req.Params, &params); err != nil {
 			return v2.Error(req.ID, -32602, "invalid docker result params", err.Error())
 		}
+		if params.UUID != "" && params.UUID != uuid {
+			return v2.Error(req.ID, -32602, "operation result node identity mismatch", nil)
+		}
 		params.UUID = uuid
 		if !docker_relay.Resolve(params) {
 			return v2.Error(req.ID, -32004, "unknown or expired docker operation", nil)
@@ -132,6 +185,9 @@ func handleV2RPC(uuid string, req v2.Request, allowWait bool) v2.Response {
 		var params v2.FabricResult
 		if err := bindV2Params(req.Params, &params); err != nil {
 			return v2.Error(req.ID, -32602, "invalid fabric result params", err.Error())
+		}
+		if params.UUID != "" && params.UUID != uuid {
+			return v2.Error(req.ID, -32602, "operation result node identity mismatch", nil)
 		}
 		params.UUID = uuid
 		if !fabric_relay.Resolve(params) {
@@ -168,12 +224,32 @@ func UploadV2RPC(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, v2.Error(req.ID, -32001, "invalid token", nil))
 		return
 	}
-	resp := handleV2RPC(uuid, req, true)
-	status := http.StatusOK
-	if resp.Error != nil {
-		status = http.StatusBadRequest
+	write := func(ctx context.Context) error {
+		resp := handleV2RPCContext(ctx, uuid, req, true)
+		status := http.StatusOK
+		if resp.Error != nil {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, resp)
+		return nil
 	}
-	c.JSON(status, resp)
+	if req.Method == v2.MethodAgentPull {
+		// A long poll never holds the revocation barrier while waiting. Recheck
+		// after it wakes, immediately before any queued events reach the wire.
+		resp := handleV2RPCContext(c.Request.Context(), uuid, req, true)
+		write = func(context.Context) error {
+			status := http.StatusOK
+			if resp.Error != nil {
+				status = http.StatusBadRequest
+			}
+			c.JSON(status, resp)
+			return nil
+		}
+	}
+	if err := machine.AuthorizeContext(c.Request.Context(), uuid, write); err != nil {
+		c.AbortWithStatusJSON(403, v2.Error(req.ID, -32041, "machine identity rejected", nil))
+	}
+
 }
 
 func WebSocketV2RPC(c *gin.Context) {
@@ -204,7 +280,12 @@ func WebSocketV2RPC(c *gin.Context) {
 		agent_runtime.DeleteClientConditionally(uuid, conn)
 		notifierOffline(uuid, conn.ID)
 	}()
-	if !pushQueuedV2Events(conn, uuid) {
+	if err := machine.AuthorizeContext(c.Request.Context(), uuid, func(context.Context) error {
+		if !pushQueuedV2Events(conn, uuid) {
+			return errors.New("queued dispatch failed")
+		}
+		return nil
+	}); err != nil {
 		return
 	}
 	setWebSocketPingHandler(conn, v2WebSocketReadWait, v2WebSocketWriteWait)
@@ -226,16 +307,20 @@ func WebSocketV2RPC(c *gin.Context) {
 			conn.WriteJSON(v2.Error(nil, -32700, "parse error", err.Error()))
 			continue
 		}
-		resp := handleV2RPC(uuid, req, false)
-		if req.Method == v2.MethodAgentReport && resp.Error == nil && !pushQueuedV2Events(conn, uuid) {
+		err = machine.AuthorizeContext(c.Request.Context(), uuid, func(ctx context.Context) error {
+			resp := handleV2RPCContext(ctx, uuid, req, false)
+			if req.Method == v2.MethodAgentReport && resp.Error == nil && !pushQueuedV2Events(conn, uuid) {
+				return errors.New("queued dispatch failed")
+			}
+			if req.ID != nil {
+				return conn.WriteJSON(resp)
+			}
+			return nil
+		})
+		if err != nil {
 			return
 		}
-		if req.ID != nil {
-			if err := conn.WriteJSON(resp); err != nil {
-				logger.Errorf("client-api", "failed to write v2 rpc response: %v", err)
-				return
-			}
-		}
+
 	}
 }
 
@@ -259,8 +344,14 @@ func pushQueuedV2Events(conn *connection.SafeConn, uuid string) bool {
 }
 
 func clientUUIDFromContext(c *gin.Context) (string, bool) {
+	if identity := machine.FromContext(c.Request.Context()); identity != nil {
+		return identity.NodeUUID(), true
+	}
 	if v, ok := c.Get("client_uuid"); ok {
 		if uuid, ok := v.(string); ok && uuid != "" {
+			if service := machine.Default(); service != nil && !service.AllowLegacy(c.Request.Context(), uuid) {
+				return "", false
+			}
 			return uuid, true
 		}
 	}

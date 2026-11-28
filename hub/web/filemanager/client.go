@@ -124,3 +124,18 @@ func newRequestID() (string, error) {
 	}
 	return hex.EncodeToString(id[:]), nil
 }
+
+// CancelNode wakes pending callers after control-plane identity revocation.
+func CancelNode(node string) {
+	pendingMu.Lock()
+	defer pendingMu.Unlock()
+	for id, call := range pending {
+		if call.uuid == node {
+			delete(pending, id)
+			select {
+			case call.response <- v2.FileResult{UUID: node, RequestID: id, OK: false, Error: "machine identity unavailable"}:
+			default:
+			}
+		}
+	}
+}

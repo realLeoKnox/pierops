@@ -24,6 +24,7 @@ func testSigningKeyPair(seedByte byte) (ed25519.PublicKey, ed25519.PrivateKey) {
 }
 
 func TestControlPolicyRefusesOlderWrongKeyAndWrongNode(t *testing.T) {
+	t.Cleanup(ConfigureMachineAuthorization(unitMachineAuthorization{}))
 	pub, priv := testSigningKeyPair(1)
 	if err := SetSigningKey(priv); err != nil {
 		t.Fatal(err)
@@ -67,6 +68,7 @@ func TestControlPolicyRefusesOlderWrongKeyAndWrongNode(t *testing.T) {
 }
 
 func TestControlQueueRechecksRevocationCancellationAndKeyRotation(t *testing.T) {
+	t.Cleanup(ConfigureMachineAuthorization(unitMachineAuthorization{}))
 	flags.DatabaseType = flags.DatabaseTypeSQLite
 	flags.DatabaseFile = "file:control-ticket-test?mode=memory&cache=shared"
 	db := dbcore.GetDBInstance()
@@ -127,5 +129,27 @@ func TestControlQueueRechecksRevocationCancellationAndKeyRotation(t *testing.T) 
 	}
 	if len(TakeV2Events(node, nil, 0)) != 0 {
 		t.Fatal("old-key ticket delivered after signing key rotation")
+	}
+}
+
+type unitMachineAuthorization struct{}
+
+func (unitMachineAuthorization) CanControl(string) bool { return true }
+func (unitMachineAuthorization) WithControl(_ context.Context, _ string, fn func() error) error {
+	return fn()
+}
+
+func TestControlFailsClosedWithoutMachineAuthorization(t *testing.T) {
+	t.Cleanup(ConfigureMachineAuthorization(nil))
+	pub, key := testSigningKeyPair(99)
+	if err := SetSigningKey(key); err != nil {
+		t.Fatal(err)
+	}
+	node := "no-machine-transport"
+	KeepAlivePresence(node, 1, time.Minute)
+	defer DeleteLatestReport(node)
+	RecordReport(v2.Report{UUID: node, UpdatedAt: time.Now(), ControlPolicy: &v2.ControlPolicy{Version: v2.ControlPolicyVersion, Node: node, Epoch: "00112233445566778899aabbccddeeff", KeyID: v2.PublicKeyID(pub), Capabilities: []string{access.FileRead}}})
+	if CanControl(node, access.FileRead) {
+		t.Fatal("capability report alone bypassed machine transport authentication")
 	}
 }

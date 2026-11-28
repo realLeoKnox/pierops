@@ -158,3 +158,17 @@ func maybeStartForwarding(id string) {
 	TerminalSessionsMutex.Unlock()
 	go ForwardTerminal(id, browser, agent)
 }
+
+func CloseNodeSessions(node string) {
+	TerminalSessionsMutex.Lock()
+	var ids []string
+	for id, session := range TerminalSessions {
+		if session != nil && session.UUID == node {
+			ids = append(ids, id)
+		}
+	}
+	TerminalSessionsMutex.Unlock()
+	for _, id := range ids {
+		closeSession(id)
+	}
+}

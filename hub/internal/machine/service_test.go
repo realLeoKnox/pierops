@@ -138,3 +138,31 @@ func TestFenceLossAndSymlinkFailClosed(t *testing.T) {
 		t.Fatal("state symlink accepted")
 	}
 }
+
+func TestRuntimeLeasePreventsTwoHubsSharingAuthenticationState(t *testing.T) {
+	dir := t.TempDir()
+	db := testDB(t, filepath.Join(dir, "db"))
+	state := filepath.Join(dir, "identity")
+	first, err := New(db, nil, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := New(db, nil, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if err = first.AcquireRuntimeLease(); err != nil {
+		t.Fatal(err)
+	}
+	if err = second.AcquireRuntimeLease(); err == nil {
+		t.Fatal("two Hub runtimes acquired same identity state")
+	}
+	if err = first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = second.AcquireRuntimeLease(); err != nil {
+		t.Fatal("runtime lease was not released")
+	}
+}

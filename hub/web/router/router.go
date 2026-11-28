@@ -89,9 +89,9 @@ func registerAgentRoutes(r *gin.Engine) {
 		tokenAuthorized.GET("/v2/rpc", client.WebSocketV2RPC)
 		tokenAuthorized.POST("/v2/rpc", client.UploadV2RPC)
 		// File data uses a short-lived, raw HTTP stream opened by a file RPC.
-		tokenAuthorized.GET("/transfer/:id", filemanager.AgentTransfer)
-		tokenAuthorized.POST("/transfer/:id", filemanager.AgentTransfer)
-		tokenAuthorized.GET("/terminal", terminal.EstablishConnection)
+		tokenAuthorized.GET("/transfer/:id", api.RequireMachineTransport(), filemanager.AgentTransfer)
+		tokenAuthorized.POST("/transfer/:id", api.RequireMachineTransport(), filemanager.AgentTransfer)
+		tokenAuthorized.GET("/terminal", api.RequireMachineTransport(), terminal.EstablishConnection)
 	}
 }
 

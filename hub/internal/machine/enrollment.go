@@ -81,6 +81,8 @@ func (s *Service) StartMigration(ctx context.Context, node, actor string, now ti
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	s.authorization.Lock()
+	defer s.authorization.Unlock()
 	s.gate.Lock()
 	defer s.gate.Unlock()
 	if s.enrollment == nil || !s.enrollment.Enabled() {
@@ -170,12 +172,14 @@ func (s *Service) Confirm(ctx context.Context, chain []byte, now time.Time) (*pk
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	s.authorization.Lock()
 	s.gate.Lock()
 	changed := false
 	node, serial := "", ""
 	hook := s.onChange
 	defer func() {
 		s.gate.Unlock()
+		s.authorization.Unlock()
 		if changed && hook != nil {
 			hook(node, serial)
 		}

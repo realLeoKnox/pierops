@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/web/connection"
 	"github.com/komari-monitor/komari/web/security"
 )
@@ -47,6 +48,9 @@ func UpgradeSafeConn(c *gin.Context, options ...WebSocketUpgradeOption) (*connec
 	if err != nil {
 		return nil, err
 	}
+	if machine.FromContext(c.Request.Context()) != nil {
+		return connection.NewMachineSafeConn(unsafeConn), nil
+	}
 	interceptor := connection.Interceptor()
 	if interceptor == nil {
 		return connection.NewSafeConn(unsafeConn), nil
@@ -76,6 +80,9 @@ func UpgradeSafeConn(c *gin.Context, options ...WebSocketUpgradeOption) (*connec
 
 func CheckWebSocketOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
+	if machine.FromContext(r.Context()) != nil {
+		return origin == ""
+	}
 	if strings.EqualFold(os.Getenv("KOMARI_WS_DISABLE_ORIGIN"), "true") {
 		return true
 	}

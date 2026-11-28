@@ -694,3 +694,17 @@ func copyExactStream(dst io.Writer, src io.Reader, expected int64, flush bool, o
 	}
 	return written, nil
 }
+
+func CancelNodeTransfers(node string) {
+	streamTransfersMu.Lock()
+	var active []*streamTransfer
+	for _, transfer := range streamTransfers {
+		if transfer.clientUUID == node {
+			active = append(active, transfer)
+		}
+	}
+	streamTransfersMu.Unlock()
+	for _, transfer := range active {
+		transfer.close(errors.New("machine identity unavailable"))
+	}
+}

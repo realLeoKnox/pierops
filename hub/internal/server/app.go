@@ -6,6 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/machine"
+	"github.com/komari-monitor/komari/internal/mtlstransport"
 )
 
 // cleanupFunc is a cleanup action run during shutdown.
@@ -21,6 +23,9 @@ type App struct {
 	settings                *config.Settings
 	engine                  *gin.Engine
 	server                  *http.Server
+	machine                 *machine.Service
+	mtlsConfig              *mtlstransport.Config
+	mtlsServer              *http.Server
 	reload                  *ReloadManager
 	dbReady                 bool
 	oauthReady              bool

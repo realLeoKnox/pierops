@@ -59,12 +59,20 @@ const maxConsecutiveDroppedFrames = 16
 // cannot interleave frames, and funnels every frame through the optional
 // plugin interceptor when one is attached.
 type SafeConn struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
-	ID   int64
+	conn         *websocket.Conn
+	mu           sync.Mutex
+	ID           int64
+	writeTimeout time.Duration
 
 	interceptor FrameInterceptor
 	info        *ConnInfo
+}
+
+// NewMachineSafeConn has no plugin interceptor and bounds writes while a live
+// authorization lock may be held. Client frames have a finite memory limit.
+func NewMachineSafeConn(conn *websocket.Conn) *SafeConn {
+	conn.SetReadLimit(8 * 1024 * 1024)
+	return &SafeConn{conn: conn, ID: time.Now().UnixNano(), writeTimeout: 10 * time.Second}
 }
 
 func NewSafeConn(conn *websocket.Conn) *SafeConn {
@@ -114,6 +122,12 @@ func (sc *SafeConn) readFrame() (int, []byte, error) {
 func (sc *SafeConn) writeFrame(messageType int, data []byte) error {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if sc.writeTimeout > 0 {
+		if err := sc.conn.SetWriteDeadline(time.Now().Add(sc.writeTimeout)); err != nil {
+			return err
+		}
+		defer sc.conn.SetWriteDeadline(time.Time{})
+	}
 	if sc.interceptor == nil || sc.info == nil {
 		return sc.conn.WriteMessage(messageType, data)
 	}
@@ -152,10 +166,12 @@ func (sc *SafeConn) WriteJSON(v interface{}) error {
 }
 
 func (sc *SafeConn) Close() error {
+	// Gorilla permits Close concurrently with all other methods. Close the
+	// actual socket first so a blocked write cannot prevent identity revocation.
+	err := sc.conn.Close()
 	sc.mu.Lock()
 	interceptor, info := sc.interceptor, sc.info
 	sc.interceptor = nil // run OnClose exactly once
-	err := sc.conn.Close()
 	sc.mu.Unlock()
 	if interceptor != nil && info != nil {
 		interceptor.OnClose(info)

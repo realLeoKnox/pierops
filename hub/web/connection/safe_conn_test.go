@@ -2,6 +2,7 @@ package connection
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -307,5 +308,50 @@ func TestSafeConnOnCloseOnce(t *testing.T) {
 	_, _, _, closes := rec.calls()
 	if closes != 1 {
 		t.Fatalf("OnClose fired %d times", closes)
+	}
+}
+
+func TestCloseInterruptsBlockedWriter(t *testing.T) {
+	ready := make(chan *SafeConn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		if tcp, ok := conn.UnderlyingConn().(*net.TCPConn); ok {
+			_ = tcp.SetWriteBuffer(1024)
+		}
+		ready <- NewSafeConn(conn)
+	}))
+	defer server.Close()
+	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn := <-ready
+	written := make(chan error, 1)
+	go func() { written <- conn.WriteMessage(websocket.BinaryMessage, make([]byte, 8*1024*1024)) }()
+	select {
+	case err := <-written:
+		t.Fatalf("writer did not block as required by fixture: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	closed := make(chan struct{})
+	go func() { _ = conn.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		_ = client.Close()
+		t.Fatal("revocation close waited for blocked writer mutex")
+	}
+	select {
+	case err := <-written:
+		if err == nil {
+			t.Fatal("closed writer unexpectedly completed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("writer did not stop after close")
 	}
 }

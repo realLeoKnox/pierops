@@ -14,6 +14,7 @@ import (
 	"github.com/komari-monitor/komari/database/clients"
 	"github.com/komari-monitor/komari/internal/access"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"gorm.io/gorm"
 )
@@ -49,6 +50,14 @@ func IdentityMiddleware() gin.HandlerFunc {
 			c.Set("uuid", p.UserUUID)
 		case rpc.PrincipalAgent:
 			c.Set("client_uuid", p.ClientUUID)
+			if machine.FromContext(c.Request.Context()) == nil {
+				if service := machine.Default(); service != nil {
+					if err := service.BindLegacyRequest(c.Request, p.ClientUUID); err != nil {
+						c.AbortWithStatusJSON(401, gin.H{"status": "error", "message": "legacy authentication rejected"})
+						return
+					}
+				}
+			}
 		}
 
 		c.Next()
@@ -186,8 +195,8 @@ func extractClientToken(c *gin.Context) string {
 		return token
 	}
 
-	if c.Request.Method != http.MethodGet {
-		bodyBytes, err := io.ReadAll(c.Request.Body)
+	if c.Request.Method != http.MethodGet && (c.Request.URL.Path == "/api/clients/v2/rpc" || c.Request.URL.Path == "/api/rpc2") {
+		bodyBytes, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 8*1024*1024))
 		if err != nil {
 			return ""
 		}
@@ -233,4 +242,18 @@ func isApiKeyValid(apiKey string) bool {
 		return false
 	}
 	return apiKey == "Bearer "+apiKeyConfig
+}
+
+func RequireMachineTransport() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if machine.FromContext(c.Request.Context()) == nil {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": "mTLS transport required"})
+			return
+		}
+		if err := machine.VerifyContext(c.Request.Context()); err != nil {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		c.Next()
+	}
 }

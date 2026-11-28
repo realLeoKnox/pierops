@@ -1,8 +1,14 @@
 package clients
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"github.com/komari-monitor/komari/internal/machine"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"math"
+	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
@@ -10,11 +16,16 @@ import (
 )
 
 func GetClientUUIDByToken(token string) (clientUUID string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	db := dbcore.GetDBInstance()
 	var client models.Client
-	err = db.Where("token = ?", token).First(&client).Error
+	err = db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Where("token = ?", token).First(&client).Error
 	if err != nil {
 		return "", err
+	}
+	if service := machine.Default(); service != nil && !service.AllowLegacy(ctx, client.UUID) {
+		return "", errors.New("legacy authentication rejected")
 	}
 	return client.UUID, nil
 }

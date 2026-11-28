@@ -50,12 +50,17 @@ type Audit struct {
 func (Audit) TableName() string { return "pki_machine_audits" }
 
 type Service struct {
-	db         *gorm.DB
-	pki        *pki.Service
-	fence      *fenceStore
-	gate       sync.RWMutex
-	onChange   func(string, string)
-	enrollment *enroll.Service
+	db            *gorm.DB
+	pki           *pki.Service
+	fence         *fenceStore
+	gate          sync.RWMutex
+	authorization sync.RWMutex
+	runtime       *connectionRuntime
+	lease         func()
+	closeOnce     sync.Once
+	closeErr      error
+	onChange      func(string, string)
+	enrollment    *enroll.Service
 }
 
 var defaultMu sync.RWMutex
@@ -74,9 +79,23 @@ func New(db *gorm.DB, pk *pki.Service, stateDir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, pki: pk, fence: fence}, nil
+	service := &Service{db: db, pki: pk, fence: fence}
+	service.runtime = newConnectionRuntime(service)
+	return service, nil
 }
-func (s *Service) Close() error { return s.fence.root.Close() }
+func (s *Service) Close() error {
+	s.closeOnce.Do(func() {
+		s.runtime.close()
+		s.gate.Lock()
+		defer s.gate.Unlock()
+		if s.lease != nil {
+			s.lease()
+			s.lease = nil
+		}
+		s.closeErr = s.fence.root.Close()
+	})
+	return s.closeErr
+}
 func (s *Service) SetOnChange(fn func(string, string)) {
 	s.gate.Lock()
 	s.onChange = fn
@@ -127,6 +146,9 @@ func (s *Service) AllowLegacy(ctx context.Context, node string) bool {
 	s.gate.RLock()
 	defer s.gate.RUnlock()
 	mode, err := s.modeAndFenceTx(s.db.WithContext(ctx), node)
+	if err == nil && s.pki != nil {
+		err = s.pki.CheckNodeIdentityStateTx(s.db.WithContext(ctx), node)
+	}
 	return err == nil && (mode.Mode == ModeLegacy || mode.Mode == ModeMigrationPending)
 }
 func (s *Service) Mode(ctx context.Context, node string) (NodeMode, error) {
@@ -175,10 +197,12 @@ func (s *Service) SetMode(ctx context.Context, node, next, actor, reason string,
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	s.authorization.Lock()
 	s.gate.Lock()
 	hook := s.onChange
 	defer func() {
 		s.gate.Unlock()
+		s.authorization.Unlock()
 		if hook != nil {
 			hook(node, "")
 		}
@@ -208,6 +232,8 @@ func (s *Service) SetMode(ctx context.Context, node, next, actor, reason string,
 // ReconcileMode is explicit administrator recovery after an interrupted commit
 // or SQLite restore. It copies only the external restrictive state into SQLite.
 func (s *Service) ReconcileMode(ctx context.Context, node, actor string, now time.Time) error {
+	s.authorization.Lock()
+	defer s.authorization.Unlock()
 	s.gate.Lock()
 	defer s.gate.Unlock()
 	release, err := lockFile(s.fence.root)
@@ -300,4 +326,18 @@ func StateDirectory() string {
 		return value
 	}
 	return "./data/pierops-identity"
+}
+
+func (s *Service) AcquireRuntimeLease() error {
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if s.lease != nil {
+		return nil
+	}
+	release, err := runtimeLease(s.fence.root)
+	if err != nil {
+		return err
+	}
+	s.lease = release
+	return nil
 }

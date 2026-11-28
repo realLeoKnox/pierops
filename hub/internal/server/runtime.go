@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/komari-monitor/komari/utils/notifier"
 	"github.com/komari-monitor/komari/web/api"
 	enrollweb "github.com/komari-monitor/komari/web/enrollment"
+	machineweb "github.com/komari-monitor/komari/web/machine"
 	"github.com/komari-monitor/komari/web/oauth"
 	recoveryweb "github.com/komari-monitor/komari/web/recovery"
 	"github.com/komari-monitor/komari/web/router"
@@ -111,14 +113,26 @@ func (a *App) BuildRouter() error {
 
 // Run starts the normal HTTP server and blocks until shutdown or fatal error.
 func (a *App) Run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return a.RunContext(ctx)
+}
+
+// RunContext permits controlled shutdown of both real listeners in integration
+// tests and embedding. Normal startup still uses operating-system signals.
+func (a *App) RunContext(ctx context.Context) error {
 	// The HTML injector runs outside the hook chain so it sees the final
 	// response: plugin hooks can still rewrite the body, then the registered
 	// head/body fragments are embedded into every text/html page.
 	a.server = &http.Server{
 		Addr:              a.listenAddr,
-		Handler:           enrollweb.ProtectIngress(plugin.HTMLInjectHandler(plugin.WrapHandler(a.engine))),
+		Handler:           enrollweb.ProtectIngress(machineweb.ProtectIngress(plugin.HTMLInjectHandler(plugin.WrapHandler(a.engine)))),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	if a.machine == nil {
+		return errors.New("machine identity bootstrap required")
+	}
+	a.server.ConnContext = a.machine.ConnContext
 	limit, err := connectionLimit()
 	if err != nil {
 		return err
@@ -127,19 +141,32 @@ func (a *App) Run() error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	limited := boundListener(listener, limit)
+	limited := a.machine.TrackListener(boundListener(listener, limit))
 	defer limited.Close()
-	serverErr := make(chan error, 1)
+	serverErr := make(chan error, 2)
 	logger.Infof("server", "Starting server on %s ...", a.listenAddr)
+
+	if a.mtlsConfig != nil {
+		raw, err := net.Listen("tcp", a.mtlsConfig.Listen)
+		if err != nil {
+			return err
+		}
+		tracked := a.machine.TrackListener(boundListener(raw, limit))
+		secure := tls.NewListener(tracked, a.mtlsConfig.TLS)
+		defer secure.Close()
+		a.mtlsServer = &http.Server{Handler: machineweb.ProtectIngress(machineweb.NewRouter(a.machine)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, ConnContext: a.machine.ConnContext}
+		logger.Infof("pierops", "Starting dedicated Agent mTLS listener on %s", raw.Addr())
+		go func() {
+			if err := a.mtlsServer.Serve(secure); err != nil && err != http.ErrServerClosed {
+				serverErr <- err
+			}
+		}()
+	}
 	go func() {
 		if err := a.server.Serve(limited); err != nil && err != http.ErrServerClosed {
 			serverErr <- err
 		}
 	}()
-
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(quit)
 	select {
 	case err := <-serverErr:
 		a.onFatal(err)
@@ -150,7 +177,7 @@ func (a *App) Run() error {
 			logger.Errorf("server", "Cleanup before restart failed: %v", err)
 		}
 		return fmt.Errorf("%w: %s", ErrRestartRequested, reason)
-	case <-quit:
+	case <-ctx.Done():
 		return a.Shutdown()
 	}
 }
@@ -162,6 +189,11 @@ func (a *App) Shutdown() error {
 	}
 	httpCtx, cancelHTTP := context.WithTimeout(context.Background(), httpShutdownTimeout)
 	defer cancelHTTP()
+	if a.mtlsServer != nil {
+		if err := a.mtlsServer.Shutdown(httpCtx); err != nil {
+			_ = a.mtlsServer.Close()
+		}
+	}
 	if a.server != nil {
 		if err := a.server.Shutdown(httpCtx); err != nil {
 			logger.Infof("server", "HTTP server forced to shutdown: %v", err)

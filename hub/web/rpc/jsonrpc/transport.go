@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"github.com/komari-monitor/komari/web/api"
 )
@@ -48,6 +49,16 @@ func CallFromGin(c *gin.Context, method string, params any) *rpc.JsonRpcResponse
 //
 // 若请求已被 RequireSensitive2FA 中间件校验过(sensitive_2fa_verified),则跳过,避免重复校验。
 func dispatchWithSensitive(ctx context.Context, c *gin.Context, meta *rpc.ContextMeta, req *rpc.JsonRpcRequest) *rpc.JsonRpcResponse {
+	if meta != nil && meta.Principal != nil && meta.Principal.Type == rpc.PrincipalAgent {
+		if identity := machine.FromContext(ctx); identity != nil {
+			if err := identity.Revalidate(ctx); err != nil {
+				return rpc.ErrorResponse(req.ID, rpc.PermissionDenied, "machine identity rejected", nil)
+			}
+		} else if service := machine.Default(); service != nil && !service.AllowLegacy(ctx, meta.Principal.ClientUUID) {
+			return rpc.ErrorResponse(req.ID, rpc.PermissionDenied, "legacy authentication rejected", nil)
+		}
+	}
+
 	if meta != nil && meta.Principal != nil && (c == nil || !c.GetBool("sensitive_2fa_verified")) &&
 		rpc.IsSensitive(req.Method) && rpc.CheckPrincipal(meta.Principal, req.Method) {
 		code := extractRequestTwoFACode(req)

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
@@ -73,14 +74,21 @@ func GetTaskResultsByTaskId(taskId string) ([]models.TaskResult, error) {
 	return results, nil
 }
 func SaveTaskResult(taskId, clientId, result string, exitCode int, timestamp time.Time) error {
-	return dbcore.GetDBInstance().
+	update := dbcore.GetDBInstance().
 		Model(&models.TaskResult{}).
 		Where("task_id = ? AND client = ?", taskId, clientId).
 		Updates(map[string]interface{}{
 			"result":      result,
 			"exit_code":   exitCode,
 			"finished_at": timestamp.UTC(),
-		}).Error
+		})
+	if update.Error != nil {
+		return update.Error
+	}
+	if update.RowsAffected != 1 {
+		return errors.New("unknown task result for authenticated node")
+	}
+	return nil
 }
 
 func ClearTaskResultsByTimeBefore(before time.Time) error {

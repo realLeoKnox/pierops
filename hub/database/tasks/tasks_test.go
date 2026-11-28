@@ -118,3 +118,26 @@ func TestGetPingTasksByClientOrdersByWeightThenID(t *testing.T) {
 		t.Fatalf("ping task order = %#v, want ids [%d %d]", ordered, items[1].Id, items[0].Id)
 	}
 }
+
+func TestTaskResultRejectsUnknownAndCrossNodeRequests(t *testing.T) {
+	flags.DatabaseType = flags.DatabaseTypeSQLite
+	flags.DatabaseFile = "file:result_identity_test?mode=memory&cache=shared"
+	db := dbcore.GetDBInstance()
+	task := "identity-bound-task"
+	if err := CreateTask(task, []string{"node-a"}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveTaskResult(task, "node-b", "forged", 0, time.Now()); err == nil {
+		t.Fatal("cross-node result acknowledged")
+	}
+	if err := SaveTaskResult("unknown-task", "node-a", "forged", 0, time.Now()); err == nil {
+		t.Fatal("unknown result acknowledged")
+	}
+	if err := SaveTaskResult(task, "node-a", "legitimate", 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var result models.TaskResult
+	if err := db.Where("task_id = ? AND client = ?", task, "node-a").First(&result).Error; err != nil || result.Result != "legitimate" {
+		t.Fatal("result not bound to original node")
+	}
+}

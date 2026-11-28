@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
@@ -23,7 +24,34 @@ type PreparedOperation struct {
 // CanControl deliberately refuses older Agents even when they accept v2 RPC.
 // Agent reporting is an authenticated compatibility declaration, not a remote
 // substitute for the independent policy checks performed on the node.
+type MachineAuthorization interface {
+	CanControl(string) bool
+	WithControl(context.Context, string, func() error) error
+}
+
+var machineAuthorizationMu sync.RWMutex
+var machineAuthorization MachineAuthorization
+
+// ConfigureMachineAuthorization is wired once during bootstrap. The returned
+// restoration function permits isolated RBAC/ticket unit fixtures to inject a
+// transport identity without changing any policy or signature assertions.
+func ConfigureMachineAuthorization(authorizer MachineAuthorization) func() {
+	machineAuthorizationMu.Lock()
+	old := machineAuthorization
+	machineAuthorization = authorizer
+	machineAuthorizationMu.Unlock()
+	return func() { machineAuthorizationMu.Lock(); machineAuthorization = old; machineAuthorizationMu.Unlock() }
+}
+func currentMachineAuthorization() MachineAuthorization {
+	machineAuthorizationMu.RLock()
+	defer machineAuthorizationMu.RUnlock()
+	return machineAuthorization
+}
 func CanControl(node, action string) bool {
+	authorizer := currentMachineAuthorization()
+	return authorizer != nil && authorizer.CanControl(node) && canControlPolicy(node, action)
+}
+func canControlPolicy(node, action string) bool {
 	_, _, keyID, ok := currentSigningKey()
 	if !ok {
 		return false
@@ -116,11 +144,24 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 	return &PreparedOperation{node: node, method: method, action: action, params: signed, meta: meta}, nil
 }
 func (p *PreparedOperation) Dispatch() bool {
-	if p == nil || access.Default().Check(p.meta, p.action, p.node) != nil || !CanControl(p.node, p.action) || !validCurrentTicket(p.node, p.method, p.params) {
+	if p == nil {
 		return false
 	}
-	return dispatchV2Event(p.node, p.method, p.params, p.meta)
+	authorizer := currentMachineAuthorization()
+	if authorizer == nil {
+		return false
+	}
+	dispatched := false
+	err := authorizer.WithControl(context.Background(), p.node, func() error {
+		if access.Default().Check(p.meta, p.action, p.node) != nil || !canControlPolicy(p.node, p.action) || !validCurrentTicket(p.node, p.method, p.params) {
+			return ErrLocalPolicy
+		}
+		dispatched = dispatchV2Event(p.node, p.method, p.params, p.meta)
+		return nil
+	})
+	return err == nil && dispatched
 }
+
 func (p *PreparedOperation) CancelQueued() {
 	if p == nil {
 		return
@@ -191,4 +232,18 @@ func queuedOperationState(q *v2EventQueue, event v2.Event) (allowed, discard boo
 	incompatible := report != nil && report.ControlPolicy != nil
 	mu.RUnlock()
 	return false, incompatible
+}
+
+// ClearMachineState removes capability and queued-operation state after
+// identity revocation/migration. Already delivered tickets remain node-local.
+func ClearMachineState(node string) {
+	ClearControlPolicy(node)
+	v2EventMu.Lock()
+	if q := v2EventQueues[node]; q != nil {
+		q.events = nil
+		q.authorization = make(map[string]*rpc.ContextMeta)
+		close(q.signal)
+		q.signal = make(chan struct{})
+	}
+	v2EventMu.Unlock()
 }
