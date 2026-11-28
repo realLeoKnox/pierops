@@ -438,3 +438,14 @@
   - `go -C hub test -v ./internal/audit ./internal/access ./web/docker ./web/agent ./web/router` 全部通过（含新增 `TestPruneRecordingsRemovesOldAndKeepsRecent` 验证旧录制清理与近期录制保留）。
 - **未完成事项与边界：** 030（P6 Docker 启停）与 031（文件受控写入、审计导出/录制清理、节点总览页）将一并在 Debian 13 测试机上做分批合验。
 - **对应提交：** 本次提交；前序 `f056170`。
+
+## 2026-11-28 · 032 · 归档 PierOps Fabric（WireGuard 编排子系统）开发规划（P7–P12）
+
+- **目标：** 将维护者提供的 `PierOps Fabric` 开发规划书（`PO-FABRIC-PLAN-001` v0.1）正式归档至仓库，并将其 P7–P12 阶段纳入总开发路线。
+- **改动：**
+  - 新增 `docs/FABRIC-ROADMAP.md`（原样归档规划基线文档；同期审阅的 PDF 为同一文档的渲染版，仓库仅入库可审阅的 Markdown 源码）。
+  - 更新 `docs/ROADMAP.md` 与 `README.md`：在执行顺序表中补充 P7–P12（PierOps Fabric 规划草案）并建立文档索引，明确 P6 Debian 13 实机验收为前置门槛。
+- **关键决定：**
+  - 严格遵守规划书约束：仅归档规划基线，不将任何规划中的目录、API、IP 段或里程碑宣称为已实现功能；后续实施遵循“先 P6 实机验收 → 再独立实现 P7 只读发现 → P8 设计评审与隔离落地”的顺序。
+- **验证：** 文档归档与链接核对完成，`git status` 干净；无代码变更。
+- **对应提交：** 本次提交；前序 `58f256e`。

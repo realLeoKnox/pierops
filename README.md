@@ -19,7 +19,7 @@ Hub 与 Agent 暂时保留上游 Go 模块名和主要接口，避免架构基�
 
 每个开发步骤的改动、验证和未完成事项记录在 [开发日志](docs/DEVLOG.md)；项目级记录规则见 [AGENTS.md](AGENTS.md)。
 
-后续实施顺序、阶段产物和验收条件见 [开发路线](docs/ROADMAP.md)。
+后续实施顺序、阶段产物和验收条件见 [开发路线](docs/ROADMAP.md)；WireGuard 私有网络编排子系统（P7–P12 规划草案）见 [PierOps Fabric 规划](docs/FABRIC-ROADMAP.md)。
 
 ## 本地构建
 
