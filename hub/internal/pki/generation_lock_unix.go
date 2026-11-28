@@ -8,7 +8,9 @@ import (
 	"syscall"
 )
 
-func lockPKIDirectory(dir string) (func(), error) {
+func lockPKIDirectory(dir string) (func(), error)       { return lockPKIDirectoryMode(dir, false) }
+func lockPKIDirectoryShared(dir string) (func(), error) { return lockPKIDirectoryMode(dir, true) }
+func lockPKIDirectoryMode(dir string, shared bool) (func(), error) {
 	if err := ensureSecureDir0700(dir); err != nil {
 		return nil, err
 	}
@@ -34,7 +36,11 @@ func lockPKIDirectory(dir string) (func(), error) {
 		file.Close()
 		return nil, ErrInsecureKeyPermissions
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+	operation := syscall.LOCK_EX
+	if shared {
+		operation = syscall.LOCK_SH
+	}
+	if err := syscall.Flock(int(file.Fd()), operation); err != nil {
 		file.Close()
 		return nil, err
 	}

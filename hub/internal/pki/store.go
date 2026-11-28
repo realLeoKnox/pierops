@@ -400,6 +400,11 @@ func (s *Service) RevokeCertificate(ctx context.Context, serialNumber, actor, re
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockManagedRevocationMutation()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	var nodeUUID string
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -474,6 +479,11 @@ func (s *Service) RevokeNodeIdentity(ctx context.Context, nodeUUID, actor, reaso
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockManagedRevocationMutation()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	var revokedSerials []string
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -677,6 +687,14 @@ func (s *Service) ReconcileRevocationsFromLedger(ctx context.Context, actor, aud
 	if strings.TrimSpace(auditRef) == "" {
 		auditRef = fmt.Sprintf("pki-reconcile-%d", now.UnixNano())
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	release, err := s.lockManagedRevocationMutation()
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	ledger, err := loadRevocationLedger(s.authority.revocationLedgerPath)
 	if err != nil {
 		return err
@@ -684,9 +702,6 @@ func (s *Service) ReconcileRevocationsFromLedger(ctx context.Context, actor, aud
 	if ledger == nil {
 		return nil
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for serial, entry := range ledger.RevokedSerials {
@@ -764,6 +779,11 @@ func (s *Service) ReestablishRevocationTrust(ctx context.Context, actor, reason,
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockManagedRevocationMutation()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	ledger := newEmptyLedger()
 	var certs []NodeCertificate
@@ -878,4 +898,29 @@ func setDBWatermarkTx(tx *gorm.DB, seq uint64, now time.Time) error {
 		"last_seq":   seq,
 		"updated_at": now,
 	}).Error
+}
+
+// Managed ledger mutations share the generation lock with CA tooling and
+// operation authorization. Read-verification can hold a shared lock through a
+// bounded dispatch, giving revocation a defined commit/dispatch boundary.
+func (s *Service) lockManagedRevocationMutation() (func(), error) {
+	if s.authority == nil || s.authority.sourceConfig.PKIDir == "" {
+		return func() {}, nil
+	}
+	return lockPKIDirectory(s.authority.sourceConfig.PKIDir)
+}
+func (s *Service) WithVerifiedClient(ctx context.Context, chain []byte, now time.Time, fn func(*VerifiedIdentity) error) error {
+	if !s.Enabled() || !s.authority.Managed() {
+		return ErrDisabled
+	}
+	release, err := lockPKIDirectoryShared(s.authority.sourceConfig.PKIDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	verified, err := s.VerifyRegisteredClientCertificate(ctx, chain, now)
+	if err != nil {
+		return err
+	}
+	return fn(verified)
 }
