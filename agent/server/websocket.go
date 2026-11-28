@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -367,7 +368,40 @@ func handleWebSocketMessages(conn *ws.SafeConn, done chan<- struct{}, onRestartR
 	}
 }
 
-var operationVerifier = v2.NewTicketVerifier(time.Now())
+var (
+	operationVerifier = v2.NewTicketVerifier(time.Now())
+	hubPublicKeyMu    sync.RWMutex
+	hubPublicKey      ed25519.PublicKey
+)
+
+// ConfigureHubPublicKey parses and pins the Hub Ed25519 public key used to
+// verify operation tickets. Passing an empty string clears the pinned key.
+func ConfigureHubPublicKey(encoded string) error {
+	trimmed := strings.TrimSpace(encoded)
+	if trimmed == "" {
+		hubPublicKeyMu.Lock()
+		hubPublicKey = nil
+		hubPublicKeyMu.Unlock()
+		return nil
+	}
+	pub, err := v2.ParsePublicKey(trimmed)
+	if err != nil {
+		return err
+	}
+	hubPublicKeyMu.Lock()
+	hubPublicKey = pub
+	hubPublicKeyMu.Unlock()
+	return nil
+}
+
+func currentHubPublicKey() ed25519.PublicKey {
+	hubPublicKeyMu.RLock()
+	defer hubPublicKeyMu.RUnlock()
+	if len(hubPublicKey) != ed25519.PublicKeySize {
+		return nil
+	}
+	return hubPublicKey
+}
 
 func localReport() []byte {
 	raw := monitoring.GenerateReport()
@@ -375,7 +409,14 @@ func localReport() []byte {
 	if json.Unmarshal(raw, &report) != nil {
 		return raw
 	}
-	policy, _ := json.Marshal(v2.ControlPolicy{Epoch: operationVerifier.Epoch(), Version: 2, Node: flags.NodeUUID, Capabilities: flags.Capabilities()})
+	pub := currentHubPublicKey()
+	policy, _ := json.Marshal(v2.ControlPolicy{
+		Epoch:        operationVerifier.Epoch(),
+		Version:      v2.ControlPolicyVersion,
+		Node:         flags.NodeUUID,
+		KeyID:        v2.PublicKeyID(pub),
+		Capabilities: flags.Capabilities(),
+	})
 	report["control_policy"] = policy
 	payload, err := json.Marshal(report)
 	if err != nil {
@@ -389,7 +430,7 @@ func processV2Event(conn *ws.SafeConn, method string, params interface{}, eventI
 		return true
 	}
 	if v2.IsControlledMethod(method) {
-		if err := operationVerifier.Consume(flags.NodeUUID, flags.Token, method, params, time.Now()); err != nil {
+		if err := operationVerifier.Consume(flags.NodeUUID, currentHubPublicKey(), method, params, time.Now()); err != nil {
 			if errors.Is(err, v2.ErrReplay) {
 				return true
 			}

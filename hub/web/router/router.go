@@ -89,6 +89,7 @@ func registerAdminRoutes(r *gin.Engine) {
 	g := r.Group("/api/admin", api.RequireRole(api.RoleAdmin), api.RequirePlatformAccess())
 	g.GET("/access/ui", platform.AccessPage)
 	g.GET("/access/ui.js", platform.AccessScript)
+	g.GET("/access/signing-key", platform.SigningKeyInfo)
 	g.GET("/access/self", jsonRpc.Bind("admin:accessGetSelf"))
 	g.GET("/access/users", jsonRpc.Bind("admin:accessListUsers"))
 	g.POST("/access/users", api.RequireSensitive2FA(), jsonRpc.Bind("admin:accessCreateUser"))

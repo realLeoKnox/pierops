@@ -230,3 +230,31 @@
     - `server` 的 `TestRunTaskCommand*` 2 项在容器内因 uid 1000 在容器 `/etc/passwd` 无对应用户名而失败；对应远程命令与非 root 用户切换已在真机宿主机（`pierops-exec`）端到端实测通过。
 - **验收结论与边界：** P1 验收清单逐项完成；两台 Debian 13 测试环境按用户要求保留供后续阶段验证。本轮未对终端显式 `exit` 后的即时进程回收做二次实测，也未做多账户（受限账户）真机回归（计划纳入 P5 界面与交付前验收）。
 - **对应提交：** 本次提交；前序 `23f6140`。
+
+## 2026-11-28 · 021 · P2 操作票据升级为 Ed25519 签名（Hub 持私钥、Agent 固定公钥）
+
+- **目标：** 将 M2 的 HMAC-SHA256 操作票据升级为 Ed25519 非对称签名，使 Hub 数据库中的节点 token 泄露不足以伪造操作票据；升级票据与策略版本，拒绝旧版票据与未固定公钥的旧 Agent。
+- **改动：**
+  - `hub/protocol/v2/ticket.go`、`agent/protocol/v2/ticket.go`（双端逐字节一致）：
+    - 升级 `TicketVersion = 2`、`ControlPolicyVersion = 3`，`ControlPolicy` 增加 `key_id`（公钥 SHA-256 前 8 字节 16 位十六进制指纹）。
+    - 新增 `FormatPublicKey`（`ed25519:<raw-base64>`）、`ParsePublicKey`、`PublicKeyID`。
+    - `SignOperation` / `VerifyOperation` / `TicketVerifier.Consume` 改为使用 `crypto/ed25519` 私钥签名、公钥验签，签名载荷加域分离前缀 `pierops-ticket-v2\x00`，显式拒绝 `version != 2`（含旧版 v1 HMAC 票据）。
+  - `hub/web/agent/signing_key.go`、`hub/internal/server/bootstrap.go`：
+    - 新增 Hub Ed25519 私钥持久化管理，默认路径 `./data/pierops-ticket-ed25519.key`（可用 `PIEROPS_TICKET_KEY_FILE` 覆盖，存放在 SQLite 数据库之外），首次启动自动生成并原子写入 PKCS#8 PEM（权限 `0600`），启动日志仅输出公钥与 `key_id`。
+  - `hub/web/agent/operations.go`、`hub/web/platform/access.go`、`hub/web/router/router.go`：
+    - `PrepareOperation` 与 `validCurrentTicket` 改用 Hub Ed25519 密钥对，不再读取或使用 `client.Token` 签发/验签；`CanControl` 要求 `ControlPolicy.Version == 3` 且 `KeyID` 匹配当前 Hub 公钥指纹；Hub 轮换签名密钥时自动丢弃旧队列票据。
+    - 新增管理员接口 `GET /api/admin/access/signing-key` 返回当前公钥、`key_id`、`policy_version` 与 `ticket_version`。
+  - `agent/cmd/flags/flag.go`、`agent/cmd/root.go`、`agent/server/websocket.go`：
+    - 新增本机配置项 `hub_public_key` / `AGENT_HUB_PUBLIC_KEY` / `--hub-public-key`。开启任意运维能力时强制要求同时配置 `--node-uuid` 与合法的 `--hub-public-key`；`processV2Event` 仅使用本机固定公钥验签，不再使用 `flags.Token`。
+  - 测试与文档：更新 `hub/protocol/v2/ticket_test.go`、`agent/protocol/v2/ticket_test.go`、`hub/web/agent/operations_test.go`、新增 `hub/web/agent/signing_key_test.go`、更新 `agent/server/ticket_receiver_test.go`、`packaging/agent/agent.readonly.example.json`、`docs/AGENT-POLICY.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`。
+- **关键决定：**
+  - 签名私钥保存在数据库外的文件（`0600`）而不是 SQLite 配置表，确保数据库备份或 SQL 注入泄露节点 token 时，私钥仍与节点表隔离；运维也可通过 `PIEROPS_TICKET_KEY_FILE` 挂载只读外部密钥文件。
+  - 同时升级 `TicketVersion`（1 → 2）与 `ControlPolicyVersion`（2 → 3），并在 `ControlPolicy` 附带 `key_id`：既在加密层彻底拒绝旧版 v1 HMAC 票据，也让 Hub 在派发前即可识别旧版 Agent 或公钥不匹配的 Agent，避免无效派发。
+  - 节点 token 保留用于上报与 WS 连接认证，不破坏现有监控链路；未升级的旧 Agent 仍可正常上报监控。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `make protocol-check`、`make fmt-check`、`make vet`（含 Agent `GOOS=windows`）、`make check-public` 全部通过。
+  - `go -C hub test -v ./protocol/v2 ./web/agent ./web/router ./internal/server` 全部通过（覆盖 Ed25519 公钥编解码、密钥不符、v1 HMAC 伪造票据拒绝、未知版本拒绝、旧版 `policy v2` 与错误 `key_id` 拒绝、签名密钥轮换作废队列、密钥文件 `0600` 生成与重载）。
+  - `go -C agent test ./...` 全量通过（含 `TestLocalReceiverRequiresTicketBeforeFileOperation` 覆盖错误 Ed25519 密钥拒绝与用节点 token 伪造的 v1 HMAC 票据拒绝）。
+  - `go -C hub build .` 与 `go -C agent build .` 均编译通过。
+- **未完成事项与边界：** P2 尚未在两台 Debian 13 测试机上做真机端到端复验（升级 Hub 后需在 Agent 机配置 `hub_public_key` 并重启）；Linux 全量 CI 测试以推送后 GitHub Actions 结果为准。
+- **对应提交：** 本次提交；前序 `a2149e8`。

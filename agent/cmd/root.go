@@ -57,8 +57,13 @@ var RootCmd = &cobra.Command{
 			return fmt.Errorf("invalid --prefer-ip-version value %q: expected 4 or 6", flags.PreferIPVersion)
 		}
 		if flags.EnableFileRead || flags.EnableFileWrite || flags.EnableTerminal || flags.EnableExec {
-			if flags.NodeUUID == "" || len(flags.Token) < 12 {
-				return fmt.Errorf("operational capabilities require --node-uuid and a node token of at least 12 bytes")
+			if flags.NodeUUID == "" || strings.TrimSpace(flags.HubPublicKey) == "" {
+				return fmt.Errorf("operational capabilities require --node-uuid and --hub-public-key")
+			}
+		}
+		if strings.TrimSpace(flags.HubPublicKey) != "" {
+			if err := server.ConfigureHubPublicKey(flags.HubPublicKey); err != nil {
+				return fmt.Errorf("invalid --hub-public-key: %w", err)
 			}
 		}
 		if flags.EnableFileRead || flags.EnableFileWrite {
@@ -195,6 +200,7 @@ func init() {
 	RootCmd.PersistentFlags().StringVar(&flags.FileRoots, "file-roots", "", "Semicolon-separated allowed absolute directories")
 	RootCmd.PersistentFlags().StringVar(&flags.ExecutionUser, "execution-user", "", "Non-root local user for commands and terminals")
 	RootCmd.PersistentFlags().StringVar(&flags.NodeUUID, "node-uuid", "", "Hub node UUID bound to operation tickets")
+	RootCmd.PersistentFlags().StringVar(&flags.HubPublicKey, "hub-public-key", "", "Pinned Hub Ed25519 public key for operation tickets (ed25519:...)")
 	RootCmd.PersistentFlags().BoolVar(&flags.DisableWebSsh, "disable-web-ssh", false, "Disable remote control(web ssh and rce)")
 	//RootCmd.PersistentFlags().BoolVar(&flags.MemoryModeAvailable, "memory-mode-available", false, "[deprecated]Report memory as available instead of used.")
 	RootCmd.PersistentFlags().Float64VarP(&flags.Interval, "interval", "i", 3.0, "Interval in seconds")

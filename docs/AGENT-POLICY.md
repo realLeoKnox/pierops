@@ -13,6 +13,7 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
 | `enable_exec` | `AGENT_ENABLE_EXEC` | `false` |
 | `execution_user` | `AGENT_EXECUTION_USER` | 空；开启终端/命令必须指定已有非 root 用户 |
 | `node_uuid` | `AGENT_NODE_UUID` | 空；开启运维能力必须填写 Hub 中该节点的 UUID |
+| `hub_public_key` | `AGENT_HUB_PUBLIC_KEY` | 空；开启运维能力必须填写 Hub 固定的 Ed25519 公钥（`ed25519:<base64>`） |
 
 配置加载沿用现有顺序：命令行默认值/参数 → 环境变量 → JSON 配置文件。能力设置只在启动时由本机加载，变更后重启 Agent；Hub 没有远程修改本地策略的入口。Agent 和 Hub 构建统一要求 Go 1.26 或更新兼容版本（2026-11-25 起，见开发日志 017）。
 
@@ -23,6 +24,7 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
   "endpoint": "https://hub.example.invalid",
   "token": "REPLACE_ON_NODE",
   "node_uuid": "REPLACE_WITH_HUB_NODE_UUID",
+  "hub_public_key": "ed25519:REPLACE_WITH_HUB_PUBLIC_KEY",
   "disable_auto_update": true,
   "enable_file_read": true,
   "file_roots": "/srv/pierops-workspace",
@@ -54,14 +56,14 @@ Unix 节点必须指定非 root 执行用户。Agent 若以 root 启动，会在
 
 ## 短期操作票据与重连
 
-Hub 在授权后签发单次票据，绑定节点 UUID、动作、方法、请求 ID、操作者和完整参数摘要，有效期 90 秒。签名采用 HMAC-SHA256，密钥为该节点已有的私有 Agent token；不新增需要分发的密钥。票据不包含 token 或原始命令/文件内容。节点 token 持有者可以自行签发该节点票据，这一机制依赖 token 的保密性，不能防御已控制 Hub 或 Agent 的攻击者；本机能力和目录检查仍独立执行。
+Hub 在授权后签发单次票据（票据版本 `2`），绑定节点 UUID、动作、方法、请求 ID、操作者、Agent 进程会话标识和完整参数摘要，有效期 90 秒。签名采用 **Ed25519**（带域分离前缀 `pierops-ticket-v2\x00`）：Hub 在数据库之外持有 PKCS#8 PEM 私钥（默认 `./data/pierops-ticket-ed25519.key`，权限 `0600`，可通过 `PIEROPS_TICKET_KEY_FILE` 指定独立路径），Agent 在本机配置中固定对应公钥（`hub_public_key` / `AGENT_HUB_PUBLIC_KEY` / `--hub-public-key`）。节点 token 仅用于上报与连接认证，不再作为票据密钥；即使 Hub 数据库中的节点 token 泄露，攻击者也无法伪造操作票据。公钥可从 Hub 启动日志或管理员接口 `GET /api/admin/access/signing-key` 获取。
 
-- Agent 在 WS 和 POST pull 的统一接收入口验证票据；旧 Hub 的无票据运维请求被拒绝。
-- 票据缺失、节点/动作/参数不符、过期、签名错误均拒绝；同一票据只能消费一次。未过期重放记录不因容量淘汰，达到容量时拒绝新操作。
+- Agent 在 WS 和 POST pull 的统一接收入口验证 Ed25519 签名；无票据请求及旧版 v1 HMAC 票据一律拒绝。
+- 票据缺失、版本不符、节点/动作/参数不符、过期、签名错误或公钥不匹配均拒绝；同一票据只能消费一次。未过期重放记录不因容量淘汰，达到容量时拒绝新操作。
 - Agent 每次启动生成新的随机会话标识，签名票据必须匹配当前标识；重启后即使系统时钟回拨也拒绝旧票据，要求重新发起操作。这也阻止了重启后重放，但不会自动恢复旧命令/上传任务。
 - Hub 和节点应同步系统时钟。票据允许最多 5 秒的未来时间偏差；启动时间边界不额外放宽；同一进程的有效期检查只前进不回退，避免缓存清理后因时钟回拨复活旧票据。
-- Hub 只对报告 `control_policy.version=2`、匹配节点 UUID 且开启对应能力的在线 Agent 派发运维操作；旧 Agent 仍可监控。
-- 断线队列保留身份元数据于内存，发送前重新检查会话、节点授权、当前 token 和本地能力声明；撤权、签名失效或过期时移除待发操作。文件调用结束/超时/取消时移除其尚未派发的队列条目。
+- Hub 只对报告 `control_policy.version=3`、匹配节点 UUID、匹配当前 Hub 公钥指纹 `key_id` 且开启对应能力的在线 Agent 派发运维操作；旧版 M2（`version=2`）及更早 Agent 仍可监控，但运维入口拒绝派发。
+- 断线队列保留身份元数据于内存，发送前重新检查会话、节点授权、当前签名公钥和本地能力声明；撤权、Hub 轮换签名密钥或过期时移除待发操作。文件调用结束/超时/取消时移除其尚未派发的队列条目。
 - 每次新 WS 连接清除旧能力声明，收到新报告后才恢复派发，避免旧 Agent 继承先前声明。
 
 这是发起操作时的票据。已经开始的命令/文件流不因票据随后过期自动停止；运行中的终端由 M1 Hub 检查权限，断线后 Agent 沿用有限会话保留窗口。结果丢失不能据此证明操作未执行，应检查目标状态后再人工发起新操作。

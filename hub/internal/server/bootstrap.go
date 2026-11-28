@@ -9,6 +9,8 @@ import (
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/internal/config"
 	"github.com/komari-monitor/komari/utils"
+	logger "github.com/komari-monitor/komari/utils/log"
+	agent_runtime "github.com/komari-monitor/komari/web/agent"
 )
 
 // Bootstrap initializes the data directory, primary database, and settings.
@@ -21,6 +23,17 @@ func (a *App) Bootstrap() error {
 	}
 	if err := os.MkdirAll("./data/plugin-data", os.ModePerm); err != nil {
 		return fmt.Errorf("failed to create plugin storage directory: %w", err)
+	}
+
+	// PierOps: initialize Ed25519 operation ticket signing key outside SQLite.
+	pubKey, keyID, generated, err := agent_runtime.InitSigningKey("")
+	if err != nil {
+		return fmt.Errorf("failed to initialize operation ticket signing key: %w", err)
+	}
+	if generated {
+		logger.Infof("pierops", "generated Ed25519 ticket signing key (id=%s): %s", keyID, pubKey)
+	} else {
+		logger.Infof("pierops", "loaded Ed25519 ticket signing key (id=%s): %s", keyID, pubKey)
 	}
 
 	dbcore.SetVersionID(utils.CurrentVersion + "-" + utils.VersionHash)

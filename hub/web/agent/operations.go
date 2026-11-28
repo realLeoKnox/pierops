@@ -12,7 +12,7 @@ import (
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 )
 
-var ErrLocalPolicy = errors.New("Agent must report PierOps M2 support and enable the requested local capability")
+var ErrLocalPolicy = errors.New("Agent must report PierOps Ed25519 ticket support (policy v3) matching this Hub key and enable the requested local capability")
 
 type PreparedOperation struct {
 	node, method, action string
@@ -24,10 +24,14 @@ type PreparedOperation struct {
 // Agent reporting is an authenticated compatibility declaration, not a remote
 // substitute for the independent policy checks performed on the node.
 func CanControl(node, action string) bool {
+	_, _, keyID, ok := currentSigningKey()
+	if !ok {
+		return false
+	}
 	mu.RLock()
 	defer mu.RUnlock()
 	report := latestReport[node]
-	if report == nil || report.ControlPolicy == nil || report.ControlPolicy.Version != 2 || len(report.ControlPolicy.Epoch) != 32 || report.ControlPolicy.Node != node {
+	if report == nil || report.ControlPolicy == nil || report.ControlPolicy.Version != v2.ControlPolicyVersion || len(report.ControlPolicy.Epoch) != 32 || report.ControlPolicy.Node != node || report.ControlPolicy.KeyID != keyID {
 		return false
 	}
 	online := connectedClients[node] != nil
@@ -74,8 +78,12 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 	if !CanControl(node, action) {
 		return nil, ErrLocalPolicy
 	}
+	priv, _, _, ok := currentSigningKey()
+	if !ok {
+		return nil, errors.New("operation ticket signing key unavailable")
+	}
 	var client models.Client
-	err := dbcore.GetDBInstance().Select("uuid", "token").Where("uuid = ?", node).First(&client).Error
+	err := dbcore.GetDBInstance().Select("uuid").Where("uuid = ?", node).First(&client).Error
 	if err != nil {
 		return nil, errors.New("node unavailable")
 	}
@@ -89,7 +97,7 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 	if len(epoch) != 32 {
 		return nil, ErrLocalPolicy
 	}
-	signed, err := v2.SignOperation(node, epoch, access.Actor(meta), client.Token, method, params, time.Now())
+	signed, err := v2.SignOperation(node, epoch, access.Actor(meta), priv, method, params, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -127,17 +135,21 @@ func (p *PreparedOperation) CancelQueued() {
 	q.events = events
 }
 func validCurrentTicket(node, method string, params any) bool {
-	var client models.Client
-	if dbcore.GetDBInstance().Select("token").Where("uuid = ?", node).First(&client).Error != nil {
+	_, pub, keyID, ok := currentSigningKey()
+	if !ok {
 		return false
 	}
-	ticket, err := v2.VerifyOperation(node, client.Token, method, params, time.Now(), 0)
+	var client models.Client
+	if dbcore.GetDBInstance().Select("uuid").Where("uuid = ?", node).First(&client).Error != nil {
+		return false
+	}
+	ticket, err := v2.VerifyOperation(node, pub, method, params, time.Now(), 0)
 	if err != nil {
 		return false
 	}
 	mu.RLock()
 	report := latestReport[node]
-	compatible := report == nil || report.ControlPolicy == nil || report.ControlPolicy.Epoch == ticket.AgentEpoch
+	compatible := report == nil || report.ControlPolicy == nil || (report.ControlPolicy.Epoch == ticket.AgentEpoch && report.ControlPolicy.Version == v2.ControlPolicyVersion && report.ControlPolicy.KeyID == keyID)
 	mu.RUnlock()
 	return compatible
 }

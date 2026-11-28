@@ -44,3 +44,5 @@ Agent 主动通过 HTTPS/WSS 连接 Hub；Hub 不向节点发起入站连接。H
 2026-10-03 更新：`hub/internal/access` 已实现 M1 授权核心，复用在管理 REST、RPC 与终端/文件入口。结构化权限审计暂与该模块共用 `operation_audits` 表；Agent 能力、操作票据和 Docker 适配器仍待后续实现。具体行为见 [授权说明](ACCESS.md)。
 
 2026-10-03 M2 更新：本地能力由 Agent 启动配置决定；文件边界位于 `agent/internal/localpolicy`，终端/命令按指定非 root 用户执行。签名与防重放位于两端 `protocol/v2/ticket.go`，Hub 的准备/签发/队列入口位于 `hub/web/agent/operations.go`；这些是当前最小实现的实际路径。Agent 报告携带随机进程会话标识，票据绑定该标识与请求参数。旧 Agent 保留监控，运维操作要求 M2 支持。Docker 适配器与完整审计模块仍未实现。细节见 [Agent 策略](AGENT-POLICY.md)。
+
+2026-11-28 P2 更新：操作票据签名由 HMAC-SHA256 升级为 Ed25519（票据版本 `2`，控制策略版本 `3`）。Hub 在数据库之外的独立文件持有 Ed25519 私钥（`hub/web/agent/signing_key.go`，默认 `./data/pierops-ticket-ed25519.key`，可用 `PIEROPS_TICKET_KEY_FILE` 指定），通过启动日志与管理员接口 `GET /api/admin/access/signing-key` 提供公钥；Agent 通过本机配置 `hub_public_key` 固定公钥并在报告中附带公钥指纹 `key_id`。节点 token 仅用于上报鉴权，旧版 v1 HMAC 票据与 `control_policy.version=2` Agent 均拒绝执行运维操作。

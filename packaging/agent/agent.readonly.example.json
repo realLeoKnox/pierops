@@ -2,6 +2,7 @@
   "endpoint": "https://hub.example.invalid",
   "token": "REPLACE_ON_NODE",
   "node_uuid": "REPLACE_WITH_HUB_NODE_UUID",
+  "hub_public_key": "ed25519:REPLACE_WITH_HUB_PUBLIC_KEY",
   "disable_auto_update": true,
   "disable_web_ssh": false,
   "enable_file_read": true,

@@ -10,6 +10,7 @@ type Config struct {
 	FileRoots       string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
 	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
 	NodeUUID        string `json:"node_uuid" env:"AGENT_NODE_UUID"`
+	HubPublicKey    string `json:"hub_public_key" env:"AGENT_HUB_PUBLIC_KEY"`
 
 	AutoDiscoveryKey    string  `json:"auto_discovery_key" env:"AGENT_AUTO_DISCOVERY_KEY"`         // 自动发现密钥
 	DisableAutoUpdate   bool    `json:"disable_auto_update" env:"AGENT_DISABLE_AUTO_UPDATE"`       // 禁用自动更新

@@ -1,23 +1,32 @@
 package v2
 
 import (
-	"crypto/hmac"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
 
-const TicketLifetime = 90 * time.Second
-const MaxTicketLifetime = 120 * time.Second
+const (
+	TicketVersion         = 2
+	ControlPolicyVersion  = 3
+	TicketLifetime        = 90 * time.Second
+	MaxTicketLifetime     = 120 * time.Second
+	publicKeyPrefix       = "ed25519:"
+	ticketDomainSeparator = "pierops-ticket-v2\x00"
+)
 
 var ErrReplay = errors.New("operation ticket already consumed")
 
 // OperationTicket authenticates one exact operation. It contains no credentials
-// or raw command/file contents. The node's existing private token is the HMAC key.
+// or raw command/file contents. Hub signs tickets with its Ed25519 private key
+// and Agent verifies them against its locally pinned Hub public key.
 type OperationTicket struct {
 	AgentEpoch string `json:"agent_epoch"`
 	Version    int    `json:"version"`
@@ -37,7 +46,47 @@ type ControlPolicy struct {
 	Epoch        string   `json:"epoch"`
 	Version      int      `json:"version"`
 	Node         string   `json:"node"`
+	KeyID        string   `json:"key_id,omitempty"`
 	Capabilities []string `json:"capabilities"`
+}
+
+func FormatPublicKey(pub ed25519.PublicKey) (string, error) {
+	if len(pub) != ed25519.PublicKeySize {
+		return "", errors.New("invalid Ed25519 public key length")
+	}
+	return publicKeyPrefix + base64.RawStdEncoding.EncodeToString(pub), nil
+}
+
+func ParsePublicKey(encoded string) (ed25519.PublicKey, error) {
+	trimmed := strings.TrimSpace(encoded)
+	if !strings.HasPrefix(trimmed, publicKeyPrefix) {
+		return nil, errors.New("hub public key must start with ed25519:")
+	}
+	body := strings.TrimPrefix(trimmed, publicKeyPrefix)
+	if body == "" {
+		return nil, errors.New("empty Ed25519 public key")
+	}
+	var (
+		raw []byte
+		err error
+	)
+	if strings.ContainsRune(body, '=') {
+		raw, err = base64.StdEncoding.DecodeString(body)
+	} else {
+		raw, err = base64.RawStdEncoding.DecodeString(body)
+	}
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid Ed25519 public key encoding")
+	}
+	return ed25519.PublicKey(raw), nil
+}
+
+func PublicKeyID(pub ed25519.PublicKey) string {
+	if len(pub) != ed25519.PublicKeySize {
+		return ""
+	}
+	sum := sha256.Sum256(pub)
+	return hex.EncodeToString(sum[:8])
 }
 
 func FileAction(op string) string {
@@ -49,6 +98,7 @@ func FileAction(op string) string {
 	}
 	return ""
 }
+
 func IsControlledMethod(method string) bool {
 	return method == MethodAgentExec || method == MethodAgentTerminal || method == MethodAgentFile
 }
@@ -101,16 +151,31 @@ func operationBody(method string, params any) (body any, ticket *OperationTicket
 	}
 	return
 }
-func signTicket(t OperationTicket, key string) (string, error) {
+
+func ticketSigningPayload(t OperationTicket) ([]byte, error) {
 	t.Signature = ""
 	raw, e := json.Marshal(t)
 	if e != nil {
+		return nil, e
+	}
+	payload := make([]byte, 0, len(ticketDomainSeparator)+len(raw))
+	payload = append(payload, ticketDomainSeparator...)
+	payload = append(payload, raw...)
+	return payload, nil
+}
+
+func signTicket(t OperationTicket, privateKey ed25519.PrivateKey) (string, error) {
+	if len(privateKey) != ed25519.PrivateKeySize {
+		return "", errors.New("invalid Ed25519 private key")
+	}
+	payload, e := ticketSigningPayload(t)
+	if e != nil {
 		return "", e
 	}
-	h := hmac.New(sha256.New, []byte(key))
-	h.Write(raw)
-	return hex.EncodeToString(h.Sum(nil)), nil
+	sig := ed25519.Sign(privateKey, payload)
+	return hex.EncodeToString(sig), nil
 }
+
 func digestBody(body any) (string, error) {
 	raw, e := json.Marshal(body)
 	if e != nil {
@@ -119,13 +184,14 @@ func digestBody(body any) (string, error) {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
 }
-func SignOperation(node, epoch, actor, key, method string, params any, now time.Time) (any, error) {
+
+func SignOperation(node, epoch, actor string, privateKey ed25519.PrivateKey, method string, params any, now time.Time) (any, error) {
 	body, _, action, id, e := operationBody(method, params)
 	if e != nil {
 		return nil, e
 	}
-	if node == "" || len(epoch) != 32 || actor == "" || len(key) < 12 {
-		return nil, errors.New("operation ticket identity or key unavailable")
+	if node == "" || len(epoch) != 32 || actor == "" || len(privateKey) != ed25519.PrivateKeySize {
+		return nil, errors.New("operation ticket identity or signing key unavailable")
 	}
 	if p, ok := body.(FileOperation); ok && p.UUID != node {
 		return nil, errors.New("file target differs from ticket node")
@@ -138,8 +204,20 @@ func SignOperation(node, epoch, actor, key, method string, params any, now time.
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return nil, e
 	}
-	t := &OperationTicket{AgentEpoch: epoch, Version: 1, Node: node, Method: method, Action: action, RequestID: id, Actor: actor, Digest: digest, Nonce: hex.EncodeToString(nonce[:]), IssuedAt: now.UnixMilli(), ExpiresAt: now.Add(TicketLifetime).UnixMilli()}
-	t.Signature, e = signTicket(*t, key)
+	t := &OperationTicket{
+		AgentEpoch: epoch,
+		Version:    TicketVersion,
+		Node:       node,
+		Method:     method,
+		Action:     action,
+		RequestID:  id,
+		Actor:      actor,
+		Digest:     digest,
+		Nonce:      hex.EncodeToString(nonce[:]),
+		IssuedAt:   now.UnixMilli(),
+		ExpiresAt:  now.Add(TicketLifetime).UnixMilli(),
+	}
+	t.Signature, e = signTicket(*t, privateKey)
 	if e != nil {
 		return nil, e
 	}
@@ -156,6 +234,7 @@ func SignOperation(node, epoch, actor, key, method string, params any, now time.
 	}
 	return nil, errors.New("unknown operation body")
 }
+
 func TicketFromOperation(method string, params any) (*OperationTicket, error) {
 	_, t, _, _, e := operationBody(method, params)
 	if e != nil {
@@ -166,12 +245,16 @@ func TicketFromOperation(method string, params any) (*OperationTicket, error) {
 	}
 	return t, nil
 }
-func VerifyOperation(node, key, method string, params any, now time.Time, minIssued int64) (*OperationTicket, error) {
+
+func VerifyOperation(node string, publicKey ed25519.PublicKey, method string, params any, now time.Time, minIssued int64) (*OperationTicket, error) {
 	body, t, action, id, e := operationBody(method, params)
 	if e != nil {
 		return nil, e
 	}
-	if t == nil || len(t.AgentEpoch) != 32 || t.Version != 1 || t.Node != node || t.Method != method || t.Action != action || t.RequestID != id || t.Actor == "" || len(t.Nonce) != 32 || len(key) < 12 {
+	if len(publicKey) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid operation ticket verification key")
+	}
+	if t == nil || len(t.AgentEpoch) != 32 || t.Version != TicketVersion || t.Node != node || t.Method != method || t.Action != action || t.RequestID != id || t.Actor == "" || len(t.Nonce) != 32 {
 		return nil, errors.New("invalid operation ticket")
 	}
 	if p, ok := body.(FileOperation); ok && p.UUID != node {
@@ -184,8 +267,12 @@ func VerifyOperation(node, key, method string, params any, now time.Time, minIss
 	if e != nil || digest != t.Digest {
 		return nil, errors.New("operation payload does not match ticket")
 	}
-	signature, e := signTicket(*t, key)
-	if e != nil || !hmac.Equal([]byte(signature), []byte(t.Signature)) {
+	sig, e := hex.DecodeString(t.Signature)
+	if e != nil || len(sig) != ed25519.SignatureSize {
+		return nil, errors.New("invalid operation ticket signature")
+	}
+	payload, e := ticketSigningPayload(*t)
+	if e != nil || !ed25519.Verify(publicKey, payload, sig) {
 		return nil, errors.New("invalid operation ticket signature")
 	}
 	return t, nil
@@ -210,8 +297,10 @@ func NewTicketVerifier(start time.Time) *TicketVerifier {
 	}
 	return &TicketVerifier{epoch: hex.EncodeToString(random[:]), seen: make(map[string]int64), startedAt: start.UnixMilli(), lastNow: start.UnixMilli()}
 }
+
 func (v *TicketVerifier) Epoch() string { return v.epoch }
-func (v *TicketVerifier) Consume(node, key, method string, params any, now time.Time) error {
+
+func (v *TicketVerifier) Consume(node string, publicKey ed25519.PublicKey, method string, params any, now time.Time) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	// Expired entries must not become reusable if the wall clock later rewinds.
@@ -221,7 +310,7 @@ func (v *TicketVerifier) Consume(node, key, method string, params any, now time.
 	} else {
 		v.lastNow = now.UnixMilli()
 	}
-	t, e := VerifyOperation(node, key, method, params, now, v.startedAt)
+	t, e := VerifyOperation(node, publicKey, method, params, now, v.startedAt)
 	if e != nil {
 		return e
 	}
