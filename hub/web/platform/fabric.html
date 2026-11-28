@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>PierOps · Fabric 只读发现</title>
+  <title>PierOps · Fabric 网络发现与星型编排</title>
   <style>
     :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; }
     * { box-sizing: border-box; }
@@ -11,7 +11,8 @@
     header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--card); }
     header h1 { margin:0; font-size:16px; }
     nav, .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-    nav a, button, select { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
+    nav a, button, select, input { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
+    pre { margin:8px 0 0; background:#090c10; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
     button { cursor:pointer; }
     button:hover, nav a:hover { border-color:var(--accent); }
     nav a.active { border-color:var(--accent); color:var(--accent); }
@@ -41,8 +42,8 @@
 <body>
   <header>
     <div class="row">
-      <h1>PierOps · Fabric 只读发现</h1>
-      <span class="pill info">P7 只读 · 不接管接口 · 永不传输私钥/PSK</span>
+      <h1>PierOps · Fabric 网络发现与星型编排</h1>
+      <span class="pill info">P7 只读发现 · P8/P9 星型编排（私钥永不上 Hub）</span>
       <span id="roleBadge" class="pill">加载中...</span>
     </div>
     <nav>
@@ -63,7 +64,7 @@
       <div class="stat"><div class="k">Agent 在线</div><div id="kOnline" class="v" style="color:var(--ok)">-</div></div>
       <div class="stat"><div class="k">已观测 WG 接口</div><div id="kIfaces" class="v" style="color:var(--accent)">-</div></div>
       <div class="stat"><div class="k">已观测 Peer</div><div id="kPeers" class="v">-</div></div>
-      <div class="stat"><div class="k">计划状态（Desired）</div><div class="v" style="font-size:14px;color:var(--muted)">未配置（P7 只读）</div></div>
+      <div class="stat"><div class="k">受管星型网络</div><div id="kNets" class="v" style="font-size:16px;color:var(--accent)">-</div></div>
     </section>
 
     <section class="card">
@@ -101,8 +102,63 @@
       <div id="detailNote" class="note muted" hidden></div>
       <div id="ifaceList"></div>
       <p class="muted" style="font-size:12px;margin:12px 0 0">
-        说明：Agent 在线状态与 WireGuard 握手新鲜度分别展示；WireGuard 为按需无状态隧道，长期无握手或空闲 Peer 并不代表链路故障。本页不包含任何网络写入或接口修改操作。
+        说明：Agent 在线状态与 WireGuard 握手新鲜度分别展示；WireGuard 为按需无状态隧道，长期无握手或空闲 Peer 并不代表链路故障。
       </p>
+    </section>
+
+    <section class="card" id="orchCard" hidden>
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <strong>星型组网编排（P8/P9 · IPAM / 本地密钥 / 计划预览 / 分阶段提交与自动回滚）</strong>
+        <button id="reloadNetsBtn" type="button">刷新网络</button>
+      </div>
+      <div id="orchMsg" class="note muted" hidden style="margin-bottom:10px"></div>
+
+      <div class="row" style="margin-bottom:12px">
+        <input id="newNetName" placeholder="网络名（如 hk-sg-star）">
+        <input id="newNetCidr" placeholder="私网 CIDR（如 10.66.0.0/24）" value="10.66.0.0/24">
+        <input id="newNetIface" placeholder="接口（pf0）" value="pf0" style="width:96px">
+        <input id="newNetTable" placeholder="路由表（51820）" value="51820" style="width:110px">
+        <button id="createNetBtn" type="button">创建星型网络</button>
+      </div>
+
+      <div class="row" style="margin-bottom:10px">
+        <select id="netSelect" aria-label="选择星型网络"></select>
+        <select id="allocNodeSelect" aria-label="选择加入节点"></select>
+        <input id="allocPrefIp" placeholder="可选指定 IP（留空自动分配）" style="width:180px">
+        <button id="allocBtn" type="button">分配 IP 加入网络</button>
+        <button id="previewPlanBtn" type="button">生成星型计划预览</button>
+      </div>
+
+      <div style="overflow-x:auto;margin-bottom:12px">
+        <table>
+          <thead><tr><th>成员节点</th><th>分配 IP</th><th>角色</th><th>公网端点 / 端口</th><th>本地公钥（仅公钥）</th><th>操作</th></tr></thead>
+          <tbody id="memberRows"></tbody>
+        </table>
+      </div>
+
+      <div id="planBox" class="iface-card" hidden>
+        <div class="row" style="justify-content:space-between">
+          <strong id="planTitle">计划预览</strong>
+          <span id="planReadyBadge" class="pill">-</span>
+        </div>
+        <div id="planMeta" class="mono muted" style="margin-top:6px"></div>
+        <div id="planErrors" class="err" style="margin-top:6px"></div>
+        <pre id="planJson"></pre>
+        <div class="row" style="margin-top:10px">
+          <input id="confirmDigestInput" placeholder="粘贴完整 plan_digest 二次确认执行" style="min-width:320px">
+          <button id="applyPlanBtn" type="button">执行分阶段星型组网（Stage → Apply → Commit）</button>
+        </div>
+      </div>
+
+      <div id="runsBox" style="margin-top:12px" hidden>
+        <strong style="font-size:13px">近期编排执行记录（含提交 / 部分提交 / 已回滚状态）</strong>
+        <div style="overflow-x:auto;margin-top:6px">
+          <table>
+            <thead><tr><th>Plan ID</th><th>版本</th><th>状态</th><th>摘要</th><th>时间</th></tr></thead>
+            <tbody id="runRows"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
   <script src="/api/admin/fabric/ui.js"></script>

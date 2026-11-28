@@ -123,6 +123,39 @@ func TestPolicyRejectsUnsafeInterfacesRoutesAndTables(t *testing.T) {
 	if err := p.ValidateSpec(badTable); err == nil {
 		t.Fatal("main routing table 254 should be rejected")
 	}
+
+	// Valid peer inside allowed_cidrs succeeds.
+	validPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	withPeer := valid
+	withPeer.Peers = []PeerSpec{{
+		PublicKey:              validPub,
+		Endpoint:               "203.0.113.1:51820",
+		AllowedIPs:             []string{"10.66.0.2/32"},
+		PersistentKeepaliveSec: 25,
+	}}
+	if err := p.ValidateSpec(withPeer); err != nil {
+		t.Fatalf("expected valid peer accepted, got %v", err)
+	}
+
+	// Reject peer with 0.0.0.0/0 or out-of-range allowed_ips or duplicate key.
+	badPeerDefault := valid
+	badPeerDefault.Peers = []PeerSpec{{PublicKey: validPub, AllowedIPs: []string{"0.0.0.0/0"}}}
+	if err := p.ValidateSpec(badPeerDefault); err == nil {
+		t.Fatal("peer with 0.0.0.0/0 allowed_ips should be rejected")
+	}
+	badPeerOut := valid
+	badPeerOut.Peers = []PeerSpec{{PublicKey: validPub, AllowedIPs: []string{"10.99.0.2/32"}}}
+	if err := p.ValidateSpec(badPeerOut); err == nil {
+		t.Fatal("peer with out-of-range allowed_ips should be rejected")
+	}
+	dupPeer := valid
+	dupPeer.Peers = []PeerSpec{
+		{PublicKey: validPub, AllowedIPs: []string{"10.66.0.2/32"}},
+		{PublicKey: validPub, AllowedIPs: []string{"10.66.0.3/32"}},
+	}
+	if err := p.ValidateSpec(dupPeer); err == nil {
+		t.Fatal("duplicate peer public keys should be rejected")
+	}
 }
 
 func TestLocalKeygenPermissionsAndNoPrivateKeyLeak(t *testing.T) {

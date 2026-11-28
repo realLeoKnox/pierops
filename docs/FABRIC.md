@@ -87,3 +87,27 @@ P8 建立隔离执行与地址基础，默认关闭写能力（`enable_network_w
   - `apply` 前先落盘 `<state_dir>/state/<iface>.json`（`pending_confirm` + `deadline_unix` + 上一 `committed` 快照）；
   - 执行顺序强制**先布置独立 nftables 表 `inet pierops_fabric`（仅针对受管 `pf*` 接口默认丢弃转发，绝不清空宿主防火墙）**，再配置 WireGuard 接口与专用路由表；
   - 未在期限内收到签名 `commit`，或 helper 崩溃/重启后超过期限，启动恢复与后台 watchdog 自动回滚至上一 `committed` 状态（或清理未提交接口）；若回滚本身失败，则进入 `quarantined` 人工介入状态，禁止无界重试。
+
+---
+
+## 6. P9 — Fabric Orchestration（声明式 IPv4 星型自动组网）
+
+P9 在 P8 基础上交付声明式 IPv4 星型（`hub-spoke`）自动组网、双向 Peer 编译、计划预览与分阶段协调：
+
+### 6.1 星型拓扑规划器（`hub/internal/fabric/planner.go`）
+
+- 每个星型网络指定 1 个核心节点（`role=hub`，必须配置公网可达端点 `host:port`）与若干边缘节点（`role=spoke`）。
+- 双向 Peer 编译规则：
+  - **核心节点（`hub`）**：每个 `spoke` Peer 仅授予 `<spoke_ip>/32` 的 `AllowedIPs`，不自动开启未授权子网转发。
+  - **边缘节点（`spoke`）**：指向核心节点公钥与公网端点，`AllowedIPs` 为网络私有 CIDR，默认开启 `persistent_keepalive_sec=25`。
+- 规范化计划预览（`GET /api/admin/fabric/networks/:id/plan`）：检测缺失核心节点、缺失公网端点、缺失公钥、重复公钥等阻塞项，生成确定性 SHA-256 `plan_digest`（相同状态重复预览摘要一致，保证幂等）。
+
+### 6.2 分阶段协调与补偿（`hub/web/fabric/orchestrator.go`）
+
+- **执行入口**：`POST /api/admin/fabric/networks/:id/apply`，要求同时提交 `base_revision` 与匹配的 `confirm_digest`（二次确认）。
+- **权限预检**：派发前对**全部受影响节点**预检 `network.interface.write` 与 `network.peer.write`，任一节点无权即整体拒绝。
+- **三阶段执行**：
+  1. `Stage`：对所有目标节点做本地白名单与版本预检，任一节点失败即中止、零写入副作用。
+  2. `Apply`：先核心节点后边缘节点；`pierops-net-helper` 幂等同步 `Peers`（清理已移除旧 Peer 并更新目标 Peer）。若任一节点失败，协调器逆序对所有已 apply 节点发送签名 `rollback` 补偿。
+  3. `Commit`：全部 apply 成功后逐节点提交并通过乐观 CAS 递增 `network.revision`；若部分节点 commit 失败或超时，明确持久化为 `partial_committed` 与节点级 `unknown` / `failed` 状态，绝不以超时断言未执行。
+- **执行记录与界面**：`GET /api/admin/fabric/networks/:id/runs`、`GET /api/admin/fabric/runs/:plan_id` 及 `/api/admin/fabric/ui` 提供完整的星型网络管理、成员配置、本机公钥生成、计划预览、摘要二次确认执行与历史执行状态展示。

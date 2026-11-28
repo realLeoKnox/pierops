@@ -29,6 +29,7 @@ const (
 	DockerWrite           = "docker.write"
 	NetworkRead           = "network.read"
 	NetworkInterfaceWrite = "network.interface.write"
+	NetworkPeerWrite      = "network.peer.write"
 	NodeList              = "node.list"
 	Self                  = "access.self"
 )
@@ -94,7 +95,7 @@ func Grantable(role, action string) bool {
 	switch action {
 	case NodeRead, FileRead, CommandRead, DockerRead, NetworkRead:
 		return role == Operator || role == Viewer
-	case Terminal, FileWrite, CommandExec, DockerWrite, NetworkInterfaceWrite:
+	case Terminal, FileWrite, CommandExec, DockerWrite, NetworkInterfaceWrite, NetworkPeerWrite:
 		return role == Operator
 	default:
 		return false

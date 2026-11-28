@@ -38,3 +38,9 @@
 | 误改现有 WireGuard（如 `wg0`）、默认路由或清空宿主防火墙 | 强制接口白名单 `pf0..pf99`、专用路由表 `51800..51899`、仅允许本机 `allowed_cidrs` 内私网路由、拒绝 `0.0.0.0/0`、仅操作独立 `inet pierops_fabric` 表 | 具备 `CAP_NET_ADMIN` 的进程在内核层面并不受单一接口隔离，依赖 helper 无通用命令/脚本入口与代码审查 |
 | WireGuard 私钥泄露 | 纯 Go `crypto/ecdh.X25519()` 本地生成，`0600` 原子写入 `<state_dir>/keys/`，结构体与 API 永不包含私钥字段 | 本机 root / 备份介质仍须由节点管理员妥善保护 |
 | 变更中途断线、确认超时或 helper 崩溃导致网络自锁 | 变更前先落盘 `pending_confirm` 与截止时间；先装最小拒绝防火墙再配接口；超时/重启自动回滚至上一 `committed` 状态；回滚失败进入 `quarantined` 拒绝无界重试 | P8 尚未包含跨多节点编排与完整细粒度 ACL（分别在 P9 / P10 补齐），P10 完成前不得宣称通用生产级网络写能力 |
+
+### P9 星型编排补充边界
+
+- **Peer `AllowedIPs` 强校验**：`pierops-net-helper` 独立校验每个 Peer 的 32 字节 Base64 公钥、去重、`persistent_keepalive_sec`（`0..300`）、端点格式，以及所有 `AllowedIPs` 必须严格落在本机 `allowed_cidrs` 私网范围内（拒绝 `0.0.0.0/0` 与未授权子网通告）。
+- **多节点全量授权预检与并发互斥**：`HandleApplyPlan` 在触碰任何节点前校验全部目标节点的 `network.interface.write` + `network.peer.write` 权限，结合 `base_revision` + `confirm_digest` CAS 与 Hub 级互斥锁防止并发过期计划覆盖。
+- **P10 前的生产边界声明**：当前 `inet pierops_fabric` 保持受管接口转发默认拒绝，尚未交付完整跨节点端口/协议细粒度 ACL 与密钥轮换（将在 P10 补齐），因此 P9 仅面向隔离测试环境与明确允许的受控验证，P10 完成前不宣称通用生产级网络写能力。

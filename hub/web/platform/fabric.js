@@ -5,6 +5,10 @@ const byId = id => document.getElementById(id);
 let summaryNodes = [];
 let observations = new Map(); // uuid -> { state: 'unknown'|'loading'|'ok'|'error', data?, error? }
 let selectedUUID = '';
+let fabricNetworks = [];
+let selectedNetID = 0;
+let lastPreviewPlan = null;
+let isOwnerAccount = false;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -29,6 +33,22 @@ async function apiGet(path) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.status === 'error') {
     throw new Error(body.message || body.error || ('HTTP ' + res.status));
+  }
+  return body.status === 'success' ? body.data : body;
+}
+
+async function apiSend(path, method, payload) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.status === 'error') {
+    const err = new Error(body.message || body.error || ('HTTP ' + res.status));
+    err.data = body.data;
+    throw err;
   }
   return body.status === 'success' ? body.data : body;
 }
@@ -323,17 +343,210 @@ async function probeAllReadyNodes() {
   await Promise.all(targets.map(n => probeNode(n.uuid)));
 }
 
+function setOrchMsg(msg, isErr) {
+  const box = byId('orchMsg');
+  if (!msg) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.className = isErr ? 'note err' : 'note muted';
+  box.textContent = msg;
+}
+
+function nodeLabel(uuid) {
+  const found = summaryNodes.find(n => n.uuid === uuid);
+  return found ? `${found.name || uuid} (${uuid.slice(0, 8)})` : uuid;
+}
+
+async function loadNetworks() {
+  if (!isOwnerAccount) return;
+  try {
+    fabricNetworks = await apiGet('/api/admin/fabric/networks') || [];
+    byId('kNets').textContent = fabricNetworks.length ? `${fabricNetworks.length} 个网络` : '0（未创建）';
+    const sel = byId('netSelect');
+    sel.replaceChildren();
+    if (!fabricNetworks.length) {
+      sel.appendChild(el('option', '暂无网络，请先创建', ''));
+      selectedNetID = 0;
+      byId('memberRows').replaceChildren();
+      byId('planBox').hidden = true;
+      byId('runsBox').hidden = true;
+      return;
+    }
+    for (const net of fabricNetworks) {
+      const opt = el('option', `${net.name} · ${net.cidr} · ${net.interface_name} · rev ${net.revision}`, '');
+      opt.value = String(net.id);
+      sel.appendChild(opt);
+    }
+    if (!selectedNetID || !fabricNetworks.some(n => n.id === selectedNetID)) {
+      selectedNetID = fabricNetworks[0].id;
+    }
+    sel.value = String(selectedNetID);
+    await loadSelectedNetworkDetails();
+  } catch (e) {
+    setOrchMsg('加载星型网络失败：' + e.message, true);
+  }
+}
+
+async function loadSelectedNetworkDetails() {
+  if (!selectedNetID) return;
+  const net = fabricNetworks.find(n => n.id === selectedNetID);
+  try {
+    const [allocs, runs] = await Promise.all([
+      apiGet(`/api/admin/fabric/networks/${selectedNetID}/allocations`),
+      apiGet(`/api/admin/fabric/networks/${selectedNetID}/runs`),
+    ]);
+    const tbody = byId('memberRows');
+    tbody.replaceChildren();
+    if (!allocs || !allocs.length) {
+      const tr = document.createElement('tr');
+      const td = el('td', '该网络暂无成员节点，请先在上方分配 IP。', 'muted');
+      td.colSpan = 6;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    } else {
+      for (const m of allocs) {
+        const tr = document.createElement('tr');
+        tr.appendChild(el('td', nodeLabel(m.node_uuid)));
+        tr.appendChild(el('td', m.address, 'mono'));
+
+        const tdRole = document.createElement('td');
+        const roleSel = document.createElement('select');
+        ['spoke', 'hub'].forEach(r => {
+          const o = el('option', r, '');
+          o.value = r;
+          roleSel.appendChild(o);
+        });
+        roleSel.value = m.role || 'spoke';
+        tdRole.appendChild(roleSel);
+        tr.appendChild(tdRole);
+
+        const tdEp = document.createElement('td');
+        const epInput = document.createElement('input');
+        epInput.value = m.endpoint || '';
+        epInput.placeholder = 'hub 必填 host:51820';
+        epInput.style.width = '160px';
+        const portInput = document.createElement('input');
+        portInput.value = String(m.listen_port || 51820);
+        portInput.style.width = '74px';
+        portInput.style.marginLeft = '6px';
+        tdEp.appendChild(epInput);
+        tdEp.appendChild(portInput);
+        tr.appendChild(tdEp);
+
+        tr.appendChild(el('td', m.public_key ? m.public_key.slice(0, 20) + '…' : '未生成（需 keygen）', m.public_key ? 'mono' : 'muted'));
+
+        const tdAct = document.createElement('td');
+        const saveBtn = el('button', '保存角色/端点', '');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', async () => {
+          try {
+            await apiSend(`/api/admin/fabric/networks/${selectedNetID}/members/${encodeURIComponent(m.node_uuid)}`, 'PUT', {
+              role: roleSel.value,
+              endpoint: epInput.value.trim(),
+              listen_port: Number(portInput.value || 51820),
+            });
+            setOrchMsg(`已更新成员 ${nodeLabel(m.node_uuid)} 配置。`, false);
+            await loadNetworks();
+          } catch (err) {
+            setOrchMsg('更新成员失败：' + err.message, true);
+          }
+        });
+        const kgBtn = el('button', '本机生成公钥', '');
+        kgBtn.type = 'button';
+        kgBtn.style.marginLeft = '6px';
+        kgBtn.addEventListener('click', async () => {
+          try {
+            setOrchMsg(`正在请求 ${nodeLabel(m.node_uuid)} 的 pierops-net-helper 本地生成 X25519 密钥...`, false);
+            const info = await apiSend(`/api/admin/fabric/nodes/${encodeURIComponent(m.node_uuid)}/keygen`, 'POST', {
+              interface: net ? net.interface_name : 'pf0',
+              network_id: selectedNetID,
+            });
+            setOrchMsg(`节点公钥就绪（KeyID=${info.key_id}，私钥仅留存节点本机 0600）。`, false);
+            await loadSelectedNetworkDetails();
+          } catch (err) {
+            setOrchMsg('生成公钥失败：' + err.message, true);
+          }
+        });
+        tdAct.appendChild(saveBtn);
+        tdAct.appendChild(kgBtn);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      }
+    }
+
+    const runsBox = byId('runsBox');
+    const runRows = byId('runRows');
+    runRows.replaceChildren();
+    if (Array.isArray(runs) && runs.length) {
+      runsBox.hidden = false;
+      for (const r of runs) {
+        const tr = document.createElement('tr');
+        tr.appendChild(el('td', r.plan_id, 'mono'));
+        tr.appendChild(el('td', `rev ${r.base_revision} → ${r.target_revision}`, 'mono'));
+        const cls = r.status === 'committed' ? 'pill ok' : (r.status === 'rolled_back' || r.status === 'partial_committed' ? 'pill warn' : 'pill off');
+        const tdSt = document.createElement('td');
+        tdSt.appendChild(el('span', r.status, cls));
+        tr.appendChild(tdSt);
+        tr.appendChild(el('td', r.summary || '-', 'muted'));
+        tr.appendChild(el('td', fmtTime(r.updated_at), 'muted'));
+        runRows.appendChild(tr);
+      }
+    } else {
+      runsBox.hidden = true;
+    }
+  } catch (e) {
+    setOrchMsg('加载网络成员失败：' + e.message, true);
+  }
+}
+
+async function previewCurrentPlan() {
+  if (!selectedNetID) return;
+  setOrchMsg('', false);
+  try {
+    const plan = await apiGet(`/api/admin/fabric/networks/${selectedNetID}/plan`);
+    lastPreviewPlan = plan;
+    byId('planBox').hidden = false;
+    byId('planTitle').textContent = `星型计划预览 · ${plan.network_name} (${plan.plan_id})`;
+    const badge = byId('planReadyBadge');
+    badge.textContent = plan.ready ? '可执行（Ready）' : '存在阻塞项（Not Ready）';
+    badge.className = plan.ready ? 'pill ok' : 'pill warn';
+    byId('planMeta').textContent = `base_revision=${plan.base_revision} → target_revision=${plan.target_revision} · plan_digest=${plan.plan_digest}`;
+    byId('planErrors').textContent = Array.isArray(plan.errors) && plan.errors.length ? ('阻塞项：' + plan.errors.join('；')) : '';
+    byId('planJson').textContent = JSON.stringify(plan, null, 2);
+    byId('applyPlanBtn').disabled = !plan.ready;
+    byId('confirmDigestInput').value = '';
+  } catch (e) {
+    setOrchMsg('生成计划预览失败：' + e.message, true);
+  }
+}
+
 async function loadInitial() {
   setStatus('', false);
   try {
     const data = await apiGet('/api/admin/dashboard/summary');
     const role = data.role || 'unknown';
     byId('roleBadge').textContent = '角色：' + role;
-    const isOwner = role === 'owner';
-    byId('navAccess').hidden = !isOwner;
-    byId('navAudit').hidden = !isOwner;
+    isOwnerAccount = role === 'owner';
+    byId('navAccess').hidden = !isOwnerAccount;
+    byId('navAudit').hidden = !isOwnerAccount;
+    byId('orchCard').hidden = !isOwnerAccount;
+    if (!isOwnerAccount) {
+      byId('kNets').textContent = '仅 owner 可编排';
+    }
 
     summaryNodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const allocSel = byId('allocNodeSelect');
+    if (allocSel) {
+      allocSel.replaceChildren();
+      for (const n of summaryNodes) {
+        const opt = el('option', `${n.name || n.uuid} (${n.uuid.slice(0, 8)})`, '');
+        opt.value = n.uuid;
+        allocSel.appendChild(opt);
+      }
+    }
+
     const params = new URLSearchParams(location.search);
     const preferred = params.get('node') || '';
     if (preferred && summaryNodes.some(n => n.uuid === preferred)) {
@@ -343,7 +556,7 @@ async function loadInitial() {
     }
     renderTable();
     renderDetail();
-    await probeAllReadyNodes();
+    await Promise.all([probeAllReadyNodes(), loadNetworks()]);
   } catch (e) {
     setStatus('加载节点列表失败：' + e.message, true);
   }
@@ -352,6 +565,64 @@ async function loadInitial() {
 byId('refreshAllBtn').addEventListener('click', () => loadInitial());
 byId('refreshOneBtn').addEventListener('click', () => {
   if (selectedUUID) probeNode(selectedUUID);
+});
+byId('reloadNetsBtn').addEventListener('click', () => loadNetworks());
+byId('netSelect').addEventListener('change', ev => {
+  selectedNetID = Number(ev.target.value || 0);
+  byId('planBox').hidden = true;
+  loadSelectedNetworkDetails();
+});
+byId('createNetBtn').addEventListener('click', async () => {
+  try {
+    const created = await apiSend('/api/admin/fabric/networks', 'POST', {
+      name: byId('newNetName').value.trim(),
+      cidr: byId('newNetCidr').value.trim(),
+      interface_name: byId('newNetIface').value.trim(),
+      route_table: Number(byId('newNetTable').value || 51820),
+    });
+    selectedNetID = created.id;
+    setOrchMsg(`已创建星型网络 ${created.name} (${created.cidr})。`, false);
+    await loadNetworks();
+  } catch (e) {
+    setOrchMsg('创建网络失败：' + e.message, true);
+  }
+});
+byId('allocBtn').addEventListener('click', async () => {
+  if (!selectedNetID) return;
+  const uuid = byId('allocNodeSelect').value;
+  if (!uuid) return;
+  try {
+    const alloc = await apiSend(`/api/admin/fabric/networks/${selectedNetID}/allocate`, 'POST', {
+      node_uuid: uuid,
+      preferred_ip: byId('allocPrefIp').value.trim(),
+    });
+    setOrchMsg(`已为 ${nodeLabel(uuid)} 分配 IP：${alloc.address}。`, false);
+    byId('allocPrefIp').value = '';
+    await loadNetworks();
+  } catch (e) {
+    setOrchMsg('分配 IP 失败：' + e.message, true);
+  }
+});
+byId('previewPlanBtn').addEventListener('click', () => previewCurrentPlan());
+byId('applyPlanBtn').addEventListener('click', async () => {
+  if (!selectedNetID || !lastPreviewPlan || !lastPreviewPlan.ready) return;
+  const confirmDigest = byId('confirmDigestInput').value.trim();
+  if (confirmDigest !== lastPreviewPlan.plan_digest) {
+    setOrchMsg('请粘贴完整的 plan_digest 以二次确认执行。', true);
+    return;
+  }
+  try {
+    setOrchMsg('正在执行分阶段星型组网（Stage → Apply → Commit）...', false);
+    const detail = await apiSend(`/api/admin/fabric/networks/${selectedNetID}/apply`, 'POST', {
+      base_revision: lastPreviewPlan.base_revision,
+      confirm_digest: confirmDigest,
+    });
+    setOrchMsg(`编排完成：${detail.run.status}（${detail.run.summary || ''}）`, false);
+    await loadNetworks();
+  } catch (e) {
+    setOrchMsg('编排未完全成功：' + e.message, true);
+    await loadNetworks();
+  }
 });
 
 loadInitial();

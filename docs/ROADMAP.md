@@ -4,7 +4,7 @@
 
 2026-10-03 执行调整：用户暂缓真实 VPS 验收，继续开发 M1。M0 本地运行与公开源码发布已完成；后续开发不等待用户上线测试，仍执行变更所需的本地构建与授权回归。
 
-当前进度：P0–P6 全部实现并完成两台公网 Debian 13 实机验收；P7（Fabric Discovery / WireGuard 只读发现）与 P8（Fabric Foundation / 独立 `net-helper`、IPAM、本地 X25519 密钥生成与事务回滚）已完成本地实现与测试，待 Debian 13 实机/隔离验收及进入 P9 星型自动组网。详见 [Fabric 文档](FABRIC.md)、[Fabric 安全模型](FABRIC-SECURITY.md) 与 [Fabric 开发规划](FABRIC-ROADMAP.md)。
+当前进度：P0–P6 全部实现并完成两台公网 Debian 13 实机验收；P7（Fabric Discovery）、P8（Fabric Foundation：`net-helper` / IPAM / 本地回滚）与 P9（Fabric Orchestration：声明式 IPv4 星型自动组网、双向 Peer 编排、计划预览与分阶段协调）均已完成本地实现与测试，待 Debian 13 实机/隔离验收及进入 P10（细粒度 ACL、跨网络隔离与密钥轮换）。详见 [Fabric 文档](FABRIC.md)、[Fabric 安全模型](FABRIC-SECURITY.md) 与 [Fabric 开发规划](FABRIC-ROADMAP.md)。
 
 ## 2026-11-11 执行调整：先补验证与安全底座，再做 M3
 

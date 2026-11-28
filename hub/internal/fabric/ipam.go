@@ -8,8 +8,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,9 @@ const (
 	MinRouteTable     = 51800
 	MaxRouteTable     = 51899
 	DefaultRouteTable = 51820
+	DefaultListenPort = 51820
+	RoleHub           = "hub"
+	RoleSpoke         = "spoke"
 )
 
 var (
@@ -58,14 +63,16 @@ type FabricNetwork struct {
 
 // FabricAllocation binds one node UUID to one unique IPv4 address in a network.
 type FabricAllocation struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	NetworkID uint      `gorm:"uniqueIndex:idx_fab_net_node;uniqueIndex:idx_fab_net_ip;not null" json:"network_id"`
-	NodeUUID  string    `gorm:"type:varchar(64);uniqueIndex:idx_fab_net_node;not null" json:"node_uuid"`
-	Address   string    `gorm:"type:varchar(32);uniqueIndex:idx_fab_net_ip;not null" json:"address"`
-	PublicKey string    `gorm:"type:varchar(64)" json:"public_key,omitempty"`
-	Endpoint  string    `gorm:"type:varchar(128)" json:"endpoint,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	NetworkID  uint      `gorm:"uniqueIndex:idx_fab_net_node;uniqueIndex:idx_fab_net_ip;not null" json:"network_id"`
+	NodeUUID   string    `gorm:"type:varchar(64);uniqueIndex:idx_fab_net_node;not null" json:"node_uuid"`
+	Address    string    `gorm:"type:varchar(32);uniqueIndex:idx_fab_net_ip;not null" json:"address"`
+	Role       string    `gorm:"type:varchar(16);not null;default:'spoke'" json:"role"`
+	ListenPort int       `gorm:"not null;default:51820" json:"listen_port"`
+	PublicKey  string    `gorm:"type:varchar(64)" json:"public_key,omitempty"`
+	Endpoint   string    `gorm:"type:varchar(128)" json:"endpoint,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Store serializes IPAM mutations and revision CAS on top of SQLite/GORM.
@@ -99,7 +106,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("nil database")
 	}
-	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}); err != nil {
+	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricPlanRun{}, &FabricPlanNodeRun{}); err != nil {
 		return nil, err
 	}
 	return &Store{db: db}, nil
@@ -320,11 +327,13 @@ func (s *Store) AllocateNodeIP(networkID uint, nodeUUID, preferredIP string) (*F
 
 		now := time.Now().UTC()
 		result = FabricAllocation{
-			NetworkID: networkID,
-			NodeUUID:  nodeUUID,
-			Address:   chosen.String(),
-			CreatedAt: now,
-			UpdatedAt: now,
+			NetworkID:  networkID,
+			NodeUUID:   nodeUUID,
+			Address:    chosen.String(),
+			Role:       RoleSpoke,
+			ListenPort: DefaultListenPort,
+			CreatedAt:  now,
+			UpdatedAt:  now,
 		}
 		if err := tx.Create(&result).Error; err != nil {
 			return err
@@ -372,6 +381,72 @@ func (s *Store) RecordNodePublicKey(networkID uint, nodeUUID, publicKey string) 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ConfigureMember updates a member's star-topology role ("hub"/"spoke"),
+// optional public endpoint ("host:port"), and WireGuard listen port. Promoting
+// a node to "hub" demotes any prior hub in the same network atomically.
+func (s *Store) ConfigureMember(networkID uint, nodeUUID, role, endpoint string, listenPort int) (*FabricAllocation, error) {
+	nodeUUID = strings.TrimSpace(nodeUUID)
+	role = strings.TrimSpace(role)
+	endpoint = strings.TrimSpace(endpoint)
+	if role == "" {
+		role = RoleSpoke
+	}
+	if role != RoleHub && role != RoleSpoke {
+		return nil, fmt.Errorf("%w: role must be hub or spoke", ErrInvalidNetwork)
+	}
+	if listenPort == 0 {
+		listenPort = DefaultListenPort
+	}
+	if listenPort < 1024 || listenPort > 65535 {
+		return nil, fmt.Errorf("%w: listen_port must be within 1024..65535", ErrInvalidNetwork)
+	}
+	if endpoint != "" {
+		host, portStr, err := net.SplitHostPort(endpoint)
+		if err != nil || strings.TrimSpace(host) == "" {
+			return nil, fmt.Errorf("%w: endpoint must be host:port", ErrInvalidNetwork)
+		}
+		portNum, convErr := strconv.Atoi(portStr)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return nil, fmt.Errorf("%w: endpoint port out of range", ErrInvalidNetwork)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var updated FabricAllocation
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("network_id = ? AND node_uuid = ?", networkID, nodeUUID).First(&updated).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		now := time.Now().UTC()
+		if role == RoleHub {
+			if err := tx.Model(&FabricAllocation{}).
+				Where("network_id = ? AND role = ? AND node_uuid <> ?", networkID, RoleHub, nodeUUID).
+				Updates(map[string]any{"role": RoleSpoke, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		updated.Role = role
+		updated.Endpoint = endpoint
+		updated.ListenPort = listenPort
+		updated.UpdatedAt = now
+		if err := tx.Save(&updated).Error; err != nil {
+			return err
+		}
+		return tx.Model(&FabricNetwork{}).
+			Where("id = ?", networkID).
+			Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": now}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 // BumpRevision performs an optimistic compare-and-swap on the network revision

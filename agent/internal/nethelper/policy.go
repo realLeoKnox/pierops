@@ -6,10 +6,13 @@
 package nethelper
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -51,18 +54,28 @@ type Policy struct {
 	AllowedUIDs       []int    `json:"allowed_uids,omitempty"`
 }
 
+// PeerSpec describes one allowlist-validated WireGuard peer on a managed
+// Fabric interface. AllowedIPs must stay strictly within local allowed_cidrs.
+type PeerSpec struct {
+	PublicKey              string   `json:"public_key"`
+	Endpoint               string   `json:"endpoint,omitempty"`
+	AllowedIPs             []string `json:"allowed_ips"`
+	PersistentKeepaliveSec int      `json:"persistent_keepalive_sec,omitempty"`
+}
+
 // InterfaceSpec is the structured, allowlist-validated interface configuration
 // applied by pierops-net-helper. Arbitrary shell commands, raw nft scripts,
 // and default routes are never accepted.
 type InterfaceSpec struct {
-	Interface         string   `json:"interface"`
-	AddressCIDR       string   `json:"address_cidr"`
-	ListenPort        int      `json:"listen_port"`
-	RouteTable        int      `json:"route_table"`
-	AllowedRoutes     []string `json:"allowed_routes,omitempty"`
-	Revision          int64    `json:"revision"`
-	OperationID       string   `json:"operation_id"`
-	ConfirmTimeoutSec int      `json:"confirm_timeout_sec,omitempty"`
+	Interface         string     `json:"interface"`
+	AddressCIDR       string     `json:"address_cidr"`
+	ListenPort        int        `json:"listen_port"`
+	RouteTable        int        `json:"route_table"`
+	AllowedRoutes     []string   `json:"allowed_routes,omitempty"`
+	Peers             []PeerSpec `json:"peers,omitempty"`
+	Revision          int64      `json:"revision"`
+	OperationID       string     `json:"operation_id"`
+	ConfirmTimeoutSec int        `json:"confirm_timeout_sec,omitempty"`
 }
 
 func (p *Policy) Normalize() error {
@@ -159,6 +172,47 @@ func (p *Policy) ValidateSpec(spec InterfaceSpec) error {
 		}
 		if !p.prefixAllowed(rp) {
 			return fmt.Errorf("route %q is outside local allowed_cidrs", rawRoute)
+		}
+	}
+
+	if len(spec.Peers) > 256 {
+		return errors.New("peer count exceeds local helper limit (256)")
+	}
+	seenPeerKeys := make(map[string]struct{}, len(spec.Peers))
+	for i, peer := range spec.Peers {
+		pk := strings.TrimSpace(peer.PublicKey)
+		rawKey, decErr := base64.StdEncoding.DecodeString(pk)
+		if decErr != nil || len(rawKey) != 32 {
+			return fmt.Errorf("peer[%d] has invalid WireGuard public key", i)
+		}
+		if _, dup := seenPeerKeys[pk]; dup {
+			return fmt.Errorf("duplicate peer public key at index %d", i)
+		}
+		seenPeerKeys[pk] = struct{}{}
+		if peer.PersistentKeepaliveSec < 0 || peer.PersistentKeepaliveSec > 300 {
+			return fmt.Errorf("peer[%d] persistent_keepalive_sec must be within 0..300", i)
+		}
+		if ep := strings.TrimSpace(peer.Endpoint); ep != "" {
+			host, portStr, splitErr := net.SplitHostPort(ep)
+			if splitErr != nil || strings.TrimSpace(host) == "" {
+				return fmt.Errorf("peer[%d] has invalid endpoint %q", i, ep)
+			}
+			portNum, convErr := strconv.Atoi(portStr)
+			if convErr != nil || portNum < 1 || portNum > 65535 {
+				return fmt.Errorf("peer[%d] endpoint port out of range", i)
+			}
+		}
+		if len(peer.AllowedIPs) == 0 {
+			return fmt.Errorf("peer[%d] requires at least one allowed_ips prefix", i)
+		}
+		for _, rawAllowed := range peer.AllowedIPs {
+			ap, apErr := parsePrivatePrefix(rawAllowed)
+			if apErr != nil {
+				return fmt.Errorf("peer[%d] forbidden allowed_ips %q: %w", i, rawAllowed, apErr)
+			}
+			if !p.prefixAllowed(ap) {
+				return fmt.Errorf("peer[%d] allowed_ips %q is outside local allowed_cidrs", i, rawAllowed)
+			}
 		}
 	}
 	return nil

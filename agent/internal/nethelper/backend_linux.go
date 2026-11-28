@@ -53,6 +53,37 @@ func (b *LinuxBackend) ApplyInterface(ctx context.Context, spec InterfaceSpec, p
 	if err := runCmd(ctx, wgPath, "set", spec.Interface, "private-key", privateKeyPath, "listen-port", strconv.Itoa(spec.ListenPort)); err != nil {
 		return fmt.Errorf("wg set failed: %w", err)
 	}
+	// Idempotent peer reconciliation: remove stale peers not present in spec,
+	// then upsert every desired peer with exact allowed-ips/endpoint/keepalive.
+	desiredPeers := make(map[string]struct{}, len(spec.Peers))
+	for _, peer := range spec.Peers {
+		desiredPeers[strings.TrimSpace(peer.PublicKey)] = struct{}{}
+	}
+	if curPeersOut, err := runCmdOutput(ctx, wgPath, "show", spec.Interface, "peers"); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(curPeersOut), "\n") {
+			existingKey := strings.TrimSpace(line)
+			if existingKey == "" {
+				continue
+			}
+			if _, keep := desiredPeers[existingKey]; !keep {
+				_ = runCmd(ctx, wgPath, "set", spec.Interface, "peer", existingKey, "remove")
+			}
+		}
+	}
+	for _, peer := range spec.Peers {
+		args := []string{"set", spec.Interface, "peer", strings.TrimSpace(peer.PublicKey), "allowed-ips", strings.Join(peer.AllowedIPs, ",")}
+		if ep := strings.TrimSpace(peer.Endpoint); ep != "" {
+			args = append(args, "endpoint", ep)
+		}
+		if peer.PersistentKeepaliveSec > 0 {
+			args = append(args, "persistent-keepalive", strconv.Itoa(peer.PersistentKeepaliveSec))
+		} else {
+			args = append(args, "persistent-keepalive", "0")
+		}
+		if err := runCmd(ctx, wgPath, args...); err != nil {
+			return fmt.Errorf("wg set peer failed: %w", err)
+		}
+	}
 	if err := runCmd(ctx, ipPath, "address", "replace", spec.AddressCIDR, "dev", spec.Interface); err != nil {
 		return fmt.Errorf("ip address replace failed: %w", err)
 	}
@@ -112,6 +143,19 @@ func runCmd(ctx context.Context, bin string, args ...string) error {
 		return fmt.Errorf("%s failed: %s", bin, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+func runCmdOutput(ctx context.Context, bin string, args ...string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%s failed: %s", bin, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
 }
 
 func runWithInput(ctx context.Context, bin string, args []string, stdin string) error {

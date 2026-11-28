@@ -521,3 +521,31 @@
   - `make check-public` 通过。
 - **未完成事项与边界：** P7（只读发现）与 P8（`pierops-net-helper` 在 Linux 下的真实 `wg`/`ip`/`nft` 与 `SO_PEERCRED`、确认超时与重启回滚）均尚未在 Debian 13 真机/隔离环境实测；P9（声明式星型自动组网、双向 Peer 编排与计划预览）将在下一阶段实施。
 - **对应提交：** 本次提交；前序 `9d7004b`。
+
+## 2026-11-28 · 036 · P9 PierOps Fabric Orchestration（声明式 IPv4 星型自动组网、双向 Peer 编排与分阶段协调）
+
+- **目标：** 按 `docs/FABRIC-ROADMAP.md` 第 05、07、08 节独立实现 P9（Fabric Orchestration），交付声明式 IPv4 星型拓扑规划器、双向 Peer 幂等同步、计划预览（Canonical Plan）、版本与摘要 CAS、分阶段协调与失败补偿回滚。
+- **改动：**
+  - **细粒度权限与 `net-helper` Peer 幂等同步（`hub/internal/access/access.go`、`agent/internal/nethelper/{policy,backend_linux,nethelper_test}.go`、`hub/web/platform/access.js`）：**
+    - 新增 `network.peer.write` 写动作（仅 `owner` 或获授 `operator` 允许）。
+    - `InterfaceSpec` 扩展 `Peers []PeerSpec`；`nethelper.Policy.ValidateSpec` 独立校验每个 Peer 的 32 字节 Base64 公钥、去重、`persistent_keepalive_sec`（`0..300`）、端点格式及所有 `AllowedIPs` 必须严格落在本机 `allowed_cidrs` 私网范围（拒绝 `0.0.0.0/0` 与越界网段）。
+    - `LinuxBackend.ApplyInterface` 按目标 Peer 集合清理已移除旧 Peer 并更新目标 Peer，保证重复 apply 幂等。
+  - **Hub 星型规划器与执行历史存储（`hub/internal/fabric/{ipam,planner,plan_store,planner_test}.go`）：**
+    - 成员分配表扩展 `role`（`hub`/`spoke`）与 `listen_port`，`ConfigureMember` 保证每个星型网络最多 1 个 `hub` 并递增 `revision`。
+    - `BuildStarPlan` 编译确定性双向星型计划（`hub` 侧对各 `spoke` 仅放行 `/32`，不开启未授权子网转发；`spoke` 侧连接 `hub` 端点并配置 `keepalive=25s`），自动检测缺失 `hub`/端点/公钥或重复公钥，并计算确定性 SHA-256 `plan_digest`。
+    - 新增 `FabricPlanRun` / `FabricPlanNodeRun` 表，持久化每次编排的总状态与逐节点阶段状态（`committed` / `partial_committed` / `rolled_back` / `failed` / `unknown`）。
+  - **Hub 分阶段协调器与 REST/UI（`hub/web/fabric/orchestrator{,_test}.go`、`hub/web/router/router.go`、`hub/web/platform/fabric.{html,js}`、`docs/{FABRIC,FABRIC-SECURITY,ROADMAP}.md`、`README.md`）：**
+    - 新增 `PUT /api/admin/fabric/networks/:id/members/:uuid`、`GET /api/admin/fabric/networks/:id/plan`、`POST /api/admin/fabric/networks/:id/apply`、`GET /api/admin/fabric/networks/:id/runs`、`GET /api/admin/fabric/runs/:plan_id`。
+    - `ExecuteStarPlan` 在派发前执行全目标节点 RBAC 预检（`network.interface.write` + `network.peer.write`）及 `base_revision` + `confirm_digest` CAS；按 `Stage` 全量预检 → `Apply` 先 hub 后 spoke（失败自动逆序补偿 `rollback`）→ `Commit` 全量提交并递增 `revision`（超时标为 `unknown` 与 `partial_committed`，不误判未执行）。
+    - `/api/admin/fabric/ui` 新增 `owner` 可见的星型网络管理、IP 分配、角色/端点设置、本机公钥生成、计划预览、粘贴 `plan_digest` 二次确认执行及执行历史展示。
+- **关键决定：**
+  - 编排执行同时要求 `base_revision` 与 `confirm_digest` 匹配，并配合 Hub 进程级互斥锁，防止并发过期计划覆盖。
+  - 核心节点对每个 `spoke` 仅配置 `/32` `AllowedIPs` 且维持 `inet pierops_fabric` 默认拒绝转发，直到 P10 交付完整跨节点细粒度 ACL 与密钥轮换，避免在 ACL 就绪前开放未授权子网转发。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `GOTOOLCHAIN=go1.26.11 make protocol-check fmt-check vet`（含 `GOOS=windows`）通过。
+  - Hub / Agent / `pierops-net-helper` 三端二进制编译通过。
+  - Hub 单测：`go -C hub test ./protocol/v2 ./internal/access ./internal/audit ./internal/fabric ./web/fabric ./web/docker ./web/agent ./web/router` 全部通过（含 3 节点星型双向规划、确定性摘要、阻塞项检测、过期 CAS 拒绝、单节点失败逆序补偿回滚、commit 超时 `partial_committed` + `unknown` 追踪）。
+  - Agent 单测：`go -C agent test ./protocol/v2 ./internal/wireguard ./internal/nethelper ./internal/docker ./internal/localpolicy ./server` 全部通过（含 `PeerSpec` 合法性、去重及 `0.0.0.0/0`/越界前缀拒绝）。
+  - `make check-public` 通过。
+- **未完成事项与边界：** P7–P9 尚未在 Debian 13 真机/多节点隔离环境中实测真实 WireGuard 隧道握手、跨节点回滚与断线恢复；P10（细粒度 ACL、跨网络隔离、密钥轮换与生产上线门槛）尚未实施。
+- **对应提交：** 本次提交；前序 `a205704`。
