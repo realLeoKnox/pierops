@@ -64,9 +64,11 @@ var (
 	ErrCSRIdentityMismatch     = errors.New("CSR subject or URI SAN conflicts with server-assigned node identity")
 	ErrInvalidNodeIdentity     = errors.New("invalid node UUID or trust domain")
 	ErrInvalidClientCert       = errors.New("client certificate failed chain, EKU, algorithm, or URI SAN verification")
+	ErrIssuerRevoked           = errors.New("issuing CA is retired, revoked, or not in allowlist")
 	ErrIdentityRevoked         = errors.New("node identity is revoked or suspended")
 	ErrCertificateRevoked      = errors.New("node certificate is revoked")
 	ErrUnregisteredCertificate = errors.New("certificate serial is not registered in Hub identity store")
+	ErrRevocationIntegrityLost = errors.New("revocation ledger integrity lost or database rolled back; admin trust re-establishment required")
 	ErrCrossNodeKeyReuse       = errors.New("public key is already bound to a different node identity")
 	ErrIdentityConflict        = errors.New("node identity conflicts with existing trust domain")
 )
@@ -349,6 +351,16 @@ func PublicKeyFingerprint(pub ed25519.PublicKey) (string, error) {
 	}
 	sum := sha256.Sum256(spki)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// CertDERFingerprint computes `sha256:<64-hex>` over the full raw X.509 DER
+// encoding of a certificate.
+func CertDERFingerprint(cert *x509.Certificate) string {
+	if cert == nil || len(cert.Raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // AuthorityID returns a stable lowercase hex identifier for a CA certificate

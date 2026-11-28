@@ -3,6 +3,7 @@ package pki
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -12,10 +13,21 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
-var validSlotNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+const (
+	IssuingStatusActive  = "active"
+	IssuingStatusOverlap = "overlap"
+	IssuingStatusRetired = "retired"
+	IssuingStatusRevoked = "revoked"
+)
+
+var (
+	validSlotNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	slotActivationMu sync.Mutex
+)
 
 // SlotInfo summarizes one versioned Issuing CA slot inside a PKI directory.
 type SlotInfo struct {
@@ -25,8 +37,67 @@ type SlotInfo struct {
 	CertPath     string
 	CAID         string
 	SerialNumber string
+	CertSHA256   string
+	Status       string
 	NotBefore    time.Time
 	NotAfter     time.Time
+}
+
+// IssuerRecord tracks the lifecycle state of an Issuing CA slot inside
+// `<pkiDir>/issuer-registry.json` (`active`, `overlap`, `retired`, `revoked`).
+type IssuerRecord struct {
+	Slot         string    `json:"slot"`
+	CAID         string    `json:"ca_id"`
+	SerialNumber string    `json:"serial_number"`
+	CertSHA256   string    `json:"cert_sha256"`
+	Status       string    `json:"status"`
+	NotBefore    time.Time `json:"not_before"`
+	NotAfter     time.Time `json:"not_after"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Reason       string    `json:"reason,omitempty"`
+}
+
+// IssuerRegistry persists allowlisted and revoked Issuing CA slots.
+type IssuerRegistry struct {
+	Version    int                     `json:"version"`
+	ActiveSlot string                  `json:"active_slot"`
+	Issuers    map[string]IssuerRecord `json:"issuers"`
+}
+
+func newIssuerRegistry() *IssuerRegistry {
+	return &IssuerRegistry{
+		Version: 1,
+		Issuers: make(map[string]IssuerRecord),
+	}
+}
+
+func loadIssuerRegistry(path string) (*IssuerRegistry, error) {
+	if err := ensureNoSymlinkChain(path); err != nil {
+		return nil, err
+	}
+	raw, _, err := openRegularNoFollow(path, 1024*1024)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, os.ErrNotExist
+		}
+		return nil, err
+	}
+	var reg IssuerRegistry
+	if err := json.Unmarshal(raw, &reg); err != nil {
+		return nil, fmt.Errorf("malformed issuer registry %s: %w", path, err)
+	}
+	if reg.Issuers == nil {
+		reg.Issuers = make(map[string]IssuerRecord)
+	}
+	return &reg, nil
+}
+
+func saveIssuerRegistry(path string, reg *IssuerRegistry) error {
+	raw, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic0600(path, raw)
 }
 
 // InitIssuingSlot creates a new versioned Issuing CA slot directory
@@ -76,24 +147,34 @@ func InitIssuingSlot(pkiDir, slot, commonName string) (*SlotInfo, error) {
 	}, nil
 }
 
-// ActivateIssuingSlot imports a signed Issuing CA certificate into a versioned
-// slot (`<pkiDir>/issuers/<slot>/issuing.crt`), verifies `0600` key match and
-// full chain validity against `rootBundlePEM`, rebuilds `client-ca-bundle.crt`
-// (preserving all non-expired previous slot certificates for rotation overlap),
-// and atomically switches `<pkiDir>/active_slot` without overwriting older keys.
+// ActivateIssuingSlot transactionally validates and activates a signed Issuing CA
+// slot. All cryptographic, key-match, bundle, and revocation-status checks run
+// against an immutable per-slot bundle BEFORE touching `active_slot`,
+// `client-ca-bundle.crt`, or `issuer-registry.json`, so any mid-flight failure
+// leaves the previously active CA configuration completely intact.
 func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byte, now time.Time) (*SlotInfo, error) {
+	slotActivationMu.Lock()
+	defer slotActivationMu.Unlock()
+
 	slot = strings.TrimSpace(slot)
 	if !validSlotNameRe.MatchString(slot) {
 		return nil, fmt.Errorf("%w: invalid slot name %q", ErrInvalidConfig, slot)
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
 	}
+
 	if err := ensureSecureDir0700(pkiDir); err != nil {
 		return nil, err
 	}
 	rootsDir := filepath.Join(pkiDir, "roots")
 	if err := ensureSecureDir0700(rootsDir); err != nil {
+		return nil, err
+	}
+	bundlesDir := filepath.Join(pkiDir, "bundles")
+	if err := ensureSecureDir0700(bundlesDir); err != nil {
 		return nil, err
 	}
 
@@ -110,35 +191,109 @@ func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byt
 		return nil, err
 	}
 
+	signedCert, err := ParseSingleCertificatePEM(signedCertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("parse signed issuing cert: %w", err)
+	}
+	caID := AuthorityID(signedCert)
+	certFP := CertDERFingerprint(signedCert)
+
+	regPath := filepath.Join(pkiDir, "issuer-registry.json")
+	reg, regErr := loadIssuerRegistry(regPath)
+	if regErr != nil {
+		if !errors.Is(regErr, os.ErrNotExist) {
+			return nil, regErr
+		}
+		reg = newIssuerRegistry()
+	}
+	if prevRec, exists := reg.Issuers[slot]; exists && prevRec.Status == IssuingStatusRevoked {
+		return nil, fmt.Errorf("%w: slot %q is permanently revoked", ErrIssuerRevoked, slot)
+	}
+	for _, rec := range reg.Issuers {
+		if rec.Status == IssuingStatusRevoked && (rec.CertSHA256 == certFP || rec.CAID == caID) {
+			return nil, fmt.Errorf("%w: issuing CA %s is permanently revoked", ErrIssuerRevoked, caID)
+		}
+	}
+	ledgerPath := filepath.Join(pkiDir, "revocation-ledger.json")
+	if ledger, lErr := loadRevocationLedger(ledgerPath); lErr == nil && ledger != nil {
+		if _, rev := ledger.RevokedIssuers[caID]; rev {
+			return nil, fmt.Errorf("%w: issuing CA %s is revoked in revocation ledger", ErrIssuerRevoked, caID)
+		}
+	} else if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
+		return nil, lErr
+	}
+
+	// Stage candidate registry and immutable slot bundle BEFORE touching active state.
+	candidateReg := cloneRegistry(reg)
+	for sName, rec := range candidateReg.Issuers {
+		if sName == slot {
+			continue
+		}
+		if rec.Status == IssuingStatusActive {
+			if now.Before(rec.NotAfter) {
+				rec.Status = IssuingStatusOverlap
+			} else {
+				rec.Status = IssuingStatusRetired
+			}
+			rec.UpdatedAt = now
+			candidateReg.Issuers[sName] = rec
+		} else if rec.Status == IssuingStatusOverlap && !now.Before(rec.NotAfter) {
+			rec.Status = IssuingStatusRetired
+			rec.UpdatedAt = now
+			candidateReg.Issuers[sName] = rec
+		}
+	}
+	candidateReg.ActiveSlot = slot
+	candidateReg.Issuers[slot] = IssuerRecord{
+		Slot:         slot,
+		CAID:         caID,
+		SerialNumber: CanonicalSerialHex(signedCert.SerialNumber),
+		CertSHA256:   certFP,
+		Status:       IssuingStatusActive,
+		NotBefore:    signedCert.NotBefore.UTC(),
+		NotAfter:     signedCert.NotAfter.UTC(),
+		UpdatedAt:    now,
+	}
+
+	// Build immutable slot bundle in memory and pre-validate BEFORE modifying active_slot or client-ca-bundle.crt.
+	overlapBundle, err := buildOverlapBundle(pkiDir, rootBundlePEM, slot, signedCertPEM, candidateReg, now)
+	if err != nil {
+		return nil, err
+	}
+
+	// Write immutable slot files (`issuing.crt` and `bundles/<slot>.bundle.crt`) first;
+	// if any error occurs here, the previous active slot and `client-ca-bundle.crt` are untouched.
 	if err := WritePublicFileAtomic(certPath, signedCertPEM, true); err != nil {
 		return nil, err
 	}
+	slotBundlePath := filepath.Join(bundlesDir, slot+".bundle.crt")
+	if err := WritePublicFileAtomic(slotBundlePath, overlapBundle, true); err != nil {
+		return nil, err
+	}
+
+	// Pre-validate full AuthorityConfig against the staged immutable slot bundle!
+	auth, err := loadIssuingAuthorityWithRegistry(AuthorityConfig{
+		IssuingCertPath:      certPath,
+		IssuingKeyPath:       keyPath,
+		ClientCABundlePath:   slotBundlePath,
+		RevocationLedgerPath: ledgerPath,
+	}, candidateReg, now)
+	if err != nil {
+		return nil, fmt.Errorf("slot %q failed pre-activation validation: %w", slot, err)
+	}
+
+	// Commit phase: update root bundle, registry, active bundle, and atomic active_slot pointer.
 	rootBundlePath := filepath.Join(rootsDir, "root-bundle.crt")
 	if err := WritePublicFileAtomic(rootBundlePath, rootBundlePEM, true); err != nil {
 		return nil, err
 	}
-
-	// Build overlap bundle: Root CA(s) + new active Issuing CA + all non-expired
-	// previous Issuing CAs so existing 72h Agent leaf certs remain verifiable.
-	overlapBundle, err := buildOverlapBundle(pkiDir, rootBundlePEM, slot, signedCertPEM, now)
-	if err != nil {
+	if err := saveIssuerRegistry(regPath, candidateReg); err != nil {
 		return nil, err
 	}
 	bundlePath := filepath.Join(pkiDir, "client-ca-bundle.crt")
 	if err := WritePublicFileAtomic(bundlePath, overlapBundle, true); err != nil {
 		return nil, err
 	}
-
-	// Validate the full AuthorityConfig BEFORE switching active_slot pointer!
-	auth, err := LoadIssuingAuthority(AuthorityConfig{
-		IssuingCertPath:    certPath,
-		IssuingKeyPath:     keyPath,
-		ClientCABundlePath: bundlePath,
-	}, now)
-	if err != nil {
-		return nil, fmt.Errorf("slot %q failed pre-activation validation: %w", slot, err)
-	}
-
 	activePtrPath := filepath.Join(pkiDir, "active_slot")
 	if err := WriteFileAtomic0600(activePtrPath, []byte(slot+"\n")); err != nil {
 		return nil, fmt.Errorf("switch active_slot pointer: %w", err)
@@ -151,9 +306,104 @@ func ActivateIssuingSlot(pkiDir, slot string, signedCertPEM, rootBundlePEM []byt
 		CertPath:     certPath,
 		CAID:         auth.IssuingCAID(),
 		SerialNumber: CanonicalSerialHex(auth.IssuingCertificate().SerialNumber),
+		CertSHA256:   certFP,
+		Status:       IssuingStatusActive,
 		NotBefore:    auth.IssuingCertificate().NotBefore.UTC(),
 		NotAfter:     auth.IssuingCertificate().NotAfter.UTC(),
 	}, nil
+}
+
+// RetireIssuingSlot transitions a non-active (e.g. `overlap`) Issuing CA slot to
+// `retired` and rebuilds `client-ca-bundle.crt` so leaf certificates issued by
+// that CA are no longer accepted even if the client presents the intermediate cert.
+func RetireIssuingSlot(pkiDir, slot, reason string, now time.Time) error {
+	return transitionIssuingSlot(pkiDir, slot, IssuingStatusRetired, reason, now)
+}
+
+// RevokeIssuingSlot permanently marks an Issuing CA slot `revoked`, records its
+// `CAID` in the external `revocation-ledger.json`, and removes it from
+// `client-ca-bundle.crt`.
+func RevokeIssuingSlot(pkiDir, slot, reason string, now time.Time) error {
+	return transitionIssuingSlot(pkiDir, slot, IssuingStatusRevoked, reason, now)
+}
+
+func transitionIssuingSlot(pkiDir, slot, targetStatus, reason string, now time.Time) error {
+	slotActivationMu.Lock()
+	defer slotActivationMu.Unlock()
+
+	slot = strings.TrimSpace(slot)
+	if !validSlotNameRe.MatchString(slot) {
+		return fmt.Errorf("%w: invalid slot name %q", ErrInvalidConfig, slot)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	regPath := filepath.Join(pkiDir, "issuer-registry.json")
+	reg, err := loadIssuerRegistry(regPath)
+	if err != nil {
+		return err
+	}
+	rec, ok := reg.Issuers[slot]
+	if !ok {
+		return fmt.Errorf("%w: slot %q not found in issuer registry", ErrInvalidConfig, slot)
+	}
+	if targetStatus == IssuingStatusRetired && reg.ActiveSlot == slot {
+		return fmt.Errorf("%w: cannot retire currently active slot %q before activating a replacement", ErrInvalidConfig, slot)
+	}
+
+	rec.Status = targetStatus
+	rec.UpdatedAt = now
+	if strings.TrimSpace(reason) != "" {
+		rec.Reason = strings.TrimSpace(reason)
+	}
+	reg.Issuers[slot] = rec
+
+	if targetStatus == IssuingStatusRevoked {
+		ledgerPath := filepath.Join(pkiDir, "revocation-ledger.json")
+		ledger, lErr := loadRevocationLedger(ledgerPath)
+		if lErr != nil {
+			if !errors.Is(lErr, os.ErrNotExist) {
+				return lErr
+			}
+			ledger = newEmptyLedger()
+		}
+		ledger.LastSeq++
+		ledger.UpdatedAt = now
+		ledger.RevokedIssuers[rec.CAID] = RevokedEntry{
+			RevokedAt: now,
+			Reason:    rec.Reason,
+		}
+		if err := saveRevocationLedger(ledgerPath, ledger); err != nil {
+			return err
+		}
+	}
+
+	if err := saveIssuerRegistry(regPath, reg); err != nil {
+		return err
+	}
+
+	// Rebuild `client-ca-bundle.crt` excluding retired/revoked issuers.
+	rootBundlePath := filepath.Join(pkiDir, "roots", "root-bundle.crt")
+	rootPEM, err := readRegularFileNoSymlink(rootBundlePath)
+	if err != nil {
+		return err
+	}
+	activeCertPath := filepath.Join(pkiDir, "issuers", reg.ActiveSlot, "issuing.crt")
+	activeCertPEM, err := readRegularFileNoSymlink(activeCertPath)
+	if err != nil {
+		return err
+	}
+	var activeForBundle []byte
+	if activeRec, ok := reg.Issuers[reg.ActiveSlot]; ok && activeRec.Status == IssuingStatusActive {
+		activeForBundle = activeCertPEM
+	}
+	newBundle, err := buildOverlapBundle(pkiDir, rootPEM, reg.ActiveSlot, activeForBundle, reg, now)
+	if err != nil {
+		return err
+	}
+	return WritePublicFileAtomic(filepath.Join(pkiDir, "client-ca-bundle.crt"), newBundle, true)
 }
 
 // ResolvePKIDirConfig resolves a versioned `<pkiDir>` (containing `active_slot`)
@@ -173,14 +423,29 @@ func ResolvePKIDirConfig(pkiDir, trustDomain string) (AuthorityConfig, error) {
 	}
 	slotDir := filepath.Join(pkiDir, "issuers", slot)
 	return AuthorityConfig{
-		TrustDomain:        trustDomain,
-		IssuingCertPath:    filepath.Join(slotDir, "issuing.crt"),
-		IssuingKeyPath:     filepath.Join(slotDir, "issuing.key"),
-		ClientCABundlePath: filepath.Join(pkiDir, "client-ca-bundle.crt"),
+		TrustDomain:          trustDomain,
+		IssuingCertPath:      filepath.Join(slotDir, "issuing.crt"),
+		IssuingKeyPath:       filepath.Join(slotDir, "issuing.key"),
+		ClientCABundlePath:   filepath.Join(pkiDir, "client-ca-bundle.crt"),
+		IssuerRegistryPath:   filepath.Join(pkiDir, "issuer-registry.json"),
+		RevocationLedgerPath: filepath.Join(pkiDir, "revocation-ledger.json"),
 	}, nil
 }
 
-func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, activeCertPEM []byte, now time.Time) ([]byte, error) {
+func cloneRegistry(reg *IssuerRegistry) *IssuerRegistry {
+	out := newIssuerRegistry()
+	if reg == nil {
+		return out
+	}
+	out.Version = reg.Version
+	out.ActiveSlot = reg.ActiveSlot
+	for k, v := range reg.Issuers {
+		out.Issuers[k] = v
+	}
+	return out
+}
+
+func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, activeCertPEM []byte, reg *IssuerRegistry, now time.Time) ([]byte, error) {
 	roots, err := ParseCertificateBundlePEM(rootBundlePEM)
 	if err != nil {
 		return nil, fmt.Errorf("invalid root CA bundle: %w", err)
@@ -199,18 +464,19 @@ func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, 
 		if !r.IsCA {
 			return nil, fmt.Errorf("%w: non-CA certificate found in root bundle", ErrInvalidCAConstraints)
 		}
-		// Ensure nobody smuggled a Root CA without valid self-signature into root bundle.
 		if err := validateRootCACert(r, now); err != nil {
 			return nil, fmt.Errorf("root bundle validation failed: %w", err)
 		}
 		appendCert(r)
 	}
 
-	activeCert, err := ParseSingleCertificatePEM(activeCertPEM)
-	if err != nil {
-		return nil, err
+	if len(bytes.TrimSpace(activeCertPEM)) > 0 {
+		activeCert, err := ParseSingleCertificatePEM(activeCertPEM)
+		if err != nil {
+			return nil, err
+		}
+		appendCert(activeCert)
 	}
-	appendCert(activeCert)
 
 	entries, err := os.ReadDir(filepath.Join(pkiDir, "issuers"))
 	if err == nil {
@@ -222,6 +488,13 @@ func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, 
 		}
 		sort.Strings(names)
 		for _, name := range names {
+			if reg != nil {
+				if rec, ok := reg.Issuers[name]; ok {
+					if rec.Status == IssuingStatusRetired || rec.Status == IssuingStatusRevoked {
+						continue
+					}
+				}
+			}
 			prevPath := filepath.Join(pkiDir, "issuers", name, "issuing.crt")
 			raw, rErr := readRegularFileNoSymlink(prevPath)
 			if rErr != nil {
@@ -231,8 +504,6 @@ func buildOverlapBundle(pkiDir string, rootBundlePEM []byte, activeSlot string, 
 			if pErr != nil || !prevCert.IsCA {
 				continue
 			}
-			// Keep non-expired previous Issuing CAs in the verification bundle so
-			// in-flight 72h leaf certificates survive Issuing CA rotation cleanly.
 			if now.Before(prevCert.NotAfter) {
 				appendCert(prevCert)
 			}
@@ -325,31 +596,22 @@ func readPrivateKeyFile0600(path string) ([]byte, error) {
 	if err := ensureNoSymlinkChain(path); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(path)
+	raw, info, err := openRegularNoFollow(path, MaxCSRBytes)
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("private key path %s is not a regular file", path)
 	}
 	if runtime.GOOS != "windows" && (info.Mode().Perm()&0o077) != 0 {
 		return nil, fmt.Errorf("%w: %s has mode %04o", ErrInsecureKeyPermissions, path, info.Mode().Perm())
 	}
-	return os.ReadFile(path)
+	return raw, nil
 }
 
 func readRegularFileNoSymlink(path string) ([]byte, error) {
 	if err := ensureNoSymlinkChain(path); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("path %s is not a regular file", path)
-	}
-	return os.ReadFile(path)
+	raw, _, err := openRegularNoFollow(path, MaxCertPEMBytes*8)
+	return raw, err
 }
 
 func ensureSecureDir0700(dir string) error {
@@ -370,35 +632,54 @@ func ensureSecureDir0700(dir string) error {
 	return nil
 }
 
+// ensureNoSymlinkChain walks every existing ancestor component of `targetPath`
+// from the trusted filesystem root (allowing only immutable OS temp/var links
+// on macOS) down to the target itself, checking `os.Lstat` and ownership.
 func ensureNoSymlinkChain(targetPath string) error {
 	clean := filepath.Clean(targetPath)
 	abs, err := filepath.Abs(clean)
 	if err != nil {
 		return err
 	}
-	// Resolve ancestor components starting from the deepest existing ancestor;
-	// Note on macOS `/var` -> `/private/var` and `/tmp` -> `/private/tmp`:
-	// system root symlinks above temp dirs exist on macOS, so check symlinks
-	// strictly on the target file and its immediate PKI parent directories, or
-	// evaluate relative to existing OS temp root safely.
-	info, err := os.Lstat(abs)
-	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: %s", ErrSymlinkForbidden, targetPath)
+
+	// Determine immutable OS root prefix (e.g. macOS `/var` -> `/private/var`).
+	skipPrefix := ""
+	if runtime.GOOS == "darwin" {
+		for _, osRoot := range []string{"/var", "/tmp", "/etc"} {
+			if abs == osRoot || strings.HasPrefix(abs, osRoot+"/") {
+				skipPrefix = osRoot
+				break
+			}
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 
-	parent := filepath.Dir(abs)
-	pInfo, pErr := os.Lstat(parent)
-	if pErr == nil && (pInfo.Mode()&os.ModeSymlink != 0) {
-		return fmt.Errorf("%w: parent directory %s is a symlink", ErrSymlinkForbidden, parent)
-	}
-	grandParent := filepath.Dir(parent)
-	if grandParent != parent && grandParent != "/tmp" && grandParent != "/var" && grandParent != "/etc" {
-		if gpInfo, gpErr := os.Lstat(grandParent); gpErr == nil && (gpInfo.Mode()&os.ModeSymlink != 0) {
-			return fmt.Errorf("%w: ancestor directory %s is a symlink", ErrSymlinkForbidden, grandParent)
+	vol := filepath.VolumeName(abs)
+	rest := strings.TrimPrefix(abs, vol)
+	parts := strings.Split(strings.TrimPrefix(rest, string(filepath.Separator)), string(filepath.Separator))
+	cur := vol + string(filepath.Separator)
+
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		if skipPrefix != "" && cur == skipPrefix {
+			continue
+		}
+		info, lErr := os.Lstat(cur)
+		if lErr != nil {
+			if errors.Is(lErr, os.ErrNotExist) {
+				continue
+			}
+			return lErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s", ErrSymlinkForbidden, cur)
+		}
+		if info.IsDir() {
+			if err := verifyFileOwnership(info, cur); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

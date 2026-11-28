@@ -125,12 +125,16 @@ Hub 可通过目录模式（推荐）或显式三文件环境变量加载：
 
 ---
 
-## 4. 文件权限与密钥存储结构
+## 4. 文件权限、路径边界与 TOCTOU 说明
 
 ```text
 /etc/pierops/pki/                    (0700)
 ├── active_slot                      (0600, 当前激活槽位名，如 2026-11-v1)
-├── client-ca-bundle.crt             (0644, Root CA + 当前及重叠窗口内未过期 Issuing CA)
+├── issuer-registry.json             (0600, 槽位状态白名单：active / overlap / retired / revoked)
+├── revocation-ledger.json           (0600, 独立于 SQLite 的单调撤销账本，防快照回退)
+├── client-ca-bundle.crt             (0644, Root CA + 仅 active/overlap Issuing CA)
+├── bundles/                         (0700)
+│   └── 2026-11-v1.bundle.crt        (0644, 不可变版本化槽位信任束)
 ├── roots/                           (0700)
 │   └── root-bundle.crt              (0644, 仅公开 Root CA 证书，严禁放 root.key)
 └── issuers/                         (0700)
@@ -144,10 +148,10 @@ Hub 可通过目录模式（推荐）或显式三文件环境变量加载：
         └── issuing.crt              (0644)
 ```
 
-所有文件写入均在 `hub/internal/pki/storage.go` 中执行：
-- `os.Lstat` 拒绝目标路径及父目录符号链接（`ErrSymlinkForbidden`）；
-- 私钥使用 `WritePrivateKeyNew0600`：同目录独占临时文件 → `Chmod(0600)` → `Write` → `File.Sync()` → `Rename` → 父目录 `Sync()`，且目标已存在时拒绝覆盖；
-- 读取私钥时强制校验常规文件且 `mode.Perm() & 0077 == 0`，组可读或全局可读（如 `0644`）立即以 `ErrInsecureKeyPermissions` 拒绝加载。
+所有文件写入与读取均在 `hub/internal/pki/storage.go`（及 `storage_unix.go`）中执行：
+- **全祖先路径与所有权核查**：`ensureNoSymlinkChain` 从可信根目录逐级对所有祖先目录与目标文件执行 `os.Lstat` 与 UID 所有权校验（拒绝非当前用户/非 root 拥有的目录或符号链接）；
+- **`O_NOFOLLOW` 防护与 TOCTOU 边界**：Unix 平台读取敏感文件通过 `syscall.Open(..., O_NOFOLLOW)` 打开并校验 `f.Stat()` 常规文件与所有权，消除叶子文件自身的 `Lstat -> Open` 竞态窗口；但需诚实说明，用户态逐级祖先 `Lstat` 仍无法在内核层面绝对消除高权限攻击者对父目录的 TOCTOU 竞争，生产环境必须配合受限宿主目录权限（`0700`）与独立服务账号隔离；
+- **私钥原子写入与权限校验**：`WritePrivateKeyNew0600` 使用同目录独占临时文件 → `Chmod(0600)` → `Write` → `File.Sync()` → `Rename` → 父目录 `Sync()`，目标已存在时拒绝覆盖；读取私钥时强制校验 `mode.Perm() & 0077 == 0`，组可读或全局可读（如 `0644`）立即以 `ErrInsecureKeyPermissions` 拒绝加载。
 
 ---
 
@@ -186,8 +190,9 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
   - 拦截已撤销/挂起节点（`ErrIdentityRevoked`）及跨节点复用同一公钥（`ErrCrossNodeKeyReuse`）；
   - 在单一 SQLite 事务内写入证书登记、节点身份与审计记录；**若事务任一步骤失败，内存中的已签发证书立即丢弃返回 `nil`，杜绝出现“证书已发出但数据库未登记”的幽灵证书**。
 - `Service.VerifyRegisteredClientCertificate(ctx, chainPEM, now)`：
-  - 先执行完整三层 X.509 密码学验证（`Leaf -> Issuing CA -> Root CA`、`MaxPathLen=0`、纯 `ClientAuth` EKU、单一 SPIFFE URI SAN）；
-  - 再执行 SQLite **正向白名单 + 撤销状态核查**：序列号必须存在于 `pki_node_certificates` 且 `NodeCertificate.Status == active`、`NodeIdentity.Status == active`。
+  - 先执行完整三层 X.509 密码学验证（`Leaf -> Issuing CA -> Root CA`、`MaxPathLen=0`、纯 `ClientAuth` EKU、单一 SPIFFE URI SAN）；且**签发 CA 必须命中 `active` 或 `overlap` 槽位白名单**，客户端即便重新提交已 `retired` 或 `revoked` 的中间证书也会被 `ErrIssuerRevoked` 立即拒绝；
+  - 核查独立外部撤销账本 `revocation-ledger.json` 与 SQLite `pki_revocation_watermarks` 单调水位；
+  - 再执行 SQLite **正向白名单 + 完整证书身份绑定核查**：除 `SerialNumber`、`NodeUUID`、`TrustDomain`、`PublicKeyFingerprint` 外，同时校验 `IssuingCAID`、完整证书 DER SHA-256 指纹（`CertFingerprint`）、登记有效期（`NotBefore` / `NotAfter`）与证书用途（`KeyUsage` / `ExtKeyUsage`）。
 - `IssuingAuthority.ServerClientTLSConfig(statusCheck)`：构造限定 TLS 1.3、`RequireAndVerifyClientCert` 的服务端 `tls.Config`（供 P10.4 mTLS 接入直接挂载）。
 
 ---
@@ -203,12 +208,17 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
    - `client-ca-bundle.crt` 自动保留尚未过期的上一代 Issuing CA 公钥证书，使所有存量 72 小时 Agent 证书在续期窗口内继续平滑通过三层链验证，**无需覆盖旧私钥，也不会造成全网瞬断**；
    - 待 72 小时存量客户端证书全部自然轮换完毕后，再按归档流程清理退役槽位。
 
-### 7.2 备份与恢复一致性
+### 7.2 备份、恢复一致性与防撤销状态回退边界
 
-- Hub 常规备份（`/api/admin/download/backup` 的 `VACUUM INTO` 快照）包含 SQLite 中的 `pki_node_identities`、`pki_node_certificates` 与 `pki_identity_audits`，同时**白名单排除**任何 CA 私钥文件。
-- **恢复一致性保障**：
-  - 备份前已撤销的证书或节点身份，在恢复后依然保持 `revoked` 拒绝状态；
-  - 若将数据库回滚到较早时间点的备份快照，快照之后签发但未包含在该快照中的客户端证书会因缺失正向登记记录被 `VerifyRegisteredClientCertificate` 以 `ErrUnregisteredCertificate` 明确拒绝（fail-closed），待后续重新注册/续期恢复，不会静默放行未受控证书。
+- Hub 常规备份（`/api/admin/download/backup` 的 `VACUUM INTO` 快照）包含 SQLite 中的 `pki_node_identities`、`pki_node_certificates`、`pki_identity_audits` 与 `pki_revocation_watermarks`，同时**白名单排除**任何 CA 私钥文件与外部 `revocation-ledger.json`。
+- **独立撤销账本防回退机制**：
+  - 每次 `RevokeCertificate`、`RevokeNodeIdentity` 或 `RevokeIssuingSlot` 会同步递增 SQLite `pki_revocation_watermarks.last_seq` 并原子写入独立的 `<pki_dir>/revocation-ledger.json`（`0600`）；
+  - 当管理员将 SQLite 数据库回滚到较早时间点的备份快照（而宿主机 PKI 卷上的 `revocation-ledger.json` 保持最新）时：
+    1. 快照之后签发但未入库的证书因缺失正向登记记录被 `ErrUnregisteredCertificate` 拒绝；
+    2. 快照之后被撤销的证书虽在旧快照中仍显示 `active`，但因命中外部 `revocation-ledger.json` 被立即拒绝（`ErrCertificateRevoked` / `ErrIdentityRevoked`）；
+    3. 其余证书在检测到 `ledger.LastSeq > dbWatermark` 时进入 **受控 fail-closed 恢复冻结**（`ErrRevocationIntegrityLost`），直到管理员调用 `ReconcileRevocationsFromLedger` 将外部撤销账本重放回数据库并同步水位；
+  - 若外部 `revocation-ledger.json` 自身损坏或丢失（而 `dbWatermark > 0`），验证端同样 **fail-closed** 返回 `ErrRevocationIntegrityLost`，管理员须先在带外轮换/废止可能失陷的 Issuing CA，再执行 `ReestablishRevocationTrust` 重建一致账本基线。
+- **诚实可信持久化边界**：若**整个本地环境**（包括 SQLite 与宿主机 PKI 目录上的 `revocation-ledger.json`）被同时回滚到同一旧快照且不存在任何外部可信记录，本地系统**无法自动识别快照之后发生过的历史撤销**；此类全量宿主机快照回滚场景必须通过离线 Root CA 轮换 Issuing CA 或带外重建节点信任来恢复。
 
 ### 7.3 失陷应急恢复方案
 

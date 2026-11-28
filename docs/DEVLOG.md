@@ -722,3 +722,21 @@
   - 推送后主动核验远端 GitHub Actions 三项任务全部通过。
 - **未完成事项与边界：** 本阶段不开放缺少 Enrollment 保护的公网证书签发 HTTP 路由，不启用在线 mTLS 节点接入，也不在正式 VPS 生成生产 CA；等待维护者审查确认后进入 P10.3（Enrollment）。
 - **对应提交：** 本次提交；前序 `fc4524a`。
+
+
+## 2026-11-28 · 048 · P10.2 最终安全收尾：防撤销回退账本、完整证书绑定、事务化槽位切换与 CA 白名单
+
+- **目标：** 完成独立审查提出的 P10.2 四项安全收尾（0.1 数据库恢复防撤销状态回退、0.2 完整证书身份绑定、0.3 事务化 CA 槽位切换、0.4 签发 CA 白名单与路径/TOCTOU 加固），作为进入 P10.3 前的独立提交并通过远端 CI。
+- **改动：**
+  - `hub/internal/pki/revocation.go`、`store.go`：
+    - 新增独立于 SQLite 的外部撤销账本 `<pki_dir>/revocation-ledger.json`（`0600`）与 SQLite 单调水位表 `pki_revocation_watermarks`；恢复旧数据库快照时可拦截快照后已撤销的证书（`ErrCertificateRevoked` / `ErrIdentityRevoked`）并在水位落后或账本丢失/损坏时 fail-closed（`ErrRevocationIntegrityLost`），提供 `ReconcileRevocationsFromLedger` 与 `ReestablishRevocationTrust` 管理员恢复接口，并在 `docs/PKI.md` 如实界定本地全盘回滚边界。
+    - `NodeCertificate` 新增 `cert_fingerprint`（完整 DER SHA-256）、`key_usage` 与 `ext_key_usage`，`VerifyRegisteredClientCertificate` 全字段严格绑定校验；抽取 `IssueAndRegisterTx` 为 P10.3 共享单事务做准备。
+  - `hub/internal/pki/storage.go`、`storage_unix.go`、`storage_other.go`、`issuer.go`、`hub/cmd/pierops-pki/main.go`：
+    - `ActivateIssuingSlot` 改为不可变槽位信任束（`bundles/<slot>.bundle.crt`）先完整预验证再原子切换 `active_slot`，任意错误或并发激活均不破坏上一代生效配置。
+    - `issuer-registry.json` 明确区分 `active`、`overlap`、`retired`、`revoked`；`VerifyClientCertificateChain` 强制校验中间 CA 必须命中 `active`/`overlap` 白名单，拒绝客户端重新提交已移除/退役/撤销的中间证书（`ErrIssuerRevoked`），CLI 新增 `retire-issuing` 与 `revoke-issuing`。
+    - 路径检查升级为逐级祖先 `os.Lstat` + UID 所有权核查 + Unix `O_NOFOLLOW` 读取，并在 `docs/PKI.md` 说明内核级父目录 TOCTOU 边界。
+  - `hub/internal/pki/pki_test.go`：新增 `TestP102CloseoutRevocationAntiRollbackBindingAndSlotLifecycle` 覆盖 0.1–0.4 全部正反安全用例。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `go -C hub test -race -v ./internal/pki` 10 个测试集全部通过。
+  - `make pki-tool protocol-check fmt-check vet test-race check-public` 全部通过；推送后核验远端 GitHub Actions Run 三项任务全绿。
+- **对应提交：** 本次提交；前序 `f0bd6fe`。

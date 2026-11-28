@@ -38,6 +38,10 @@ func main() {
 		err = cmdSignIssuing(os.Args[2:])
 	case "activate-issuing":
 		err = cmdActivateIssuing(os.Args[2:])
+	case "retire-issuing":
+		err = cmdRetireIssuing(os.Args[2:])
+	case "revoke-issuing":
+		err = cmdRevokeIssuing(os.Args[2:])
 	case "inspect":
 		err = cmdInspect(os.Args[2:])
 	case "verify-chain":
@@ -60,6 +64,8 @@ Commands:
   init-issuing      Create a versioned Issuing CA slot (0600 key + CSR, non-overwriting)
   sign-issuing      Sign an Issuing CA CSR with the offline Root CA (MaxPathLen=0)
   activate-issuing  Import signed Issuing CA cert, build overlap bundle, and activate slot
+  retire-issuing    Mark a non-active overlap Issuing CA slot retired and remove from bundle
+  revoke-issuing    Permanently revoke a compromised Issuing CA slot and update ledger
   inspect           Inspect X.509 certificate constraints, serial, EKU, and SPIFFE URIs
   verify-chain      Verify an Agent leaf certificate/chain against an active PKI directory`)
 }
@@ -233,6 +239,48 @@ func cmdActivateIssuing(args []string) error {
 		"bundle_path":   filepath.Join(*pkiDir, "client-ca-bundle.crt"),
 		"not_before":    info.NotBefore.Format(time.RFC3339),
 		"not_after":     info.NotAfter.Format(time.RFC3339),
+	})
+}
+
+func cmdRetireIssuing(args []string) error {
+	fs := flag.NewFlagSet("retire-issuing", flag.ContinueOnError)
+	pkiDir := fs.String("pki-dir", "", "Target Hub PKI directory")
+	slot := fs.String("slot", "", "Non-active overlap slot identifier to retire")
+	reason := fs.String("reason", "normal_rotation_complete", "Retirement reason")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *pkiDir == "" || *slot == "" {
+		return errors.New("--pki-dir and --slot are required")
+	}
+	if err := pki.RetireIssuingSlot(*pkiDir, *slot, *reason, time.Now().UTC()); err != nil {
+		return err
+	}
+	return writeJSON(map[string]any{
+		"status": "retired",
+		"slot":   *slot,
+		"reason": *reason,
+	})
+}
+
+func cmdRevokeIssuing(args []string) error {
+	fs := flag.NewFlagSet("revoke-issuing", flag.ContinueOnError)
+	pkiDir := fs.String("pki-dir", "", "Target Hub PKI directory")
+	slot := fs.String("slot", "", "Compromised slot identifier to revoke")
+	reason := fs.String("reason", "ca_compromised", "Revocation reason")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *pkiDir == "" || *slot == "" {
+		return errors.New("--pki-dir and --slot are required")
+	}
+	if err := pki.RevokeIssuingSlot(*pkiDir, *slot, *reason, time.Now().UTC()); err != nil {
+		return err
+	}
+	return writeJSON(map[string]any{
+		"status": "revoked",
+		"slot":   *slot,
+		"reason": *reason,
 	})
 }
 

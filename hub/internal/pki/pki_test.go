@@ -919,7 +919,7 @@ func TestDatabaseFailureRollbackAndBackupRestoreConsistency(t *testing.T) {
 	if err := restoredSvc.RevokeNodeIdentity(context.Background(), "node-bk-active", "owner", "decommissioned", "aud-idrev", checkTime); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), cert2.ChainPEM, checkTime); !errors.Is(err, ErrCertificateRevoked) {
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), cert2.ChainPEM, checkTime); !errors.Is(err, ErrIdentityRevoked) && !errors.Is(err, ErrCertificateRevoked) {
 		t.Fatalf("expected cert2 rejected after identity revocation, got %v", err)
 	}
 	_, csr2Renew, _ := GenerateNodeCSR("node-bk-active", DefaultTrustDomain)
@@ -929,6 +929,197 @@ func TestDatabaseFailureRollbackAndBackupRestoreConsistency(t *testing.T) {
 		Now:      checkTime,
 	}); !errors.Is(err, ErrIdentityRevoked) {
 		t.Fatalf("expected ErrIdentityRevoked on renewal of revoked node identity, got %v", err)
+	}
+}
+
+func TestP102CloseoutRevocationAntiRollbackBindingAndSlotLifecycle(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	root, pkiDir, authV1, svc := setupTestPKI(t, now)
+
+	// 1. Issue certA & certB -> take DB snapshot BEFORE revoking certA -> revoke certA -> restore old DB snapshot!
+	_, csrA, _ := GenerateNodeCSR("node-postbk-rev", DefaultTrustDomain)
+	certA, err := svc.IssueAndRegister(context.Background(), IssueAndRegisterRequest{
+		NodeUUID: "node-postbk-rev",
+		CSRPEM:   csrA,
+		Actor:    "owner",
+		Now:      now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, csrB, _ := GenerateNodeCSR("node-postbk-ok", DefaultTrustDomain)
+	certB, err := svc.IssueAndRegister(context.Background(), IssueAndRegisterRequest{
+		NodeUUID: "node-postbk-ok",
+		CSRPEM:   csrB,
+		Actor:    "owner",
+		Now:      now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldBackupPath := filepath.Join(t.TempDir(), "old-before-revoke.db")
+	if err := svc.DB().Exec("VACUUM INTO ?", oldBackupPath).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Revoke certA AFTER the backup snapshot was created.
+	if err := svc.RevokeCertificate(context.Background(), certA.SerialNumber, "owner", "post_backup_compromise", "aud-pb-1", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restore the old DB snapshot (where certA is still "active" in SQLite, but external ledger has seq=1).
+	cfg, err := ResolvePKIDirConfig(pkiDir, DefaultTrustDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authRestored, err := LoadIssuingAuthority(cfg, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredDB := openTestDB(t, oldBackupPath)
+	restoredSvc, err := NewService(restoredDB, authRestored)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// certA MUST stay rejected even after restoring old DB snapshot!
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certA.ChainPEM, now.Add(3*time.Minute)); !errors.Is(err, ErrCertificateRevoked) {
+		t.Fatalf("expected post-backup revoked certA rejected after DB rollback, got %v", err)
+	}
+	// Because DB watermark (0) < ledger (1), unrevoked certB fails closed with ErrRevocationIntegrityLost until reconciled!
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certB.ChainPEM, now.Add(3*time.Minute)); !errors.Is(err, ErrRevocationIntegrityLost) {
+		t.Fatalf("expected ErrRevocationIntegrityLost on rolled-back DB before reconcile, got %v", err)
+	}
+	// Admin reconciles restored DB from external revocation ledger -> certB passes, certA remains revoked!
+	if err := restoredSvc.ReconcileRevocationsFromLedger(context.Background(), "admin", "aud-rec-1", now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("ReconcileRevocationsFromLedger failed: %v", err)
+	}
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certB.ChainPEM, now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("expected certB to verify after reconcile, got %v", err)
+	}
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certA.ChainPEM, now.Add(5*time.Minute)); !errors.Is(err, ErrCertificateRevoked) {
+		t.Fatalf("expected certA to stay revoked after reconcile, got %v", err)
+	}
+
+	// If external ledger is deleted/corrupted while DB watermark > 0, fail-closed until ReestablishRevocationTrust!
+	if err := os.Remove(cfg.RevocationLedgerPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certB.ChainPEM, now.Add(6*time.Minute)); !errors.Is(err, ErrRevocationIntegrityLost) {
+		t.Fatalf("expected ErrRevocationIntegrityLost when external ledger is missing, got %v", err)
+	}
+	if err := restoredSvc.ReestablishRevocationTrust(context.Background(), "admin", "rebuilt_after_disk_loss", "aud-reest-1", now.Add(7*time.Minute)); err != nil {
+		t.Fatalf("ReestablishRevocationTrust failed: %v", err)
+	}
+	if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certB.ChainPEM, now.Add(8*time.Minute)); err != nil {
+		t.Fatalf("expected certB to verify after trust re-establishment, got %v", err)
+	}
+
+	// 2. Complete certificate identity binding checks (IssuingCAID, CertFingerprint, NotAfter, KeyUsage/EKU).
+	for _, fieldMut := range []struct {
+		name string
+		col  string
+		val  any
+	}{
+		{"wrong_cert_fingerprint", "cert_fingerprint", "sha256:0000"},
+		{"wrong_issuing_ca_id", "issuing_ca_id", "deadbeef"},
+		{"wrong_not_after", "not_after", now.Add(24 * time.Hour)},
+		{"wrong_key_usage", "key_usage", "cert_sign"},
+		{"wrong_ext_key_usage", "ext_key_usage", "server_auth"},
+	} {
+		// Mutate inside a temp copy of DB row and restore after check.
+		var orig NodeCertificate
+		if err := restoredDB.Where("serial_number = ?", certB.SerialNumber).First(&orig).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := restoredDB.Model(&NodeCertificate{}).Where("serial_number = ?", certB.SerialNumber).Update(fieldMut.col, fieldMut.val).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := restoredSvc.VerifyRegisteredClientCertificate(context.Background(), certB.ChainPEM, now.Add(8*time.Minute)); !errors.Is(err, ErrInvalidClientCert) {
+			t.Fatalf("%s: expected ErrInvalidClientCert on metadata mismatch, got %v", fieldMut.name, err)
+		}
+		// Restore original column value.
+		if err := restoredDB.Save(&orig).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 3. Transactional CA slot switching: bad activation MUST NOT corrupt active slot v1!
+	badSlot, err := InitIssuingSlot(pkiDir, "bad-slot", "Bad Slot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongRoot, _ := GenerateRootCA(RootCAOptions{Now: now})
+	badCSR, _ := os.ReadFile(badSlot.CSRPath)
+	wrongSigned, _ := SignIssuingCA(wrongRoot.Certificate, wrongRoot.PrivateKey, badCSR, IssueCAOptions{Now: now})
+	if _, err := ActivateIssuingSlot(pkiDir, "bad-slot", wrongSigned.CertificatePEM, root.CertificatePEM, now.Add(9*time.Minute)); err == nil {
+		t.Fatal("expected ActivateIssuingSlot with untrusted Root CA to fail")
+	}
+	// Active slot must still be 2026-11-v1 and authV1 certs still verify!
+	afterFailCfg, err := ResolvePKIDirConfig(pkiDir, DefaultTrustDomain)
+	if err != nil || !strings.Contains(afterFailCfg.IssuingCertPath, "2026-11-v1") {
+		t.Fatalf("active slot corrupted after failed activation: %+v (%v)", afterFailCfg, err)
+	}
+	if _, err := authV1.VerifyClientCertificatePEM(certB.ChainPEM, now.Add(9*time.Minute)); err != nil {
+		t.Fatalf("existing active slot certB broke after failed activation: %v", err)
+	}
+
+	// 4. Issuing CA allowlist, retirement, and revocation (even when client resubmits removed intermediate!).
+	rotTime := now.Add(time.Hour)
+	slotV2, err := InitIssuingSlot(pkiDir, "2026-12-v2", "Issuing CA v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrV2, _ := os.ReadFile(slotV2.CSRPath)
+	signedV2, err := SignIssuingCA(root.Certificate, root.PrivateKey, csrV2, IssueCAOptions{Now: rotTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ActivateIssuingSlot(pkiDir, "2026-12-v2", signedV2.CertificatePEM, root.CertificatePEM, rotTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// During overlap, certB (from v1) still verifies.
+	cfgV2, _ := ResolvePKIDirConfig(pkiDir, DefaultTrustDomain)
+	authV2Overlap, err := LoadIssuingAuthority(cfgV2, rotTime.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authV2Overlap.VerifyClientCertificatePEM(certB.ChainPEM, rotTime.Add(time.Minute)); err != nil {
+		t.Fatalf("expected v1 certB accepted during overlap, got %v", err)
+	}
+
+	// Retire v1 -> reload authority -> client resubmitting `[leaf_v1, v1_ca]` MUST be rejected (`ErrIssuerRevoked`)!
+	if err := RetireIssuingSlot(pkiDir, "2026-11-v1", "overlap_window_ended", rotTime.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	authV2Retired, err := LoadIssuingAuthority(cfgV2, rotTime.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authV2Retired.VerifyClientCertificatePEM(certB.ChainPEM, rotTime.Add(3*time.Minute)); !errors.Is(err, ErrIssuerRevoked) {
+		t.Fatalf("expected retired v1 intermediate resubmission rejected with ErrIssuerRevoked, got %v", err)
+	}
+
+	// Revoke active slot v2 -> even BEFORE reloading authority, existing authV2Retired rejects v2 certs!
+	_, csrV2Leaf, _ := GenerateNodeCSR("node-v2-leaf", DefaultTrustDomain)
+	v2Leaf, err := authV2Retired.IssueNodeCertificate(IssueRequest{
+		NodeUUID: "node-v2-leaf",
+		CSRPEM:   csrV2Leaf,
+		Now:      rotTime.Add(3 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RevokeIssuingSlot(pkiDir, "2026-12-v2", "issuing_v2_compromised", rotTime.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authV2Retired.VerifyClientCertificatePEM(v2Leaf.ChainPEM, rotTime.Add(5*time.Minute)); !errors.Is(err, ErrIssuerRevoked) {
+		t.Fatalf("expected revoked v2 cert rejected immediately via live ledger, got %v", err)
+	}
+	if _, err := LoadIssuingAuthority(cfgV2, rotTime.Add(5*time.Minute)); !errors.Is(err, ErrIssuerRevoked) {
+		t.Fatalf("expected LoadIssuingAuthority to fail closed on revoked active slot, got %v", err)
 	}
 }
 

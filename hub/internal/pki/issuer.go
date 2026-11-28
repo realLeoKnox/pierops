@@ -28,11 +28,13 @@ const (
 
 // AuthorityConfig configures the Hub's online Issuing CA and client trust bundle.
 type AuthorityConfig struct {
-	TrustDomain        string
-	IssuingCertPath    string
-	IssuingKeyPath     string
-	ClientCABundlePath string
-	ForbiddenPublicKey ed25519.PublicKey
+	TrustDomain          string
+	IssuingCertPath      string
+	IssuingKeyPath       string
+	ClientCABundlePath   string
+	IssuerRegistryPath   string
+	RevocationLedgerPath string
+	ForbiddenPublicKey   ed25519.PublicKey
 }
 
 // IssueRequest specifies server-trusted parameters for minting an Agent leaf cert.
@@ -52,6 +54,7 @@ type IssuedCertificate struct {
 	URISAN               string    `json:"uri_san"`
 	SerialNumber         string    `json:"serial_number"`
 	PublicKeyFingerprint string    `json:"public_key_fingerprint"`
+	CertFingerprint      string    `json:"cert_fingerprint"`
 	IssuingCAID          string    `json:"issuing_ca_id"`
 	IssuedAt             time.Time `json:"issued_at"`
 	NotBefore            time.Time `json:"not_before"`
@@ -68,6 +71,7 @@ type VerifiedIdentity struct {
 	URISAN               string
 	SerialNumber         string
 	PublicKeyFingerprint string
+	CertFingerprint      string
 	IssuingCAID          string
 	NotBefore            time.Time
 	NotAfter             time.Time
@@ -75,20 +79,38 @@ type VerifiedIdentity struct {
 
 // IssuingAuthority holds the online Issuing CA keypair and client trust pools.
 type IssuingAuthority struct {
-	trustDomain       string
-	issuingCert       *x509.Certificate
-	issuingCertPEM    []byte
-	issuingKey        ed25519.PrivateKey
-	issuingCAID       string
-	rootPool          *x509.CertPool
-	intermediateCerts []*x509.Certificate
-	serialGen         func() (*big.Int, string, error)
+	trustDomain          string
+	issuingCert          *x509.Certificate
+	issuingCertPEM       []byte
+	issuingKey           ed25519.PrivateKey
+	issuingCAID          string
+	rootPool             *x509.CertPool
+	intermediateCerts    []*x509.Certificate
+	allowedIssuingDERs   map[string]struct{}
+	revokedIssuingIDs    map[string]struct{}
+	revocationLedgerPath string
+	serialGen            func() (*big.Int, string, error)
 }
 
 // LoadIssuingAuthority loads and strictly validates an online Issuing CA from disk.
 // Any permission error, symlink, key/cert mismatch, Root CA key presence,
 // ticket-key reuse, invalid BasicConstraints/MaxPathLen, or expiry fails closed.
 func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority, error) {
+	var reg *IssuerRegistry
+	if strings.TrimSpace(cfg.IssuerRegistryPath) != "" {
+		loaded, err := loadIssuerRegistry(cfg.IssuerRegistryPath)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		} else {
+			reg = loaded
+		}
+	}
+	return loadIssuingAuthorityWithRegistry(cfg, reg, now)
+}
+
+func loadIssuingAuthorityWithRegistry(cfg AuthorityConfig, reg *IssuerRegistry, now time.Time) (*IssuingAuthority, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -139,6 +161,34 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 		return nil, err
 	}
 
+	revokedIssuingIDs := make(map[string]struct{})
+	retiredOrRevokedFP := make(map[string]struct{})
+	if reg != nil {
+		for _, rec := range reg.Issuers {
+			if rec.Status == IssuingStatusRevoked {
+				revokedIssuingIDs[rec.CAID] = struct{}{}
+				retiredOrRevokedFP[rec.CertSHA256] = struct{}{}
+			} else if rec.Status == IssuingStatusRetired {
+				retiredOrRevokedFP[rec.CertSHA256] = struct{}{}
+			}
+		}
+	}
+	if ledger, lErr := loadRevocationLedger(cfg.RevocationLedgerPath); lErr == nil && ledger != nil {
+		for caID := range ledger.RevokedIssuers {
+			revokedIssuingIDs[caID] = struct{}{}
+		}
+	} else if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
+		return nil, lErr
+	}
+	activeCAID := AuthorityID(issuingCert)
+	activeFP := CertDERFingerprint(issuingCert)
+	if _, rev := revokedIssuingIDs[activeCAID]; rev {
+		return nil, fmt.Errorf("%w: active issuing CA %s is revoked", ErrIssuerRevoked, activeCAID)
+	}
+	if _, ret := retiredOrRevokedFP[activeFP]; ret {
+		return nil, fmt.Errorf("%w: active issuing CA %s is retired or revoked", ErrIssuerRevoked, activeCAID)
+	}
+
 	bundleRaw, err := readRegularFileNoSymlink(cfg.ClientCABundlePath)
 	if err != nil {
 		return nil, fmt.Errorf("read client CA bundle: %w", err)
@@ -152,6 +202,7 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 	rootCount := 0
 	var intermediates []*x509.Certificate
 	seenInter := make(map[string]struct{})
+	allowedIssuingDERs := make(map[string]struct{})
 
 	for _, c := range bundleCerts {
 		if !c.BasicConstraintsValid || !c.IsCA {
@@ -179,9 +230,17 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 				// Skip already-expired historical intermediates in bundle while keeping valid ones.
 				continue
 			}
-			k := string(c.Raw)
-			if _, dup := seenInter[k]; !dup {
-				seenInter[k] = struct{}{}
+			fp := CertDERFingerprint(c)
+			caID := AuthorityID(c)
+			if _, rev := revokedIssuingIDs[caID]; rev {
+				continue
+			}
+			if _, ret := retiredOrRevokedFP[fp]; ret {
+				continue
+			}
+			if _, dup := seenInter[fp]; !dup {
+				seenInter[fp] = struct{}{}
+				allowedIssuingDERs[fp] = struct{}{}
 				intermediates = append(intermediates, c)
 			}
 		}
@@ -189,7 +248,8 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 	if rootCount == 0 {
 		return nil, fmt.Errorf("%w: client CA bundle contains no valid Root CA", ErrInvalidCAConstraints)
 	}
-	if _, ok := seenInter[string(issuingCert.Raw)]; !ok {
+	if _, ok := seenInter[activeFP]; !ok {
+		allowedIssuingDERs[activeFP] = struct{}{}
 		intermediates = append(intermediates, issuingCert)
 	}
 
@@ -207,14 +267,17 @@ func LoadIssuingAuthority(cfg AuthorityConfig, now time.Time) (*IssuingAuthority
 	copy(privCopy, issuingKey)
 
 	return &IssuingAuthority{
-		trustDomain:       td,
-		issuingCert:       issuingCert,
-		issuingCertPEM:    normIssuingPEM,
-		issuingKey:        privCopy,
-		issuingCAID:       AuthorityID(issuingCert),
-		rootPool:          rootPool,
-		intermediateCerts: intermediates,
-		serialGen:         NewSerialNumber,
+		trustDomain:          td,
+		issuingCert:          issuingCert,
+		issuingCertPEM:       normIssuingPEM,
+		issuingKey:           privCopy,
+		issuingCAID:          activeCAID,
+		rootPool:             rootPool,
+		intermediateCerts:    intermediates,
+		allowedIssuingDERs:   allowedIssuingDERs,
+		revokedIssuingIDs:    revokedIssuingIDs,
+		revocationLedgerPath: cfg.RevocationLedgerPath,
+		serialGen:            NewSerialNumber,
 	}, nil
 }
 
@@ -310,6 +373,10 @@ func (a *IssuingAuthority) IssueNodeCertificate(req IssueRequest) (*IssuedCertif
 	if err != nil {
 		return nil, fmt.Errorf("sign node leaf certificate: %w", err)
 	}
+	leafCert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("parse signed leaf certificate: %w", err)
+	}
 	leafPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: der})
 	chainPEM := make([]byte, 0, len(leafPEM)+len(a.issuingCertPEM))
 	chainPEM = append(chainPEM, leafPEM...)
@@ -321,6 +388,7 @@ func (a *IssuingAuthority) IssueNodeCertificate(req IssueRequest) (*IssuedCertif
 		URISAN:               spiffeURI.String(),
 		SerialNumber:         serialHex,
 		PublicKeyFingerprint: validatedCSR.PublicKeyFingerprint,
+		CertFingerprint:      CertDERFingerprint(leafCert),
 		IssuingCAID:          a.issuingCAID,
 		IssuedAt:             now,
 		NotBefore:            notBefore.UTC(),
@@ -397,8 +465,32 @@ func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now t
 		return nil, fmt.Errorf("%w: leaf certificate has non-positive serial number", ErrInvalidClientCert)
 	}
 
+	// Check live revocation ledger (if configured) so runtime Issuing CA revocations
+	// take effect immediately even before authority reload.
+	liveRevokedIssuers := make(map[string]struct{}, len(a.revokedIssuingIDs))
+	for k := range a.revokedIssuingIDs {
+		liveRevokedIssuers[k] = struct{}{}
+	}
+	if a.revocationLedgerPath != "" {
+		ledger, lErr := loadRevocationLedger(a.revocationLedgerPath)
+		if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
+			return nil, lErr
+		}
+		if ledger != nil {
+			for caID := range ledger.RevokedIssuers {
+				liveRevokedIssuers[caID] = struct{}{}
+			}
+		}
+	}
+
+	// Strict Issuing CA allowlist: peer-supplied intermediate certificates are NEVER
+	// blindly trusted just because they chain to the Root CA. Any retired, revoked,
+	// or unallowlisted intermediate presented by a client is rejected immediately.
 	interPool := x509.NewCertPool()
 	for _, ic := range a.intermediateCerts {
+		if _, rev := liveRevokedIssuers[AuthorityID(ic)]; rev {
+			continue
+		}
 		interPool.AddCert(ic)
 	}
 	for _, peerCert := range certs[1:] {
@@ -408,7 +500,13 @@ func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now t
 		if peerCert.SignatureAlgorithm != x509.PureEd25519 || peerCert.PublicKeyAlgorithm != x509.Ed25519 {
 			return nil, ErrUnsupportedAlgorithm
 		}
-		interPool.AddCert(peerCert)
+		peerCAID := AuthorityID(peerCert)
+		if _, rev := liveRevokedIssuers[peerCAID]; rev {
+			return nil, fmt.Errorf("%w: client presented revoked issuing CA %s", ErrIssuerRevoked, peerCAID)
+		}
+		if _, allowed := a.allowedIssuingDERs[CertDERFingerprint(peerCert)]; !allowed {
+			return nil, fmt.Errorf("%w: client presented retired or unallowlisted issuing CA %s", ErrIssuerRevoked, peerCAID)
+		}
 	}
 
 	chains, err := leaf.Verify(x509.VerifyOptions{
@@ -435,11 +533,17 @@ func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now t
 		if !root.IsCA || root.SignatureAlgorithm != x509.PureEd25519 {
 			continue
 		}
+		if _, rev := liveRevokedIssuers[AuthorityID(issuing)]; rev {
+			continue
+		}
+		if _, allowed := a.allowedIssuingDERs[CertDERFingerprint(issuing)]; !allowed {
+			continue
+		}
 		matchedIssuing = issuing
 		break
 	}
 	if matchedIssuing == nil {
-		return nil, fmt.Errorf("%w: certificate did not chain through a valid 2-tier Issuing->Root hierarchy", ErrInvalidClientCert)
+		return nil, fmt.Errorf("%w: certificate did not chain through an active/overlap allowlisted Issuing->Root hierarchy", ErrIssuerRevoked)
 	}
 
 	leafPub, ok := leaf.PublicKey.(ed25519.PublicKey)
@@ -456,6 +560,7 @@ func (a *IssuingAuthority) VerifyClientCertificateChain(certDERs [][]byte, now t
 		URISAN:               leaf.URIs[0].String(),
 		SerialNumber:         CanonicalSerialHex(leaf.SerialNumber),
 		PublicKeyFingerprint: fp,
+		CertFingerprint:      CertDERFingerprint(leaf),
 		IssuingCAID:          AuthorityID(matchedIssuing),
 		NotBefore:            leaf.NotBefore.UTC(),
 		NotAfter:             leaf.NotAfter.UTC(),
