@@ -283,3 +283,13 @@
   - 默认构建测试：`go -C hub test` 覆盖 `internal/plugin`、`internal/notifications`、`internal/access`、`internal/server`、`internal/metricstore`、`protocol/v2`、`web/agent`、`web/api/client`、`web/api/public`、`web/api/admin`、`web/router`、`web/rpc/jsonrpc`、`web/filemanager`、`web/connection`、`web/install` 全部通过。
 - **未完成事项与边界：** P2 与 P3 尚未在两台 Debian 13 测试机上重建镜像并做端到端复验；启用 `-tags pierops_plugins` 时的 `internal/plugin` 全量测试待 Linux CI 或实机验证。
 - **对应提交：** 本次提交；前序 `de05b8d`。
+
+## 2026-11-28 · 023 · P2 + P3 Debian 13 实机联合验收通过
+
+- **目标：** 在两台公网 Debian 13（x86_64）测试机上复验 P2（Ed25519 操作票据）与 P3（默认裁剪构建）的端到端运行效果。
+- **改动：** 更新 `docs/ROADMAP.md` 当前进度（标记 P2、P3 实机复验完成，进入 P4 Docker 只读）；追加本条开发日志。无业务代码改动。
+- **验证（Debian 13 x86_64，提交 `1aa5590`）：**
+  - **Hub 机（Docker 默认裁剪构建 + Caddy 网关）：** 首次启动自动生成 Ed25519 私钥并打印公钥与 16 位指纹；核心监控、基础信息入库与登录正常；插件路由未注册（请求命中前端 SPA 兜底而非插件处理器）。
+  - **Agent 机（systemd 以 root 启动、`execution_user=pierops-exec`）：** 更新为 P2 构建并配置固定 `hub_public_key` 后，`Basic info uploaded successfully` 且建立 WSS v2 连接；`enable_exec: false` 时面板明确提示 `Agent must report PierOps Ed25519 ticket support (policy v3) matching this Hub key and enable the requested local capability` 并拒绝执行；开启 `enable_exec: true` 重启后，面板下发远程命令 `id` 经 Ed25519 票据签发/验签成功执行，返回 `uid=1000(pierops-exec) gid=1000(pierops-exec) groups=1000(pierops-exec)`（Exit Code 0）。
+- **边界：** 本轮实机未单独再测“修改为错误公钥被拒绝”（该路径已由 021 的双端单元测试覆盖）；接下来进入 P4 Docker 只读能力开发。
+- **对应提交：** 本次提交；前序 `1aa5590`。
