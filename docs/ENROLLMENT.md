@@ -131,3 +131,5 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 - 非成功注册审计保留最近约 10000 条（按分钟清理，允许当前一分钟的有限增量）；成功的注册、签发、撤销与恢复生命周期审计不受此清理影响。过期挑战记录保留 24 小时后清理。限流拒绝发生在签发/审计事务之前，不逐条写入数据库。
 - Grant 创建与撤销要求 owner、JSON 内容类型、同源 Origin/非跨站 Fetch Metadata，并执行已有敏感操作 2FA；管理页面增加验证码输入。含一次性凭证的响应显式 `Cache-Control: no-store`。
 - Hub 原监听器仍是 HTTP，生产注册只允许经已验证 HTTPS 反代到回环/隔离网络；本次没有启用 mTLS。示例 Caddy 对四个注册入口免除浏览器 BasicAuth，但仍受 Grant 校验保护。PKI 未配置时接口为 503，不能靠部署示例自动生成生产 CA。
+
+服务内部测试时钟 `Now` 只允许可信 Go 调用方设置，不属于 HTTP schema；公开兑换与恢复请求携带 `now`/`Now` 会被严格解码拒绝，凭证过期、证书有效期和恢复窗口只以 Hub 服务端时间判断。

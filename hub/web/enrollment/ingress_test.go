@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	enrollsvc "github.com/komari-monitor/komari/internal/enrollment"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"github.com/komari-monitor/komari/web/api"
 )
@@ -124,5 +125,15 @@ func TestEnrollmentBodyDeadlinePrecedesIdentityDetection(t *testing.T) {
 	remaining, _ := io.ReadAll(c.Request.Body)
 	if !bytes.Equal(remaining, body) {
 		t.Fatal("legacy identity detection read enrollment body")
+	}
+}
+
+func TestEnrollmentCallerCannotChooseServerTime(t *testing.T) {
+	for _, target := range []any{&enrollsvc.RedeemRequest{}, &enrollsvc.RecoverChallengeRequest{}, &enrollsvc.RecoverCompleteRequest{}} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/api/enrollment/v1/redeem", strings.NewReader(`{"now":"2000-01-01T00:00:00Z"}`))
+		if decodeStrictJSON(c, target) == nil {
+			t.Errorf("public request accepts caller-controlled server time: %T", target)
+		}
 	}
 }

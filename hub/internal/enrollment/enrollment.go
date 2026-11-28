@@ -127,7 +127,7 @@ type CreateGrantRequest struct {
 	TTL                        time.Duration
 	CreatedBy                  string
 	AuditRef                   string
-	Now                        time.Time
+	Now                        time.Time `json:"-"`
 }
 
 // CreatedGrant is returned ONCE at grant creation time and carries the raw
@@ -149,11 +149,11 @@ type BootstrapInfo struct {
 
 // RedeemRequest is submitted by an Agent over verified HTTPS to redeem a grant.
 type RedeemRequest struct {
-	Token     string `json:"token"`
-	RequestID string `json:"request_id"`
-	CSRPEM    string `json:"csr_pem"`
-	SourceIP  string `json:"-"`
-	Now       time.Time
+	Token     string    `json:"token"`
+	RequestID string    `json:"request_id"`
+	CSRPEM    string    `json:"csr_pem"`
+	SourceIP  string    `json:"-"`
+	Now       time.Time `json:"-"`
 }
 
 // EnrollmentResult is returned upon atomic grant redemption or authenticated
@@ -176,11 +176,11 @@ type EnrollmentResult struct {
 
 // RecoverChallengeRequest initiates lost-response recovery for a consumed grant.
 type RecoverChallengeRequest struct {
-	Token     string `json:"token"`
-	RequestID string `json:"request_id"`
-	CSRPEM    string `json:"csr_pem"`
-	SourceIP  string `json:"-"`
-	Now       time.Time
+	Token     string    `json:"token"`
+	RequestID string    `json:"request_id"`
+	CSRPEM    string    `json:"csr_pem"`
+	SourceIP  string    `json:"-"`
+	Now       time.Time `json:"-"`
 }
 
 // RecoveryChallengeResponse contains the one-time server nonce to sign.
@@ -195,13 +195,13 @@ type RecoveryChallengeResponse struct {
 // RecoverCompleteRequest completes lost-response recovery with the Agent's
 // Ed25519 signature over the recovery challenge.
 type RecoverCompleteRequest struct {
-	Token       string `json:"token"`
-	ChallengeID string `json:"challenge_id"`
-	RequestID   string `json:"request_id"`
-	CSRPEM      string `json:"csr_pem"`
-	Signature   string `json:"signature"` // base64 Ed25519 signature over RecoverySignPayload(...)
-	SourceIP    string `json:"-"`
-	Now         time.Time
+	Token       string    `json:"token"`
+	ChallengeID string    `json:"challenge_id"`
+	RequestID   string    `json:"request_id"`
+	CSRPEM      string    `json:"csr_pem"`
+	Signature   string    `json:"signature"` // base64 Ed25519 signature over RecoverySignPayload(...)
+	SourceIP    string    `json:"-"`
+	Now         time.Time `json:"-"`
 }
 
 // RecoverySignPayload builds the canonical domain-separated bytes that the
