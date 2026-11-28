@@ -68,7 +68,7 @@
         tr.appendChild(td);
         nodeRows.appendChild(tr);
       } else {
-        const opsCaps = new Set(["file.read", "file.write", "docker.read", "docker.write", "network.read", "network.interface.write", "command.exec", "terminal.open"]);
+        const opsCaps = new Set(["file.read", "file.write", "docker.read", "docker.write", "network.read", "network.interface.write", "network.key.rotate", "command.exec", "terminal.open"]);
         for (const n of nodes) {
           const tr = document.createElement("tr");
 

@@ -16,6 +16,7 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 	pkg_flags.GlobalConfig.DisableWebSsh = false
 	pkg_flags.GlobalConfig.EnableNetworkRead = false
 	pkg_flags.GlobalConfig.EnableNetworkWrite = false
+	pkg_flags.GlobalConfig.EnableNetworkKeyRotate = false
 
 	res := executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-1", Op: "discover"})
 	if res.OK || res.Error == "" {
@@ -23,14 +24,14 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 	}
 
 	pkg_flags.GlobalConfig.EnableNetworkRead = true
-	// Write ops must still be rejected when EnableNetworkWrite is false.
-	for _, writeOp := range []string{"keygen", "stage", "apply", "commit", "rollback"} {
+	// Write and rotate_key ops must still be rejected when their switches are false.
+	for _, writeOp := range []string{"keygen", "stage", "apply", "commit", "rollback", "rotate_key"} {
 		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-w", Op: writeOp})
 		if res.OK || res.Error == "" {
-			t.Fatalf("expected write op %q rejected when enable_network_write=false, got %+v", writeOp, res)
+			t.Fatalf("expected op %q rejected when local write/rotate switch is false, got %+v", writeOp, res)
 		}
 	}
-	for _, badOp := range []string{"set_peer", "rotate_key", "flush_firewall", "shell", ""} {
+	for _, badOp := range []string{"set_peer", "flush_firewall", "shell", ""} {
 		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-bad", Op: badOp})
 		if res.OK || res.Error == "" {
 			t.Fatalf("expected forbidden op %q rejected, got %+v", badOp, res)

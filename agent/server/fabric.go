@@ -53,7 +53,7 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 		res.OK = true
 		res.Result = encoded
 		return res
-	case "network.interface.write":
+	case "network.interface.write", "network.key.rotate":
 		// Forward the original Hub-signed FabricOperation verbatim so
 		// pierops-net-helper performs independent Ed25519 verification,
 		// local allowlist validation, and transactional rollback management.

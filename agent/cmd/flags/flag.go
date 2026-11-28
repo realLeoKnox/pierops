@@ -9,9 +9,10 @@ type Config struct {
 	EnableExec       bool   `json:"enable_exec" env:"AGENT_ENABLE_EXEC"`
 	EnableDockerRead   bool   `json:"enable_docker_read" env:"AGENT_ENABLE_DOCKER_READ"`
 	EnableDockerWrite  bool   `json:"enable_docker_write" env:"AGENT_ENABLE_DOCKER_WRITE"`
-	EnableNetworkRead  bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
-	EnableNetworkWrite bool   `json:"enable_network_write" env:"AGENT_ENABLE_NETWORK_WRITE"`
-	FabricHelperSocket string `json:"fabric_helper_socket" env:"AGENT_FABRIC_HELPER_SOCKET"`
+	EnableNetworkRead      bool   `json:"enable_network_read" env:"AGENT_ENABLE_NETWORK_READ"`
+	EnableNetworkWrite     bool   `json:"enable_network_write" env:"AGENT_ENABLE_NETWORK_WRITE"`
+	EnableNetworkKeyRotate bool   `json:"enable_network_key_rotate" env:"AGENT_ENABLE_NETWORK_KEY_ROTATE"`
+	FabricHelperSocket     string `json:"fabric_helper_socket" env:"AGENT_FABRIC_HELPER_SOCKET"`
 	DockerSocket       string `json:"docker_socket" env:"AGENT_DOCKER_SOCKET"`
 	FileRoots        string `json:"file_roots" env:"AGENT_FILE_ROOTS"`
 	ExecutionUser   string `json:"execution_user" env:"AGENT_EXECUTION_USER"`
@@ -74,6 +75,8 @@ func (c *Config) Allows(action string) bool {
 		return c.EnableNetworkRead
 	case "network.interface.write":
 		return c.EnableNetworkWrite
+	case "network.key.rotate":
+		return c.EnableNetworkKeyRotate
 	}
 	return false
 }
@@ -106,10 +109,13 @@ func (c *Config) Capabilities() []string {
 	if c.Allows("network.interface.write") {
 		out = append(out, "network.interface.write")
 	}
+	if c.Allows("network.key.rotate") {
+		out = append(out, "network.key.rotate")
+	}
 
 	return out
 }
 
 func (c *Config) RemoteControlEnabled() bool {
-	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read") || c.Allows("network.interface.write")
+	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read") || c.Allows("network.interface.write") || c.Allows("network.key.rotate")
 }

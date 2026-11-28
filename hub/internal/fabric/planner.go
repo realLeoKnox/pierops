@@ -22,17 +22,26 @@ type PeerSpec struct {
 	PersistentKeepaliveSec int      `json:"persistent_keepalive_sec,omitempty"`
 }
 
+// ACLRuleSpec matches agent/internal/nethelper.ACLRuleSpec JSON fields.
+type ACLRuleSpec struct {
+	SrcCIDR  string `json:"src_cidr"`
+	DstCIDR  string `json:"dst_cidr"`
+	Protocol string `json:"protocol"`
+	Ports    []int  `json:"ports,omitempty"`
+}
+
 // NodePlanSpec matches agent/internal/nethelper.InterfaceSpec JSON fields.
 type NodePlanSpec struct {
-	Interface         string     `json:"interface"`
-	AddressCIDR       string     `json:"address_cidr"`
-	ListenPort        int        `json:"listen_port"`
-	RouteTable        int        `json:"route_table"`
-	AllowedRoutes     []string   `json:"allowed_routes,omitempty"`
-	Peers             []PeerSpec `json:"peers,omitempty"`
-	Revision          int64      `json:"revision"`
-	OperationID       string     `json:"operation_id"`
-	ConfirmTimeoutSec int        `json:"confirm_timeout_sec,omitempty"`
+	Interface         string        `json:"interface"`
+	AddressCIDR       string        `json:"address_cidr"`
+	ListenPort        int           `json:"listen_port"`
+	RouteTable        int           `json:"route_table"`
+	AllowedRoutes     []string      `json:"allowed_routes,omitempty"`
+	Peers             []PeerSpec    `json:"peers,omitempty"`
+	ACLRules          []ACLRuleSpec `json:"acl_rules,omitempty"`
+	Revision          int64         `json:"revision"`
+	OperationID       string        `json:"operation_id"`
+	ConfirmTimeoutSec int           `json:"confirm_timeout_sec,omitempty"`
 }
 
 // NodePlan represents one target node's canonical desired configuration inside
@@ -77,6 +86,31 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 	members, err := s.ListAllocations(networkID)
 	if err != nil {
 		return nil, err
+	}
+	aclRows, err := s.ListACLRules(networkID)
+	if err != nil {
+		return nil, err
+	}
+	addrByNode := make(map[string]string, len(members))
+	for _, m := range members {
+		addrByNode[m.NodeUUID] = m.Address
+	}
+	var allCompiledACLs []ACLRuleSpec
+	aclByDstNode := make(map[string][]ACLRuleSpec)
+	for _, r := range aclRows {
+		srcAddr, okSrc := addrByNode[r.SrcNodeUUID]
+		dstAddr, okDst := addrByNode[r.DstNodeUUID]
+		if !okSrc || !okDst {
+			continue
+		}
+		compiled := ACLRuleSpec{
+			SrcCIDR:  srcAddr + "/32",
+			DstCIDR:  dstAddr + "/32",
+			Protocol: r.Protocol,
+			Ports:    parsePortCSV(r.Ports),
+		}
+		allCompiledACLs = append(allCompiledACLs, compiled)
+		aclByDstNode[r.DstNodeUUID] = append(aclByDstNode[r.DstNodeUUID], compiled)
 	}
 	prefix, err := netip.ParsePrefix(netItem.CIDR)
 	if err != nil {
@@ -170,6 +204,7 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 				RouteTable:    netItem.RouteTable,
 				AllowedRoutes: []string{netItem.CIDR},
 				Peers:         hubPeers,
+				ACLRules:      allCompiledACLs,
 				Revision:      plan.TargetRevision,
 				OperationID:   plan.PlanID + "-hub",
 			},
@@ -202,6 +237,7 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 					RouteTable:    netItem.RouteTable,
 					AllowedRoutes: []string{netItem.CIDR},
 					Peers:         spokePeers,
+					ACLRules:      aclByDstNode[sp.NodeUUID],
 					Revision:      plan.TargetRevision,
 					OperationID:   fmt.Sprintf("%s-sp%d", plan.PlanID, idx+1),
 				},
@@ -210,9 +246,11 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 	}
 
 	plan.Warnings = append(plan.Warnings,
-		"P9 首版仅在独立受管接口与专用路由表内应用星型拓扑，不修改默认路由与既有 wg0。",
-		"完整跨节点细粒度 ACL 将在 P10 补齐；当前默认拒绝受管接口转发，仅用于隔离测试与受控验证。",
+		"仅在独立受管接口（pf*）、专用路由表与独立 nftables 表（inet pierops_fabric_<iface>）内应用变更，不修改默认路由与宿主现有防火墙。",
 	)
+	if len(allCompiledACLs) == 0 {
+		plan.Warnings = append(plan.Warnings, "当前未配置任何 ACL 放行规则，受管接口将执行默认拒绝（drop）策略。")
+	}
 	plan.Ready = len(plan.Errors) == 0 && len(plan.Nodes) >= 2
 	plan.PlanDigest = computeCanonicalDigest(plan)
 	return plan, nil
@@ -223,15 +261,16 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 // identical state yield the exact same digest.
 func computeCanonicalDigest(plan *CanonicalPlan) string {
 	type canonicalNode struct {
-		NodeUUID   string     `json:"node_uuid"`
-		Role       string     `json:"role"`
-		Interface  string     `json:"interface"`
-		Address    string     `json:"address_cidr"`
-		ListenPort int        `json:"listen_port"`
-		RouteTable int        `json:"route_table"`
-		Routes     []string   `json:"allowed_routes"`
-		Peers      []PeerSpec `json:"peers"`
-		Revision   int64      `json:"revision"`
+		NodeUUID   string        `json:"node_uuid"`
+		Role       string        `json:"role"`
+		Interface  string        `json:"interface"`
+		Address    string        `json:"address_cidr"`
+		ListenPort int           `json:"listen_port"`
+		RouteTable int           `json:"route_table"`
+		Routes     []string      `json:"allowed_routes"`
+		Peers      []PeerSpec    `json:"peers"`
+		ACLRules   []ACLRuleSpec `json:"acl_rules"`
+		Revision   int64         `json:"revision"`
 	}
 	payload := struct {
 		NetworkID uint            `json:"network_id"`
@@ -256,6 +295,7 @@ func computeCanonicalDigest(plan *CanonicalPlan) string {
 			RouteTable: n.Spec.RouteTable,
 			Routes:     n.Spec.AllowedRoutes,
 			Peers:      n.Spec.Peers,
+			ACLRules:   n.Spec.ACLRules,
 			Revision:   n.Spec.Revision,
 		})
 	}

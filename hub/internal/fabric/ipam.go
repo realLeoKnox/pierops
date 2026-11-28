@@ -106,7 +106,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("nil database")
 	}
-	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricPlanRun{}, &FabricPlanNodeRun{}); err != nil {
+	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricACLRule{}, &FabricPlanRun{}, &FabricPlanNodeRun{}); err != nil {
 		return nil, err
 	}
 	return &Store{db: db}, nil
@@ -371,16 +371,21 @@ func (s *Store) RecordNodePublicKey(networkID uint, nodeUUID, publicKey string) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res := s.db.Model(&FabricAllocation{}).
-		Where("network_id = ? AND node_uuid = ?", networkID, strings.TrimSpace(nodeUUID)).
-		Updates(map[string]any{"public_key": strings.TrimSpace(publicKey), "updated_at": time.Now().UTC()})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		res := tx.Model(&FabricAllocation{}).
+			Where("network_id = ? AND node_uuid = ?", networkID, strings.TrimSpace(nodeUUID)).
+			Updates(map[string]any{"public_key": strings.TrimSpace(publicKey), "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Model(&FabricNetwork{}).
+			Where("id = ?", networkID).
+			Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": now}).Error
+	})
 }
 
 // ConfigureMember updates a member's star-topology role ("hub"/"spoke"),

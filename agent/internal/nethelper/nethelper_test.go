@@ -365,3 +365,109 @@ func TestUnixSocketPeerCredTicketAndReplayProtection(t *testing.T) {
 		t.Fatalf("expected unauthorized peer UID rejected, got res=%+v err=%v", unauthRes, err)
 	}
 }
+
+func TestP10AntiSpoofingACLValidationNftRendererAndRotateKey(t *testing.T) {
+	p := Policy{
+		NodeUUID:     "node-a",
+		StateDir:     t.TempDir(),
+		AllowedCIDRs: []string{"10.66.0.0/16"},
+	}
+	if err := p.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	pub1 := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	raw2 := make([]byte, 32)
+	raw2[0] = 2
+	pub2 := base64.StdEncoding.EncodeToString(raw2)
+
+	baseSpec := InterfaceSpec{
+		Interface:     "pf0",
+		AddressCIDR:   "10.66.0.1/24",
+		ListenPort:    51820,
+		RouteTable:    51820,
+		AllowedRoutes: []string{"10.66.0.0/24"},
+		Revision:      1,
+		OperationID:   "op-p10-1",
+	}
+
+	// Self-IP spoofing by a peer must be rejected.
+	spoofSelf := baseSpec
+	spoofSelf.Peers = []PeerSpec{{PublicKey: pub1, AllowedIPs: []string{"10.66.0.1/32"}}}
+	if err := p.ValidateSpec(spoofSelf); err == nil {
+		t.Fatal("peer spoofing local interface IP should be rejected")
+	}
+
+	// Overlapping peer AllowedIPs must be rejected.
+	overlapPeers := baseSpec
+	overlapPeers.Peers = []PeerSpec{
+		{PublicKey: pub1, AllowedIPs: []string{"10.66.0.0/25"}},
+		{PublicKey: pub2, AllowedIPs: []string{"10.66.0.2/32"}},
+	}
+	if err := p.ValidateSpec(overlapPeers); err == nil {
+		t.Fatal("overlapping peer AllowedIPs should be rejected")
+	}
+
+	// Valid ACL rules pass and render default-deny isolated nftables script.
+	validACL := baseSpec
+	validACL.ACLRules = []ACLRuleSpec{
+		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "tcp", Ports: []int{443, 8443}},
+		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "icmp"},
+	}
+	if err := p.ValidateSpec(validACL); err != nil {
+		t.Fatalf("expected valid ACL spec accepted, got %v", err)
+	}
+	script := RenderNftablesScript(validACL)
+	if strings.Contains(script, "flush ruleset") {
+		t.Fatal("nftables script must NEVER flush host ruleset")
+	}
+	for _, mustContain := range []string{
+		"table inet pierops_fabric_pf0",
+		`iifname "pf0" ip saddr 10.66.0.2/32 ip daddr 10.66.0.1/32 tcp dport { 443, 8443 } accept`,
+		`iifname "pf0" ip saddr 10.66.0.2/32 ip daddr 10.66.0.1/32 icmp type { echo-request, echo-reply } accept`,
+		`iifname "pf0" drop`,
+		`oifname "pf0" drop`,
+	} {
+		if !strings.Contains(script, mustContain) {
+			t.Fatalf("nftables script missing %q:\n%s", mustContain, script)
+		}
+	}
+
+	// Invalid ACL rules must fail closed.
+	for _, badRule := range []ACLRuleSpec{
+		{SrcCIDR: "0.0.0.0/0", DstCIDR: "10.66.0.1/32", Protocol: "tcp", Ports: []int{443}},
+		{SrcCIDR: "10.99.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "tcp", Ports: []int{443}},
+		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "any", Ports: []int{443}},
+		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "tcp"},
+		{SrcCIDR: "10.66.0.2/32", DstCIDR: "10.66.0.1/32", Protocol: "icmp", Ports: []int{80}},
+	} {
+		badSpec := baseSpec
+		badSpec.ACLRules = []ACLRuleSpec{badRule}
+		if err := p.ValidateSpec(badSpec); err == nil {
+			t.Fatalf("expected invalid ACL rule %+v rejected", badRule)
+		}
+	}
+
+	// Key rotation replaces key atomically with 0600 permissions, keeps 0600 .prev backup, never leaks private keys.
+	origInfo, err := EnsureKeypair(p.StateDir, "pf0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origPriv, _ := os.ReadFile(filepath.Join(p.StateDir, "keys", "pf0.key"))
+	rot, err := RotateKeypair(p.StateDir, "pf0")
+	if err != nil {
+		t.Fatalf("RotateKeypair failed: %v", err)
+	}
+	if rot.PublicKey == origInfo.PublicKey || rot.PreviousKeyID != origInfo.KeyID {
+		t.Fatalf("unexpected rotation result: orig=%+v rot=%+v", origInfo, rot)
+	}
+	newPriv, _ := os.ReadFile(filepath.Join(p.StateDir, "keys", "pf0.key"))
+	prevBackup, err := os.Stat(filepath.Join(p.StateDir, "keys", "pf0.key.prev"))
+	if err != nil || prevBackup.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 .prev backup, got err=%v", err)
+	}
+	rotJSON, _ := json.Marshal(rot)
+	if strings.Contains(string(rotJSON), strings.TrimSpace(string(origPriv))) ||
+		strings.Contains(string(rotJSON), strings.TrimSpace(string(newPriv))) {
+		t.Fatal("private key leaked into RotateKeyResult JSON")
+	}
+}

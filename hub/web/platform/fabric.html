@@ -136,6 +136,29 @@
         </table>
       </div>
 
+      <div class="iface-card" style="margin-bottom:12px">
+        <strong style="font-size:13px">细粒度 ACL 放行规则（P10 · 默认拒绝，仅限同网络成员）</strong>
+        <div class="row" style="margin-top:8px">
+          <select id="aclSrcSelect" aria-label="源节点"></select>
+          <span class="muted">→</span>
+          <select id="aclDstSelect" aria-label="目标节点"></select>
+          <select id="aclProtoSelect" aria-label="协议">
+            <option value="tcp">tcp</option>
+            <option value="udp">udp</option>
+            <option value="icmp">icmp</option>
+          </select>
+          <input id="aclPortsInput" placeholder="端口（如 443,8443；icmp 留空）" style="width:210px">
+          <input id="aclDescInput" placeholder="备注（可选）" style="width:160px">
+          <button id="addAclBtn" type="button">添加放行规则</button>
+        </div>
+        <div style="overflow-x:auto;margin-top:8px">
+          <table>
+            <thead><tr><th>源节点</th><th>目标节点</th><th>协议</th><th>端口</th><th>备注</th><th>操作</th></tr></thead>
+            <tbody id="aclRows"></tbody>
+          </table>
+        </div>
+      </div>
+
       <div id="planBox" class="iface-card" hidden>
         <div class="row" style="justify-content:space-between">
           <strong id="planTitle">计划预览</strong>

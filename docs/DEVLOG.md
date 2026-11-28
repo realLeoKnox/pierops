@@ -549,3 +549,29 @@
   - `make check-public` 通过。
 - **未完成事项与边界：** P7–P9 尚未在 Debian 13 真机/多节点隔离环境中实测真实 WireGuard 隧道握手、跨节点回滚与断线恢复；P10（细粒度 ACL、跨网络隔离、密钥轮换与生产上线门槛）尚未实施。
 - **对应提交：** 本次提交；前序 `a205704`。
+
+## 2026-11-28 · 037 · P10 PierOps Fabric Security（细粒度默认拒绝 ACL、跨网络隔离、反欺骗与本地密钥轮换）
+
+- **目标：** 按 `docs/FABRIC-ROADMAP.md` 第 06、09、10 节独立实现 P10（Fabric Security），交付默认拒绝细粒度 ACL、跨网络隔离、Peer 反源地址欺骗校验、本地 X25519 密钥轮换与安全门槛复核。
+- **改动：**
+  - **细粒度权限、v2 协议与 Agent 轮换开关（`hub/internal/access/access.go`、`hub/protocol/v2/{ticket,ticket_test}.go`、`agent/protocol/v2/{ticket,ticket_test}.go`、`agent/cmd/flags/flag.go`、`agent/cmd/root.go`、`agent/server/fabric{,_test}.go`）：**
+    - 新增 `network.acl.write` 与 `network.key.rotate` 细粒度写动作；`v2.FabricAction` 新增 `rotate_key` → `network.key.rotate`。
+    - Agent 新增默认关闭开关 `enable_network_key_rotate`（`AGENT_ENABLE_NETWORK_KEY_ROTATE`，受 `disable_web_ssh` 约束），仅开启后允许转发已签名的 `rotate_key` 请求至本地 `pierops-net-helper`。
+  - **`net-helper` ACL 校验、反欺骗、独立接口 nftables 渲染与密钥轮换（`agent/internal/nethelper/{policy,nftables,backend_linux,keys,state,server,nethelper_test}.go`）：**
+    - `InterfaceSpec` 扩展 `ACLRules []ACLRuleSpec`；`ValidateSpec` 校验协议（仅 `tcp`/`udp`/`icmp`）、端口范围（`1..65535`）、规则数量上限（64）、源/目标必须落在本机 `allowed_cidrs` 私网内；同时增加 Peer 反欺骗校验（拒绝冒充本机 IP 与 Peer 间 `AllowedIPs` 重叠）。
+    - 新增 `RenderNftablesScript` 与按接口隔离的 nftables 表名 `inet pierops_fabric_<iface>`，绝不执行 `flush ruleset`、不覆盖宿主防火墙，在 `input` 与 `forward` 链均按 `established,related` → 明确白名单 → 默认 `drop` 执行。
+    - 新增 `RotateKeypair` / `Manager.RotateKey`：以 `0600` 备份旧私钥至 `<iface>.key.prev`，原子生成新 X25519 私钥（`0600`），仅返回新公钥、新旧 KeyID 与单私钥切换窗口说明。
+  - **Hub ACL 存储、跨网络隔离规划、REST 与 UI（`hub/internal/fabric/{acl,ipam,planner,planner_test}.go`、`hub/web/fabric/{client,client_test,orchestrator,security}.go`、`hub/web/api/access.go`、`hub/web/router/router.go`、`hub/web/platform/{access,dashboard,fabric}.js`、`hub/web/platform/fabric.html`、`docs/{FABRIC,FABRIC-SECURITY,AGENT-POLICY,ROADMAP}.md`、`README.md`、`packaging/agent/agent.readonly.example.json`）：**
+    - 新增 `FabricACLRule` 存储，强校验源/目标节点必须同属当前网络（拒绝跨网络引用）并递增 `revision`；`BuildStarPlan` 按最小权限编译 ACL（`hub` 获得本网全部规则，`spoke` 仅获得目标指向本节点的规则）并纳入 `plan_digest`。
+    - 新增 `GET/POST /api/admin/fabric/networks/:id/acls`、`DELETE /api/admin/fabric/networks/:id/acls/:rule_id` 及 `POST /api/admin/fabric/nodes/:uuid/rotate-key`（强制 `confirm="ROTATE"` 并自动更新 IPAM 公钥与 `revision`）；编排预检补充 `network.acl.write` 校验；`/api/admin/fabric/ui` 新增 ACL 规则管理与节点轮换密钥入口。
+- **关键决定：**
+  - nftables 表按接口命名为 `inet pierops_fabric_<iface>`，避免同一节点接入多个受管网络时互相清空规则，同时严格隔离宿主现有防火墙。
+  - 轮换密钥后自动递增 `network.revision`，使任何旧计划 CAS 失效，强制操作者重新预览并下发新公钥至所有对端 Peer。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `GOTOOLCHAIN=go1.26.11 make protocol-check fmt-check vet`（含 `GOOS=windows`）通过。
+  - Hub / Agent / `pierops-net-helper` 三端二进制编译通过。
+  - Hub 单测：`go -C hub test ./protocol/v2 ./internal/access ./internal/audit ./internal/fabric ./web/fabric ./web/docker ./web/agent ./web/router` 全部通过（含跨网络 ACL 拒绝、最小权限 ACL 编译）。
+  - Agent 单测：`go -C agent test ./protocol/v2 ./internal/wireguard ./internal/nethelper ./internal/docker ./internal/localpolicy ./server` 全部通过（含反源地址欺骗、Peer 重叠拒绝、ACL 合法性/非法拒绝、nftables 默认拒绝脚本渲染、密钥轮换 `0600` 备份与无私钥泄漏断言）。
+  - `make check-public` 通过。
+- **未完成事项与边界：** P7–P10 已完成本地实现与单测，但尚未在 Debian 13 真机/隔离 Linux 环境中完成真实 WireGuard/nftables 抓包、回滚与密钥轮换实机验收；生产级网络写能力开放前须完成该实机门槛验证。后续可选阶段为 P11（多核心/复杂拓扑）与 P12（可选 Gateway 服务发布）。
+- **对应提交：** 本次提交；前序 `d8b6538`。

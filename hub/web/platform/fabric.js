@@ -393,10 +393,60 @@ async function loadSelectedNetworkDetails() {
   if (!selectedNetID) return;
   const net = fabricNetworks.find(n => n.id === selectedNetID);
   try {
-    const [allocs, runs] = await Promise.all([
+    const [allocs, acls, runs] = await Promise.all([
       apiGet(`/api/admin/fabric/networks/${selectedNetID}/allocations`),
+      apiGet(`/api/admin/fabric/networks/${selectedNetID}/acls`),
       apiGet(`/api/admin/fabric/networks/${selectedNetID}/runs`),
     ]);
+    const aclSrcSel = byId('aclSrcSelect');
+    const aclDstSel = byId('aclDstSelect');
+    if (aclSrcSel && aclDstSel) {
+      aclSrcSel.replaceChildren();
+      aclDstSel.replaceChildren();
+      for (const m of (allocs || [])) {
+        const o1 = el('option', `${nodeLabel(m.node_uuid)} (${m.address})`, '');
+        o1.value = m.node_uuid;
+        aclSrcSel.appendChild(o1);
+        const o2 = el('option', `${nodeLabel(m.node_uuid)} (${m.address})`, '');
+        o2.value = m.node_uuid;
+        aclDstSel.appendChild(o2);
+      }
+    }
+    const aclRows = byId('aclRows');
+    if (aclRows) {
+      aclRows.replaceChildren();
+      if (!acls || !acls.length) {
+        const tr = document.createElement('tr');
+        const td = el('td', '暂无放行规则（默认拒绝受管接口全部入站/转发流量）。', 'muted');
+        td.colSpan = 6;
+        tr.appendChild(td);
+        aclRows.appendChild(tr);
+      } else {
+        for (const r of acls) {
+          const tr = document.createElement('tr');
+          tr.appendChild(el('td', nodeLabel(r.src_node_uuid)));
+          tr.appendChild(el('td', nodeLabel(r.dst_node_uuid)));
+          tr.appendChild(el('td', r.protocol, 'mono'));
+          tr.appendChild(el('td', r.ports || '-', 'mono'));
+          tr.appendChild(el('td', r.description || '-', 'muted'));
+          const tdDel = document.createElement('td');
+          const delBtn = el('button', '删除', '');
+          delBtn.type = 'button';
+          delBtn.addEventListener('click', async () => {
+            try {
+              await apiSend(`/api/admin/fabric/networks/${selectedNetID}/acls/${r.id}`, 'DELETE', {});
+              setOrchMsg('已删除 ACL 规则，请重新生成计划预览并应用。', false);
+              await loadNetworks();
+            } catch (err) {
+              setOrchMsg('删除 ACL 失败：' + err.message, true);
+            }
+          });
+          tdDel.appendChild(delBtn);
+          tr.appendChild(tdDel);
+          aclRows.appendChild(tr);
+        }
+      }
+    }
     const tbody = byId('memberRows');
     tbody.replaceChildren();
     if (!allocs || !allocs.length) {
@@ -469,8 +519,28 @@ async function loadSelectedNetworkDetails() {
             setOrchMsg('生成公钥失败：' + err.message, true);
           }
         });
+        const rotBtn = el('button', '轮换密钥', '');
+        rotBtn.type = 'button';
+        rotBtn.style.marginLeft = '6px';
+        rotBtn.addEventListener('click', async () => {
+          const typed = window.prompt(`确认轮换节点 ${nodeLabel(m.node_uuid)} 的 WireGuard 私钥？\n将产生短暂切换中断，需随后重新执行星型计划下发新公钥。\n请输入 ROTATE 确认：`, '');
+          if (typed !== 'ROTATE') return;
+          try {
+            setOrchMsg(`正在请求 ${nodeLabel(m.node_uuid)} 轮换本地 WireGuard 密钥...`, false);
+            const rot = await apiSend(`/api/admin/fabric/nodes/${encodeURIComponent(m.node_uuid)}/rotate-key`, 'POST', {
+              interface: net ? net.interface_name : 'pf0',
+              network_id: selectedNetID,
+              confirm: 'ROTATE',
+            });
+            setOrchMsg(`密钥已轮换（新 KeyID=${rot.key_id}）。请重新生成计划预览并执行分阶段下发以同步对端 Peer。`, false);
+            await loadNetworks();
+          } catch (err) {
+            setOrchMsg('轮换密钥失败：' + err.message, true);
+          }
+        });
         tdAct.appendChild(saveBtn);
         tdAct.appendChild(kgBtn);
+        tdAct.appendChild(rotBtn);
         tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }
@@ -604,6 +674,27 @@ byId('allocBtn').addEventListener('click', async () => {
   }
 });
 byId('previewPlanBtn').addEventListener('click', () => previewCurrentPlan());
+byId('addAclBtn').addEventListener('click', async () => {
+  if (!selectedNetID) return;
+  const proto = byId('aclProtoSelect').value;
+  const rawPorts = byId('aclPortsInput').value.trim();
+  const ports = rawPorts ? rawPorts.split(',').map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n >= 1 && n <= 65535) : [];
+  try {
+    await apiSend(`/api/admin/fabric/networks/${selectedNetID}/acls`, 'POST', {
+      src_node_uuid: byId('aclSrcSelect').value,
+      dst_node_uuid: byId('aclDstSelect').value,
+      protocol: proto,
+      ports,
+      description: byId('aclDescInput').value.trim(),
+    });
+    byId('aclPortsInput').value = '';
+    byId('aclDescInput').value = '';
+    setOrchMsg('已添加 ACL 放行规则并递增网络版本，请重新生成计划预览。', false);
+    await loadNetworks();
+  } catch (e) {
+    setOrchMsg('添加 ACL 规则失败：' + e.message, true);
+  }
+});
 byId('applyPlanBtn').addEventListener('click', async () => {
   if (!selectedNetID || !lastPreviewPlan || !lastPreviewPlan.ready) return;
   const confirmDigest = byId('confirmDigestInput').value.trim();

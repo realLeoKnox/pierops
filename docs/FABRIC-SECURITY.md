@@ -44,3 +44,14 @@
 - **Peer `AllowedIPs` 强校验**：`pierops-net-helper` 独立校验每个 Peer 的 32 字节 Base64 公钥、去重、`persistent_keepalive_sec`（`0..300`）、端点格式，以及所有 `AllowedIPs` 必须严格落在本机 `allowed_cidrs` 私网范围内（拒绝 `0.0.0.0/0` 与未授权子网通告）。
 - **多节点全量授权预检与并发互斥**：`HandleApplyPlan` 在触碰任何节点前校验全部目标节点的 `network.interface.write` + `network.peer.write` 权限，结合 `base_revision` + `confirm_digest` CAS 与 Hub 级互斥锁防止并发过期计划覆盖。
 - **P10 前的生产边界声明**：当前 `inet pierops_fabric` 保持受管接口转发默认拒绝，尚未交付完整跨节点端口/协议细粒度 ACL 与密钥轮换（将在 P10 补齐），因此 P9 仅面向隔离测试环境与明确允许的受控验证，P10 完成前不宣称通用生产级网络写能力。
+
+---
+
+## 6. P10 安全策略复核与生产上线门槛
+
+- **默认拒绝与按接口隔离表**：每个受管接口独占 `inet pierops_fabric_<iface>`，多网络互不覆盖且不触碰宿主现有防火墙；未命中明确 `(src_ip, dst_ip, proto, dport)` 白名单的入站与转发流量一律 `drop`。
+- **跨网络隔离与反源地址欺骗**：Hub 在创建 ACL 时拒绝引用跨网络节点；`net-helper` 在本地再次拒绝 `0.0.0.0/0`、越界 `allowed_cidrs`、Peer 冒充本机 IP 及 Peer 间 `AllowedIPs` 重叠。
+- **密钥轮换与失联节点带外撤权**：
+  - 在线节点轮换后立即更新 IPAM 公钥并递增 `revision`，要求人工确认重新下发星型计划以同步所有对端 Peer。
+  - 若某节点失联导致无法在线轮换，操作者应立即从对应网络的成员列表中移除该节点并执行一次新的星型计划，将其旧公钥从 `hub` 与其他节点清除；若 Hub 本身怀疑受损，须通过节点带外管理通道（SSH/控制台）停止 `pierops-net-helper` 并清理 `pf*` 接口与 `inet pierops_fabric_*` 表。
+- **生产上线前强制实机门槛**：P10 代码与单测在本地通过不代表已完成生产验证；启用生产级网络写能力前，必须在隔离 Linux 环境中完成真实抓包验证（默认拒绝、放行端口、跨网络拒绝、错误 `AllowedIPs`/伪造源地址拒绝、不覆盖宿主防火墙、密钥轮换窗口、Hub 签名密钥轮换与备份恢复演练）。

@@ -24,19 +24,9 @@ func (b *LinuxBackend) ApplyFirewall(ctx context.Context, spec InterfaceSpec) er
 	if err != nil {
 		return fmt.Errorf("nft binary not found: %w", err)
 	}
-	// Minimal fail-closed isolation table scoped strictly to ManagedNftTable
-	// and the dedicated pf* interface. Host firewall tables are untouched.
-	script := fmt.Sprintf(`add table inet %s
-delete table inet %s
-table inet %s {
-  chain forward {
-    type filter hook forward priority 0; policy accept;
-    iifname "%s" drop
-    oifname "%s" drop
-  }
-}
-`, ManagedNftTable, ManagedNftTable, ManagedNftTable, spec.Interface, spec.Interface)
-	return runWithInput(ctx, nftPath, []string{"-f", "-"}, script)
+	// Minimal fail-closed per-interface isolation table (`inet pierops_fabric_<iface>`).
+	// Host firewall tables are never flushed or modified.
+	return runWithInput(ctx, nftPath, []string{"-f", "-"}, RenderNftablesScript(spec))
 }
 
 func (b *LinuxBackend) ApplyInterface(ctx context.Context, spec InterfaceSpec, privateKeyPath string) error {
@@ -117,7 +107,7 @@ func (b *LinuxBackend) RemoveFirewall(ctx context.Context, iface string) error {
 	if err != nil {
 		return nil
 	}
-	_ = runCmd(ctx, nftPath, "delete", "table", "inet", ManagedNftTable)
+	_ = runCmd(ctx, nftPath, "delete", "table", "inet", NftTableName(iface))
 	return nil
 }
 

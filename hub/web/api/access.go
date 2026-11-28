@@ -61,6 +61,7 @@ func RequirePlatformAccess() gin.HandlerFunc {
 		"GET /api/admin/fabric/ui.js":                                true,
 		"GET /api/admin/fabric/nodes/:uuid/status":                   true,
 		"POST /api/admin/fabric/nodes/:uuid/keygen":                  true,
+		"POST /api/admin/fabric/nodes/:uuid/rotate-key":              true,
 	}
 	return func(c *gin.Context) {
 		if !operations[c.Request.Method+" "+c.FullPath()] && !AuthorizeOperation(c, access.Manage, "") {

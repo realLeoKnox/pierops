@@ -2,6 +2,7 @@ package fabric
 
 import (
 	"encoding/base64"
+	"errors"
 	"testing"
 )
 
@@ -135,5 +136,54 @@ func TestPlanRunPersistenceAndTransitions(t *testing.T) {
 	loaded, err := s.GetPlanRun(plan.PlanID)
 	if err != nil || loaded.Run.Status != PlanStatusPartialCommitted {
 		t.Fatalf("GetPlanRun mismatch: %+v (%v)", loaded, err)
+	}
+}
+
+func TestACLCompilationAndCrossNetworkIsolation(t *testing.T) {
+	s := testStore(t)
+	netA, err := s.CreateNetwork("net-a", "10.66.30.0/24", "pf0", 51820)
+	if err != nil {
+		t.Fatal(err)
+	}
+	netB, err := s.CreateNetwork("net-b", "10.66.31.0/24", "pf1", 51821)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.AllocateNodeIP(netA.ID, "hub-a", "10.66.30.1")
+	_, _ = s.AllocateNodeIP(netA.ID, "sp-a1", "10.66.30.2")
+	_, _ = s.AllocateNodeIP(netA.ID, "sp-a2", "10.66.30.3")
+	_, _ = s.AllocateNodeIP(netB.ID, "node-b", "10.66.31.1")
+
+	_, _ = s.ConfigureMember(netA.ID, "hub-a", RoleHub, "203.0.113.10:51820", 51820)
+	_ = s.RecordNodePublicKey(netA.ID, "hub-a", fixtureWGPub(21))
+	_ = s.RecordNodePublicKey(netA.ID, "sp-a1", fixtureWGPub(22))
+	_ = s.RecordNodePublicKey(netA.ID, "sp-a2", fixtureWGPub(23))
+
+	// Cross-network ACL referencing node-b from net-a MUST fail closed.
+	if _, err := s.CreateACLRule(netA.ID, "sp-a1", "node-b", "tcp", []int{443}, "cross-net"); !errors.Is(err, ErrCrossNetworkACL) {
+		t.Fatalf("expected ErrCrossNetworkACL, got %v", err)
+	}
+
+	// Valid same-network ACL rule compiles to hub and destination spoke only.
+	rule, err := s.CreateACLRule(netA.ID, "sp-a1", "sp-a2", "tcp", []int{8443, 443}, "allow https")
+	if err != nil || rule.Ports != "443,8443" {
+		t.Fatalf("CreateACLRule failed: %+v (%v)", rule, err)
+	}
+
+	plan, err := s.BuildStarPlan(netA.ID)
+	if err != nil || !plan.Ready {
+		t.Fatalf("BuildStarPlan with ACL failed: %v %+v", err, plan)
+	}
+	// hub-a gets the rule; sp-a2 (destination) gets the rule; sp-a1 (source only) gets 0 inbound ACL rules.
+	if len(plan.Nodes[0].Spec.ACLRules) != 1 {
+		t.Fatalf("expected hub to receive 1 ACL rule, got %d", len(plan.Nodes[0].Spec.ACLRules))
+	}
+	for _, n := range plan.Nodes[1:] {
+		if n.NodeUUID == "sp-a2" && len(n.Spec.ACLRules) != 1 {
+			t.Fatalf("expected destination sp-a2 to receive 1 ACL rule, got %d", len(n.Spec.ACLRules))
+		}
+		if n.NodeUUID == "sp-a1" && len(n.Spec.ACLRules) != 0 {
+			t.Fatalf("expected non-destination sp-a1 to receive 0 ACL rules, got %d", len(n.Spec.ACLRules))
+		}
 	}
 }

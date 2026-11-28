@@ -111,3 +111,16 @@ P9 在 P8 基础上交付声明式 IPv4 星型（`hub-spoke`）自动组网、�
   2. `Apply`：先核心节点后边缘节点；`pierops-net-helper` 幂等同步 `Peers`（清理已移除旧 Peer 并更新目标 Peer）。若任一节点失败，协调器逆序对所有已 apply 节点发送签名 `rollback` 补偿。
   3. `Commit`：全部 apply 成功后逐节点提交并通过乐观 CAS 递增 `network.revision`；若部分节点 commit 失败或超时，明确持久化为 `partial_committed` 与节点级 `unknown` / `failed` 状态，绝不以超时断言未执行。
 - **执行记录与界面**：`GET /api/admin/fabric/networks/:id/runs`、`GET /api/admin/fabric/runs/:plan_id` 及 `/api/admin/fabric/ui` 提供完整的星型网络管理、成员配置、本机公钥生成、计划预览、摘要二次确认执行与历史执行状态展示。
+
+---
+
+## 7. P10 — Fabric Security（细粒度 ACL、跨网络隔离与密钥轮换）
+
+- **细粒度 ACL（默认拒绝）**：
+  - Hub 接口：`GET/POST /api/admin/fabric/networks/:id/acls`、`DELETE /api/admin/fabric/networks/:id/acls/:rule_id`；规则强校验源/目标节点必须同属当前网络（拒绝跨网络引用），协议仅允许 `tcp`/`udp`/`icmp`，端口 `1..65535`。
+  - 规划器按最小权限编译：`hub` 获得本网全部 ACL 规则，`spoke` 仅获得目标指向本节点的规则；变更 ACL 会递增 `network.revision` 并改变 `plan_digest`。
+  - `pierops-net-helper` 为每个受管接口生成独立 nftables 表 `inet pierops_fabric_<iface>`（绝不清空宿主防火墙），在 `input` 与 `forward` 链均按 `established,related` → 明确白名单 → 默认 `drop` 执行。
+- **反欺骗校验**：`net-helper` 拒绝任何 Peer 的 `/32` `AllowedIPs` 冒充本接口 IP，并拒绝同一接口上不同 Peer 的 `AllowedIPs` 重叠。
+- **本地密钥轮换（`network.key.rotate`）**：
+  - 需本机独立开启 `enable_network_key_rotate: true`，Hub 接口 `POST /api/admin/fabric/nodes/:uuid/rotate-key` 要求显式 `confirm: "ROTATE"`。
+  - `net-helper` 先以 `0600` 备份旧私钥至 `<iface>.key.prev`，再原子生成新 X25519 私钥（`0600`），返回新公钥并递增 `network.revision`；因 WireGuard 单接口仅持一把本地私钥，轮换后须重新执行一次星型计划将新公钥分发给对端 Peer（存在短暂切换中断窗口）。

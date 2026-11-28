@@ -259,9 +259,10 @@ func HandleApplyPlan(c *gin.Context) {
 	meta := api.OperationMeta(c)
 	for _, n := range plan.Nodes {
 		if access.Default().Check(meta, access.NetworkInterfaceWrite, n.NodeUUID) != nil ||
-			access.Default().Check(meta, access.NetworkPeerWrite, n.NodeUUID) != nil {
+			access.Default().Check(meta, access.NetworkPeerWrite, n.NodeUUID) != nil ||
+			(len(n.Spec.ACLRules) > 0 && access.Default().Check(meta, access.NetworkACLWrite, n.NodeUUID) != nil) {
 			_ = access.Default().Audit(meta, access.NetworkInterfaceWrite, n.NodeUUID, "denied", "orchestrate_preflight_denied")
-			api.RespondError(c, http.StatusForbidden, "missing network.interface.write or network.peer.write on target node "+n.NodeUUID)
+			api.RespondError(c, http.StatusForbidden, "missing required network write/peer/acl permission on target node "+n.NodeUUID)
 			return
 		}
 	}

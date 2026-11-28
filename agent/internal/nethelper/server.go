@@ -161,6 +161,9 @@ func (s *Server) HandleOperation(ctx context.Context, op v2.FabricOperation) v2.
 	case "keygen":
 		iface, _ := op.Args["interface"].(string)
 		payload, err = s.manager.Keygen(iface)
+	case "rotate_key":
+		iface, _ := op.Args["interface"].(string)
+		payload, err = s.manager.RotateKey(iface)
 	case "stage":
 		spec, parseErr := decodeInterfaceSpec(op.Args)
 		if parseErr != nil {
@@ -218,8 +221,11 @@ func (s *Server) verifyAndConsumeTicket(op v2.FabricOperation) error {
 	if err != nil {
 		return err
 	}
-	if t.Action != "network.interface.write" {
+	if t.Action != "network.interface.write" && t.Action != "network.key.rotate" {
 		return errors.New("ticket action is not permitted by net-helper")
+	}
+	if op.Op == "rotate_key" && t.Action != "network.key.rotate" {
+		return errors.New("rotate_key requires network.key.rotate ticket action")
 	}
 	for nonce, exp := range s.seenNonce {
 		if exp <= now.UnixMilli() {

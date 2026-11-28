@@ -76,6 +76,22 @@ func (m *Manager) Keygen(iface string) (KeyInfo, error) {
 	return EnsureKeypair(m.policy.StateDir, iface)
 }
 
+func (m *Manager) RotateKey(iface string) (RotateKeyResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.policy.ValidateInterfaceName(iface); err != nil {
+		return RotateKeyResult{}, err
+	}
+	st, err := m.loadStateLocked(iface)
+	if err != nil {
+		return RotateKeyResult{}, err
+	}
+	if st.Status == StateQuarantined {
+		return RotateKeyResult{}, errors.New("interface is quarantined; manual recovery required before key rotation")
+	}
+	return RotateKeypair(m.policy.StateDir, iface)
+}
+
 func (m *Manager) Stage(spec InterfaceSpec) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -93,6 +93,91 @@ func EnsureKeypair(stateDir, iface string) (KeyInfo, error) {
 	return buildKeyInfo(iface, priv.PublicKey().Bytes(), true), nil
 }
 
+// RotateKeyResult returns ONLY the newly generated public key metadata and
+// explicit cutover window guidance. Private keys are never exported.
+type RotateKeyResult struct {
+	Interface     string `json:"interface"`
+	PublicKey     string `json:"public_key"`
+	KeyID         string `json:"key_id"`
+	PreviousKeyID string `json:"previous_key_id,omitempty"`
+	CutoverNote   string `json:"cutover_note"`
+}
+
+// RotateKeypair generates a fresh WireGuard X25519 private key locally (0600),
+// backing up any previous key to `<iface>.key.prev` (0600) before atomic
+// replacement. Because a single WireGuard interface holds only one local
+// private key, callers must re-apply the network plan to distribute the new
+// public key to peers (brief cutover window).
+func RotateKeypair(stateDir, iface string) (RotateKeyResult, error) {
+	keyPath, err := keyFilePath(stateDir, iface)
+	if err != nil {
+		return RotateKeyResult{}, err
+	}
+	var prevKeyID string
+	if raw, err := os.ReadFile(keyPath); err == nil {
+		if prevBytes, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw))); decErr == nil && len(prevBytes) == 32 {
+			if prevPriv, keyErr := ecdh.X25519().NewPrivateKey(prevBytes); keyErr == nil {
+				prevKeyID = buildKeyInfo(iface, prevPriv.PublicKey().Bytes(), false).KeyID
+			}
+		}
+		// Keep a 0600 local backup of the previous key for emergency out-of-band recovery.
+		prevPath := keyPath + ".prev"
+		_ = os.WriteFile(prevPath, raw, 0o600)
+		_ = os.Chmod(prevPath, 0o600)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return RotateKeyResult{}, errors.New("failed to access local key store")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+		return RotateKeyResult{}, errors.New("failed to create local key directory")
+	}
+	_ = os.Chmod(stateDir, 0o700)
+	_ = os.Chmod(filepath.Dir(keyPath), 0o700)
+
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return RotateKeyResult{}, errors.New("failed to generate rotated X25519 keypair")
+	}
+	encodedPriv := base64.StdEncoding.EncodeToString(priv.Bytes()) + "\n"
+	tmpPath := keyPath + ".rot.tmp"
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return RotateKeyResult{}, errors.New("failed to write rotated key file")
+	}
+	if _, err := f.WriteString(encodedPriv); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return RotateKeyResult{}, errors.New("failed to write rotated key file")
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return RotateKeyResult{}, errors.New("failed to enforce 0600 permissions on rotated key")
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return RotateKeyResult{}, errors.New("failed to sync rotated key file")
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return RotateKeyResult{}, errors.New("failed to close rotated key file")
+	}
+	if err := os.Rename(tmpPath, keyPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return RotateKeyResult{}, errors.New("failed to commit rotated key file")
+	}
+
+	info := buildKeyInfo(iface, priv.PublicKey().Bytes(), true)
+	return RotateKeyResult{
+		Interface:     iface,
+		PublicKey:     info.PublicKey,
+		KeyID:         info.KeyID,
+		PreviousKeyID: prevKeyID,
+		CutoverNote:   "WireGuard single-key interface constraint: re-apply the network plan to distribute the new public key to peers; brief tunnel cutover interruption is expected.",
+	}, nil
+}
+
 func hasLocalKeypair(stateDir, iface string) bool {
 	keyPath, err := keyFilePath(stateDir, iface)
 	if err != nil {

@@ -63,19 +63,29 @@ type PeerSpec struct {
 	PersistentKeepaliveSec int      `json:"persistent_keepalive_sec,omitempty"`
 }
 
+// ACLRuleSpec describes one default-deny allowlist rule enforced inside the
+// dedicated per-interface nftables table (`inet pierops_fabric_<iface>`).
+type ACLRuleSpec struct {
+	SrcCIDR  string `json:"src_cidr"`
+	DstCIDR  string `json:"dst_cidr"`
+	Protocol string `json:"protocol"` // tcp | udp | icmp
+	Ports    []int  `json:"ports,omitempty"`
+}
+
 // InterfaceSpec is the structured, allowlist-validated interface configuration
 // applied by pierops-net-helper. Arbitrary shell commands, raw nft scripts,
 // and default routes are never accepted.
 type InterfaceSpec struct {
-	Interface         string     `json:"interface"`
-	AddressCIDR       string     `json:"address_cidr"`
-	ListenPort        int        `json:"listen_port"`
-	RouteTable        int        `json:"route_table"`
-	AllowedRoutes     []string   `json:"allowed_routes,omitempty"`
-	Peers             []PeerSpec `json:"peers,omitempty"`
-	Revision          int64      `json:"revision"`
-	OperationID       string     `json:"operation_id"`
-	ConfirmTimeoutSec int        `json:"confirm_timeout_sec,omitempty"`
+	Interface         string        `json:"interface"`
+	AddressCIDR       string        `json:"address_cidr"`
+	ListenPort        int           `json:"listen_port"`
+	RouteTable        int           `json:"route_table"`
+	AllowedRoutes     []string      `json:"allowed_routes,omitempty"`
+	Peers             []PeerSpec    `json:"peers,omitempty"`
+	ACLRules          []ACLRuleSpec `json:"acl_rules,omitempty"`
+	Revision          int64         `json:"revision"`
+	OperationID       string        `json:"operation_id"`
+	ConfirmTimeoutSec int           `json:"confirm_timeout_sec,omitempty"`
 }
 
 func (p *Policy) Normalize() error {
@@ -179,6 +189,7 @@ func (p *Policy) ValidateSpec(spec InterfaceSpec) error {
 		return errors.New("peer count exceeds local helper limit (256)")
 	}
 	seenPeerKeys := make(map[string]struct{}, len(spec.Peers))
+	var peerPrefixes []netip.Prefix
 	for i, peer := range spec.Peers {
 		pk := strings.TrimSpace(peer.PublicKey)
 		rawKey, decErr := base64.StdEncoding.DecodeString(pk)
@@ -213,6 +224,49 @@ func (p *Policy) ValidateSpec(spec InterfaceSpec) error {
 			if !p.prefixAllowed(ap) {
 				return fmt.Errorf("peer[%d] allowed_ips %q is outside local allowed_cidrs", i, rawAllowed)
 			}
+			// Anti-spoofing: a peer with /32 must never claim this node's own IP,
+			// and distinct peers must not overlap AllowedIPs on the same interface.
+			if ap.Bits() == 32 && ap.Addr() == addrPrefix.Addr() {
+				return fmt.Errorf("peer[%d] allowed_ips %q spoofs local interface address", i, rawAllowed)
+			}
+			for _, prev := range peerPrefixes {
+				if prev.Overlaps(ap) {
+					return fmt.Errorf("peer[%d] allowed_ips %q overlaps another peer prefix %s", i, rawAllowed, prev.String())
+				}
+			}
+			peerPrefixes = append(peerPrefixes, ap)
+		}
+	}
+
+	if len(spec.ACLRules) > 64 {
+		return errors.New("acl_rules count exceeds local helper limit (64)")
+	}
+	for i, rule := range spec.ACLRules {
+		src, sErr := parsePrivatePrefix(rule.SrcCIDR)
+		if sErr != nil || !p.prefixAllowed(src) {
+			return fmt.Errorf("acl[%d] src_cidr %q is forbidden or outside local allowed_cidrs", i, rule.SrcCIDR)
+		}
+		dst, dErr := parsePrivatePrefix(rule.DstCIDR)
+		if dErr != nil || !p.prefixAllowed(dst) {
+			return fmt.Errorf("acl[%d] dst_cidr %q is forbidden or outside local allowed_cidrs", i, rule.DstCIDR)
+		}
+		proto := strings.ToLower(strings.TrimSpace(rule.Protocol))
+		switch proto {
+		case "tcp", "udp":
+			if len(rule.Ports) == 0 || len(rule.Ports) > 32 {
+				return fmt.Errorf("acl[%d] %s rule requires 1..32 ports", i, proto)
+			}
+			for _, port := range rule.Ports {
+				if port < 1 || port > 65535 {
+					return fmt.Errorf("acl[%d] port %d out of range 1..65535", i, port)
+				}
+			}
+		case "icmp":
+			if len(rule.Ports) != 0 {
+				return fmt.Errorf("acl[%d] icmp rule must not specify ports", i)
+			}
+		default:
+			return fmt.Errorf("acl[%d] unsupported protocol %q (allowed: tcp, udp, icmp)", i, rule.Protocol)
 		}
 	}
 	return nil
