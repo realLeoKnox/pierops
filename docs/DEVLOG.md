@@ -663,3 +663,13 @@
   - `make protocol-check fmt-check vet test-race` 全部通过。
 - **边界：** 远端 GitHub Actions `ubuntu-24.04` 上 `test`（含 `-race`）、`vulnerabilities` 与 `fabric-linux-integration` 的真实执行结果将在推送后核验确认。
 - **对应提交：** 本次提交；前序 `c37f04e`。
+
+## 2026-11-28 · 044 · P10.1 修复 3 节点 netns 集成测试重启等待遗留 socket 竞态
+
+- **目标：** 修复 Run #29（`7a5c515`）中 `Fabric 3-node Linux netns integration` 第 6 步（helper 崩溃+确认超时自动回滚）的测试等待竞态。
+- **根因与改动：**
+  - Run #29 确认 `Test, vet and repository checks`（含 `make test-race`）、`Known vulnerabilities` 以及 3 节点 netns 的真实 WireGuard 握手、策略路由（`noprefixroute` + `table 51820`）、ICMP/TCP/UDP ACL 放行与拒绝、核心节点转发、Peer 撤权与密钥轮换全部通过。
+  - 唯一失败点在于 `stopHelper` 硬杀进程后遗留了旧 `sp1.sock`，导致 `startHelperInNetns` 的 `os.Stat(n.sockPath)` 在新 `pierops-net-helper` 尚未执行完 `RecoverExpired()` 前即立刻返回，提前读取到了回滚前的 `10.66.0.99/24`。
+  - 修复：`agent/internal/nethelper/linux_netns_integration_test.go` 在 `startHelperInNetns` 启动前清理遗留 socket，确保仅在新进程完成 `RecoverExpired()` + `RestoreCommitted()` 并重新绑定 socket 后才继续校验内核地址。
+- **验证：** `GOOS=linux GOARCH=amd64 go -C agent test -tags=integration -c ./internal/nethelper` 交叉编译通过；推送后核验 GitHub Actions 三项任务全部通过。
+- **对应提交：** 本次提交；前序 `7a5c515`。

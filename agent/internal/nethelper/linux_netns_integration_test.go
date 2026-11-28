@@ -55,6 +55,10 @@ func runNoFail(name string, args ...string) (string, error) {
 
 func startHelperInNetns(t *testing.T, helperBin string, n *netnsNode) {
 	t.Helper()
+	// Remove any stale socket left by a hard-killed previous helper so waiting
+	// on os.Stat(n.sockPath) genuinely waits until the restarted helper has
+	// finished RecoverExpired() + RestoreCommitted() and bound its new socket.
+	_ = os.Remove(n.sockPath)
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", n.ns, helperBin, "--config", n.cfgPath)
 	var logBuf bytes.Buffer
