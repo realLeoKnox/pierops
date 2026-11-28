@@ -8,6 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/pki"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"github.com/komari-monitor/komari/utils"
 	logger "github.com/komari-monitor/komari/utils/log"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
@@ -42,6 +44,20 @@ func (a *App) Bootstrap() error {
 	}
 	a.dbReady = true
 	a.addCleanup("database", func(context.Context) error { return dbcore.Close() })
+
+	// PierOps Identity (P10.2): initialize Issuing CA only when explicitly
+	// configured; never auto-generate a Root CA on normal startup, and enforce
+	// cryptographic separation from the Ed25519 operation ticket key.
+	ticketPub, _ := v2.ParsePublicKey(pubKey)
+	pkiSvc, err := pki.InitFromEnv(dbcore.GetDBInstance(), ticketPub)
+	if err != nil {
+		return fmt.Errorf("failed to initialize PierOps PKI: %w", err)
+	}
+	if pkiSvc.Enabled() {
+		logger.Infof("pierops", "loaded Issuing CA (ca_id=%s trust_domain=%s)", pkiSvc.Authority().IssuingCAID(), pkiSvc.Authority().TrustDomain())
+	} else {
+		logger.Infof("pierops", "PierOps Identity PKI is disabled (no Issuing CA configured)")
+	}
 
 	gin.SetMode(gin.ReleaseMode)
 	settings, err := config.GetManyAs[config.Settings]()

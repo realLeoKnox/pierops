@@ -1,8 +1,8 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check vuln check-public clean
+.PHONY: all frontend hub pki-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check vuln check-public clean
 
-all: frontend hub agent net-helper
+all: frontend hub pki-tool agent net-helper
 
 frontend:
 	./scripts/build-frontend.sh
@@ -10,6 +10,10 @@ frontend:
 hub: frontend
 	mkdir -p bin
 	cd hub && GOWORK=off go build -o ../bin/pierops-hub .
+
+pki-tool:
+	mkdir -p bin
+	cd hub && GOWORK=off go build -o ../bin/pierops-pki ./cmd/pierops-pki
 
 agent:
 	mkdir -p bin
@@ -35,7 +39,7 @@ test: stub-frontend
 	cd agent && GOWORK=off go test ./...
 
 test-race: stub-frontend
-	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./web/agent ./internal/fabric ./web/fabric ./protocol/v2 ./web/router
+	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./web/agent ./internal/fabric ./web/fabric ./protocol/v2 ./web/router
 	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./protocol/v2 ./server
 
 vet: stub-frontend
@@ -45,7 +49,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/stubfrontend hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol agent/cmd/net-helper
+PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol agent/cmd/net-helper
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

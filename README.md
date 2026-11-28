@@ -74,8 +74,9 @@ Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，�
 - 已实现 P7（PierOps Fabric 只读发现）：新增 `network.read` 节点权限、`agent.fabric` Ed25519 票据链路、Agent 本机 `enable_network_read`（默认关闭）WireGuard 只读发现（严格丢弃私钥与 PSK）及自研只读界面 `/api/admin/fabric/ui`；详见 [Fabric 说明](docs/FABRIC.md) 与 [Fabric 安全模型](docs/FABRIC-SECURITY.md)。
 - 已实现 P8（PierOps Fabric 基础执行与 IPAM）：新增 Hub 并发安全 IPAM 与 revision CAS（`hub/internal/fabric`）、独立特权进程 `pierops-net-helper`（`agent/cmd/net-helper`，`SO_PEERCRED` 校验 + 独立 Ed25519 票据验证 + 本机 `0600` X25519 密钥生成 + 专属 `pf0..pf99` 接口 / `51800..51899` 路由表 / `inet pierops_fabric` 最小防火墙隔离 + 超时/重启自动回滚与失败隔离）。
 - 已实现 P9（PierOps Fabric 星型自动组网）：新增声明式 IPv4 星型拓扑规划器、双向 Peer 编译与幂等同步、`base_revision` + `plan_digest` CAS 二次确认、分阶段协调（Stage → Apply → Commit / 失败逆序补偿回滚 / 部分提交追踪）及 `/api/admin/fabric/ui` 完整星型编排控制台。
-- 已实现 P10（PierOps Fabric 安全策略与隔离）：新增默认拒绝细粒度 ACL（`network.acl.write`，按接口隔离 `inet pierops_fabric_<iface>` nftables 表、跨网络引用拒绝）、Peer 反源地址欺骗与 `AllowedIPs` 重叠拒绝、本地 X25519 密钥轮换（`network.key.rotate` + `enable_network_key_rotate` + `ROTATE` 二次确认与 `0600` 旧钥备份）。
-- 已归档 `PierOps Identity` 规划草案（P10.1–P10.6：一次性注册凭证、TLS 1.3 mTLS 独立节点身份、签名期望配置与一键安装，尚未实现）：见 [Identity 开发规划](docs/IDENTITY-ROADMAP.md)。
+- 已实现 P10（PierOps Fabric 安全策略与隔离）：新增默认拒绝细粒度 ACL（`network.acl.write`，按接口隔离 `inet pierops_fabric_<iface>` nftables 表、跨网络引用拒绝）、Peer 反源地址欺骗与 `AllowedIPs` 重叠拒绝、本地 X25519 密钥轮换（`network.key.rotate` + `enable_network_key_rotate` + `ROTATE` 二次确认与 `0600` 旧钥备份），并通过 **P10.1** 完成内核资源所有权显式证明、全量内核状态收敛核验与 GitHub Actions 3 节点真实 Linux Network Namespace 集成测试。
+- 已实现 **P10.2（PierOps Identity PKI 证书基础设施）**：交付离线 Ed25519 Root CA（默认 10 年）+ 槽位化在线 Issuing CA（默认 1 年，`MaxPathLen=0`）+ 短期 Agent `ClientAuth` 证书（默认 72 小时，SPIFFE URI SAN `spiffe://<trust_domain>/node/<uuid>`）、严格 CSR 校验与 SQLite 正向登记/撤销持久化（`hub/internal/pki`）及独立 CLI 工具 `pierops-pki`（`make pki-tool`）；未配置时身份功能安全关闭，不静默生成 Root CA。操作说明见 [PKI 文档](docs/PKI.md)。
+- 后续 Identity 阶段（P10.3 一次性注册凭证、P10.4 TLS 1.3 mTLS 正式接入、P10.5 签名期望配置、P10.6 自动化安装器，尚未实现）见 [Identity 开发规划](docs/IDENTITY-ROADMAP.md)。
 - 2026-11-11 起的执行顺序：P0 接手基线 → P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → P4 Docker 只读（原 M3）→ P5 审计与交付。见 [开发路线](docs/ROADMAP.md)。
 - 开发时先阅读 [架构与边界](docs/ARCHITECTURE.md) 和 [阶段计划](docs/ROADMAP.md)。
 

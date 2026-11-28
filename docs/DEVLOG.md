@@ -701,3 +701,24 @@
   - 推送后核验远端 GitHub Actions 三项任务（含 3 节点真实 Linux netns 内核集成测试）全部通过。
 - **边界：** 真实公网跨地域多 VPS 数据平面验收保留为 Fabric 生产上线前强制关口。
 - **对应提交：** 本次提交；前序 `c9ca683`。
+
+
+## 2026-11-28 · 047 · P10.2 实现 PierOps Identity 两级 Ed25519 PKI、受控签发持久化与离线 CA 工具
+
+- **目标：** 在确认提交 `fc4524a`（P10.1 最终收尾）远端 GitHub Actions Run #33 三项任务全部通过后，按 `docs/IDENTITY-ROADMAP.md`（`PO-IDENTITY-PLAN-001`）实施 P10.2 — PierOps PKI，建立离线 Root CA + 在线槽位化 Issuing CA + 72 小时 Agent `ClientAuth` 短期证书基础设施、零信任 CSR 校验、SQLite 正向登记与撤销模型及离线管理工具，不提前实现 P10.3–P10.6。
+- **改动：**
+  - `hub/internal/pki/ca.go`、`csr.go`、`issuer.go`、`storage.go`、`store.go`：
+    1. **两级 Ed25519 证书模型与四权隔离**：纯 Go 标准库实现离线 Root CA（默认 10 年，`IsCA=true, MaxPathLen=1`）、在线 Issuing CA（默认 1 年，`IsCA=true, MaxPathLen=0, MaxPathLenZero=true`）与 Agent 客户端证书（默认 72 小时，`IsCA=false`，仅 `ClientAuth` EKU，单一 URI SAN `spiffe://<trust_domain>/node/<uuid>`，128 位密码学随机正整数序列号）。`LoadIssuingAuthority` 显式拒绝在线加载自签名 Root CA 私钥（`ErrRootKeyForbiddenOnline`）、拒绝复用 Hub Ed25519 票据签名公钥（`ErrKeyReuseForbidden`），并与 Hub `ServerAuth` TLS 证书及 WireGuard 密钥严格分离。
+    2. **严格 CSR 校验与服务端受控构造**：`ValidateNodeCSR` 限制 `<= 16 KiB`、单 PEM 块、合法 `PureEd25519` 自签名，拒绝 RSA/ECDSA、拒绝 `BasicConstraints`/`KeyUsage`/`ExtKeyUsage` 等任何非 SAN 扩展、拒绝 DNS/IP/Email/多 URI SAN 及跨节点 UUID 冒用；签发模板完全由服务端可信上下文构造，绝不复制 CSR 扩展，也绝不生成或保存 Agent 私钥。支持父级 CA 有效期上限默认拒绝（`ErrValidityExceedsCA`）及显式安全截断（`ClampToCA`/`ClampToParent`）。
+    3. **槽位化密钥存储与无缝轮换**：`storage.go` 强制 `0700` 目录、`0600` 私钥、`os.Lstat` 防符号链接、独占临时文件 `fsync` + 原子 `rename` + 父目录 `fsync`，拒绝覆盖已有私钥；Issuing CA 按不可变槽位（`issuers/<slot>/`）轮换并自动合成含未过期旧 Issuing CA 的 `client-ca-bundle.crt` 重叠验证束。
+    4. **SQLite 正向登记、事务防逃逸与备份恢复一致性**：新增 `pki_node_identities`、`pki_node_certificates`、`pki_identity_audits` 三张表；`IssueAndRegister` 在单事务失败时立即丢弃内存证书（杜绝未登记幽灵证书）；`VerifyRegisteredClientCertificate` 同时要求三层密码学链有效且命中数据库正向 `active` 记录（确保 `VACUUM INTO` 备份恢复后旧撤销持续生效、快照后未登记证书 fail-closed 拒绝）。
+  - `hub/internal/server/bootstrap.go`：接入 `pki.InitFromEnv`，未配置 PKI 环境变量时保持身份功能安全关闭且绝不静默生成 Root CA；配置异常或权限不安全时 fail-closed 中止启动。
+  - `hub/cmd/pierops-pki/main.go` 与 `Makefile`：新增 `pierops-pki` 独立离线/槽位管理工具（`init-root`、`init-issuing`、`sign-issuing`、`activate-issuing`、`inspect`、`verify-chain`）及 `make pki-tool`，并将 `./internal/pki` 与 `hub/cmd/pierops-pki` 纳入 `PIEROPS_GO_DIRS` 与 `make test-race`。
+  - `hub/internal/pki/pki_test.go`：新增覆盖全部 14 类安全场景的单测与集成测试（含 TLS 1.3 mTLS 内存握手、越权 4 层 Sub-CA 路径长度拦截、24 协程并发 `-race` 签发、槽位轮换重叠验证、数据库事务失败回滚与 `VACUUM INTO` 备份恢复一致性、CLI 全流程）。
+  - 新增 `docs/PKI.md`，同步更新 `README.md`、`docs/ROADMAP.md`、`docs/ARCHITECTURE.md`。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `go -C hub test -race -v ./internal/pki` 全部通过。
+  - `make pki-tool protocol-check fmt-check vet test-race check-public` 全部通过；Hub（除既有 macOS 特有 2 个上游 `jsruntime` 用例外全量包）与 Agent 全量包回归通过。
+  - 推送后主动核验远端 GitHub Actions 三项任务全部通过。
+- **未完成事项与边界：** 本阶段不开放缺少 Enrollment 保护的公网证书签发 HTTP 路由，不启用在线 mTLS 节点接入，也不在正式 VPS 生成生产 CA；等待维护者审查确认后进入 P10.3（Enrollment）。
+- **对应提交：** 本次提交；前序 `fc4524a`。

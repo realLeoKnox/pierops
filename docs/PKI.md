@@ -1,0 +1,241 @@
+# PierOps Identity PKI 架构与操作手册（P10.2）
+
+> 对应规划基线：[PierOps Identity 开发规划书](IDENTITY-ROADMAP.md)（`PO-IDENTITY-PLAN-001` §4.1 & §08 P10.2）。
+> 当前阶段范围：**仅实现并交付 P10.2（PKI 基础设施、受控内部签发、身份/证书登记与离线 CA 工具）**。一次性注册凭证（P10.3）、TLS 1.3 mTLS 在线监听器与旧 Token 迁移（P10.4）、签名期望配置（P10.5）及自动化安装器（P10.6）尚未启用，不在本文宣称为已上线功能。
+
+---
+
+## 1. PKI 架构与信任边界
+
+PierOps Identity 采用 **离线 Root CA + 在线受限 Issuing CA + 短期 Agent 客户端证书** 的两级 X.509 证书体系（纯 Go 标准库 `crypto/ed25519`、`crypto/x509`、`crypto/rand`、`crypto/tls` 实现，零第三方密码学依赖）：
+
+```mermaid
+flowchart TB
+  subgraph Offline["离线气隙环境（管理员离线介质保管）"]
+    R["PierOps Offline Root CA\nEd25519 · 10 年 · IsCA=true, MaxPathLen=1"]
+  end
+  subgraph OnlineHub["PierOps Hub 在线运行环境（无 Root 私钥）"]
+    I["Online Issuing CA（按槽位版本化）\nEd25519 · 1 年 · IsCA=true, MaxPathLen=0"]
+    S[("SQLite 身份与证书正向登记库\npki_node_identities / pki_node_certificates / pki_identity_audits")]
+  end
+  subgraph AgentNode["受管节点本地环境（TLS 私钥不出本机）"]
+    A["Agent Client Certificate\nEd25519 · 72 小时 · ClientAuth EKU Only\nspiffe://pierops.internal/node/<uuid>"]
+  end
+  R -->|"pierops-pki sign-issuing（仅离线签发 CSR）"| I
+  I -->|"受控内部签发 + 事务入库"| A
+  I --- S
+```
+
+### 四类密钥严格隔离原则
+
+| 密钥体系 | 持有位置 | 用途 | 隔离机制 |
+| --- | --- | --- | --- |
+| **Offline Root CA Key** | 管理员离线加密介质 | 仅签发/轮换 Issuing CA | **严禁进入 Hub 容器、数据库或在线主机**；`LoadIssuingAuthority` 在代码层直接拒绝加载自签名 Root CA 私钥（`ErrRootKeyForbiddenOnline`） |
+| **Online Issuing CA Key** | Hub 受限目录 `<pki_dir>/issuers/<slot>/issuing.key`（`0600`） | 仅签发短期 Agent `ClientAuth` 证书 | `MaxPathLen=0` 禁止签发下级 CA；`ExtKeyUsage` 限定 `ClientAuth`；启动时强制比对禁止复用 Hub 票据签名公钥（`ErrKeyReuseForbidden`）；不在 `DownloadBackup` 备份白名单中 |
+| **Hub 服务端 HTTPS TLS 证书** | 反向代理或 Hub HTTPS 监听配置 | 浏览器及 Agent 验证 Hub 服务端身份（`ServerAuth`） | 与 Agent 客户端身份 CA 信任池（`ClientCAs`）完全独立；`VerifyClientCertificateChain` 显式拒绝任何含 `ServerAuth` EKU 或 DNS/IP SAN 的证书 |
+| **Hub Ed25519 票据密钥 / WireGuard 密钥** | Hub `pierops-ticket-ed25519.key` / 节点 `net-helper` `pf*.key` | 短期操作授权票据 / 数据平面加密 | 与节点连接身份认证分离；节点通过 mTLS 连接不等同于获得远程运维或 Fabric 写权限 |
+
+### 未配置时的安全默认行为
+
+- Hub 启动时通过 `pki.InitFromEnv` 检查环境变量。
+- **未设置任何 PKI 环境变量时**：Hub **绝不静默生成新的 Root CA 或 Issuing CA**，身份 PKI 保持 `disabled`（`svc.Enabled() == false`），既有监控、终端、文件、Docker 与 Fabric 功能完全不受影响。
+- **配置不完整、权限过宽（非 `0600`）、存在符号链接、密钥与证书不匹配或 CA 过期时**：Hub 启动直接 **fail-closed** 报错中止，拒绝在半初始化或降级状态下提供服务。
+
+---
+
+## 2. 离线 Root CA 操作指南
+
+构建独立 PKI 管理工具 `bin/pierops-pki`：
+
+```bash
+make pki-tool
+```
+
+在**离线、无公网连接**的管理环境中初始化 Root CA（默认有效期 3650 天 / 10 年）：
+
+```bash
+./bin/pierops-pki init-root \
+  --out-dir /Volumes/offline-vault/pierops-root-ca \
+  --cn "PierOps Offline Root CA" \
+  --days 3650
+```
+
+安全要求：
+1. 生成的 `root.key` 权限强制为 `0600`（目录 `0700`），若目标文件已存在则拒绝覆盖（`ErrFileAlreadyExists`）。
+2. 仅允许将公开证书 `root.crt` 复制到 Hub；`root.key` 必须离线冷备，严禁上传至 VPS、容器镜像、Git 仓库或对象存储。
+
+---
+
+## 3. Issuing CA 生成、签发与部署流程
+
+日常部署与轮换采用**槽位化（Slot-based）本地生成私钥 + CSR 离线签发**流程，连 Issuing CA 的私钥也无需在跨机传输中暴露：
+
+### 步骤 1：在 Hub 主机初始化新 Issuing CA 槽位
+
+```bash
+./bin/pierops-pki init-issuing \
+  --pki-dir /etc/pierops/pki \
+  --slot 2026-11-v1 \
+  --cn "PierOps Issuing CA 2026-11-v1"
+```
+
+该命令创建 `/etc/pierops/pki/issuers/2026-11-v1/`（`0700`），在本地生成 `issuing.key`（`0600`）和公开请求 `issuing.csr`（`0644`），不会触碰任何已有槽位。
+
+### 步骤 2：将 `issuing.csr` 带入离线环境由 Root CA 签发
+
+```bash
+./bin/pierops-pki sign-issuing \
+  --root-cert /Volumes/offline-vault/pierops-root-ca/root.crt \
+  --root-key /Volumes/offline-vault/pierops-root-ca/root.key \
+  --csr ./issuing.csr \
+  --out-cert ./issuing-2026-11-v1.crt \
+  --days 365
+```
+
+说明：
+- 默认签发 365 天（1 年），强制写入 `IsCA=true`、`MaxPathLen=0`（`MaxPathLenZero=true`）、`KeyUsageCertSign | KeyUsageCRLSign` 与 `ExtKeyUsageClientAuth`。
+- 若请求有效期超过 Root CA 剩余寿命，默认直接拒绝（`ErrValidityExceedsCA`）；仅在显式传入 `--clamp-to-parent` 且剩余寿命不少于 5 分钟时安全截断至 `root.NotAfter`。
+
+### 步骤 3：在 Hub 主机导入并原子激活槽位
+
+```bash
+./bin/pierops-pki activate-issuing \
+  --pki-dir /etc/pierops/pki \
+  --slot 2026-11-v1 \
+  --cert ./issuing-2026-11-v1.crt \
+  --root-cert ./root.crt
+```
+
+`activate-issuing` 在切换 `active_slot` 指针前会自动完成：
+1. 校验 `issuing.key` 权限为 `0600`、无符号链接、且公钥与 `issuing.crt` 完全一致；
+2. 合成包含 `root.crt`、当前新 Issuing CA 以及所有尚未过期的历史槽位 Issuing CA 的 `client-ca-bundle.crt`；
+3. 调用 `LoadIssuingAuthority` 完成完整三层信任链自检；
+4. 通过临时文件 `fsync` + 原子 `rename` + 目录 `fsync` 更新 `/etc/pierops/pki/active_slot`。
+
+### 步骤 4：检查证书与启用 Hub PKI
+
+```bash
+./bin/pierops-pki inspect --cert /etc/pierops/pki/client-ca-bundle.crt
+```
+
+Hub 可通过目录模式（推荐）或显式三文件环境变量加载：
+
+- 目录模式：`PIEROPS_PKI_DIR=/etc/pierops/pki`（可选 `PIEROPS_PKI_TRUST_DOMAIN=pierops.internal`）
+- 显式文件模式：同时设置 `PIEROPS_PKI_ISSUING_CERT`、`PIEROPS_PKI_ISSUING_KEY`、`PIEROPS_PKI_CLIENT_CA_BUNDLE`
+
+---
+
+## 4. 文件权限与密钥存储结构
+
+```text
+/etc/pierops/pki/                    (0700)
+├── active_slot                      (0600, 当前激活槽位名，如 2026-11-v1)
+├── client-ca-bundle.crt             (0644, Root CA + 当前及重叠窗口内未过期 Issuing CA)
+├── roots/                           (0700)
+│   └── root-bundle.crt              (0644, 仅公开 Root CA 证书，严禁放 root.key)
+└── issuers/                         (0700)
+    ├── 2026-11-v1/                  (0700, 不可变槽位)
+    │   ├── issuing.key              (0600, PKCS#8 Ed25519 私钥，禁止覆盖)
+    │   ├── issuing.csr              (0644)
+    │   └── issuing.crt              (0644)
+    └── 2027-10-v2/                  (0700, 轮换新槽位，不覆盖 v1)
+        ├── issuing.key              (0600)
+        ├── issuing.csr              (0644)
+        └── issuing.crt              (0644)
+```
+
+所有文件写入均在 `hub/internal/pki/storage.go` 中执行：
+- `os.Lstat` 拒绝目标路径及父目录符号链接（`ErrSymlinkForbidden`）；
+- 私钥使用 `WritePrivateKeyNew0600`：同目录独占临时文件 → `Chmod(0600)` → `Write` → `File.Sync()` → `Rename` → 父目录 `Sync()`，且目标已存在时拒绝覆盖；
+- 读取私钥时强制校验常规文件且 `mode.Perm() & 0077 == 0`，组可读或全局可读（如 `0644`）立即以 `ErrInsecureKeyPermissions` 拒绝加载。
+
+---
+
+## 5. 证书格式与身份约束
+
+| 层级 | 算法 | 默认有效期 | BasicConstraints | KeyUsage | ExtKeyUsage | 身份标识 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Root CA | `PureEd25519` | 10 年 | `IsCA=true, MaxPathLen=1` | `CertSign \| CRLSign` | `ClientAuth` | `CN=PierOps Offline Root CA` + SKI |
+| Issuing CA | `PureEd25519` | 1 年（`<= Root`） | `IsCA=true, MaxPathLen=0` | `CertSign \| CRLSign` | `ClientAuth` | `CN=PierOps Issuing CA ...` + SKI/AKI |
+| Agent Leaf | `PureEd25519` | 72 小时（`<= Issuing`） | `IsCA=false` | `DigitalSignature` | 仅 `ClientAuth` | 单一 URI SAN：`spiffe://<trust_domain>/node/<node_uuid>` |
+
+关键硬性校验：
+- **序列号**：128 位密码学安全随机正整数（`[2^64, 2^127-1]`），规范化为 32 位小写十六进制并在数据库建立唯一索引。
+- **信任域与不可变 UUID**：默认信任域 `pierops.internal`（可通过 `PIEROPS_PKI_TRUST_DOMAIN` 配置）；节点身份绑定不可变 `node_uuid`，节点显示名变更不影响证书身份。
+- **CSR 零信任审查（`ValidateNodeCSR`）**：
+  - 限制大小 `<= 16 KiB`、单 PEM 块、合法 DER 与有效 Ed25519 自签名（Proof-of-Possession）；拒绝 RSA、ECDSA 等其他算法。
+  - 拒绝任何携带 `BasicConstraints`（`IsCA`）、`KeyUsage`、`ExtKeyUsage`、`NameConstraints` 或未知/Critical 扩展的 CSR（`ErrForbiddenCSRExtension`）。
+  - 拒绝任何携带 `DNSNames`、`IPAddresses`、`EmailAddresses` 或多 URI SAN 的 CSR（`ErrForbiddenCSRSAN`）。
+  - 若 CSR 包含 `CommonName` 或 `URI SAN`，必须与服务端授权的 `(trust_domain, node_uuid)` 完全一致，防止跨节点冒用（`ErrCSRIdentityMismatch`）；签发模板完全由服务端构造，绝不直接复制 CSR 的扩展或 Subject。
+
+---
+
+## 6. 内部受控签发、持久化与验证接口
+
+P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravity/Project/PierOps/hub/internal/pki) 与 [hub/cmd/pierops-pki](file:///Users/leoknox/Documents/Antigravity/Project/PierOps/hub/cmd/pierops-pki)，**不提前开放未受 Enrollment 保护的公网 HTTP 证书签发路由**。
+
+### 数据库模型（`hub/internal/pki/store.go`）
+
+1. `pki_node_identities`（`NodeIdentity`）：`node_uuid`（PK）、`trust_domain`、`status`（`active` / `suspended` / `revoked`）、`active_serial`、`active_pub_key_fp`、`revoked_at`、`revoke_reason`。
+2. `pki_node_certificates`（`NodeCertificate`）：`serial_number`（唯一索引）、`node_uuid`、`trust_domain`、`uri_san`、`public_key_fingerprint`、`issuing_ca_id`、`issued_at`、`not_before`、`not_after`、`status`（`active` / `revoked` / `expired`）、`revoked_at`、`revoke_reason`、`audit_ref`、`actor`、`certificate_pem`（仅公开证书）。
+3. `pki_identity_audits`（`IdentityAuditEvent`）：记录 `cert.issue`、`cert.issue_failed`、`cert.revoke`、`identity.revoke` 事件，**绝不写入任何私钥或秘密凭据**。
+
+### 核心方法语义
+
+- `Service.IssueAndRegister(ctx, req)`：
+  - 拦截已撤销/挂起节点（`ErrIdentityRevoked`）及跨节点复用同一公钥（`ErrCrossNodeKeyReuse`）；
+  - 在单一 SQLite 事务内写入证书登记、节点身份与审计记录；**若事务任一步骤失败，内存中的已签发证书立即丢弃返回 `nil`，杜绝出现“证书已发出但数据库未登记”的幽灵证书**。
+- `Service.VerifyRegisteredClientCertificate(ctx, chainPEM, now)`：
+  - 先执行完整三层 X.509 密码学验证（`Leaf -> Issuing CA -> Root CA`、`MaxPathLen=0`、纯 `ClientAuth` EKU、单一 SPIFFE URI SAN）；
+  - 再执行 SQLite **正向白名单 + 撤销状态核查**：序列号必须存在于 `pki_node_certificates` 且 `NodeCertificate.Status == active`、`NodeIdentity.Status == active`。
+- `IssuingAuthority.ServerClientTLSConfig(statusCheck)`：构造限定 TLS 1.3、`RequireAndVerifyClientCert` 的服务端 `tls.Config`（供 P10.4 mTLS 接入直接挂载）。
+
+---
+
+## 7. CA 轮换、备份及灾难恢复
+
+### 7.1 日常 Issuing CA 无缝轮换（零覆盖 + 重叠验证窗口）
+
+1. 在 Issuing CA 到期前（例如提前 30 天），运行 `pierops-pki init-issuing --slot <new-slot>` 生成新槽位密钥与 CSR；
+2. 离线 Root CA 执行 `sign-issuing` 签发新 `issuing.crt`；
+3. 运行 `pierops-pki activate-issuing --slot <new-slot>` 并重启/重载 Hub：
+   - 新签发的 Agent 证书立即由 `<new-slot>` 签发；
+   - `client-ca-bundle.crt` 自动保留尚未过期的上一代 Issuing CA 公钥证书，使所有存量 72 小时 Agent 证书在续期窗口内继续平滑通过三层链验证，**无需覆盖旧私钥，也不会造成全网瞬断**；
+   - 待 72 小时存量客户端证书全部自然轮换完毕后，再按归档流程清理退役槽位。
+
+### 7.2 备份与恢复一致性
+
+- Hub 常规备份（`/api/admin/download/backup` 的 `VACUUM INTO` 快照）包含 SQLite 中的 `pki_node_identities`、`pki_node_certificates` 与 `pki_identity_audits`，同时**白名单排除**任何 CA 私钥文件。
+- **恢复一致性保障**：
+  - 备份前已撤销的证书或节点身份，在恢复后依然保持 `revoked` 拒绝状态；
+  - 若将数据库回滚到较早时间点的备份快照，快照之后签发但未包含在该快照中的客户端证书会因缺失正向登记记录被 `VerifyRegisteredClientCertificate` 以 `ErrUnregisteredCertificate` 明确拒绝（fail-closed），待后续重新注册/续期恢复，不会静默放行未受控证书。
+
+### 7.3 失陷应急恢复方案
+
+| 失陷级别 | 影响范围 | 标准处置流程 | 是否需要带外（SSH/控制台）介入 |
+| --- | --- | --- | --- |
+| **单节点 Agent 私钥泄露** | 该 `node_uuid` 对应的客户端身份 | 调用 `RevokeNodeIdentity` 撤销该节点身份及其全部活动证书，同时在 Fabric 中移除其 Peer 公钥 | 需带外重装/清理被攻陷节点后再重新注册 |
+| **在线 Issuing CA 私钥失陷** | 攻击者可伪造短期客户端证书（但受限于 Hub 正向白名单登记；若 Hub 同时失陷则需重建 Hub） | 1. 立即隔离受损 Hub 并销毁泄露槽位私钥；<br>2. 在洁净 Hub 上用离线 Root CA 签发全新槽位 Issuing CA，**且从 `client-ca-bundle.crt` 中剔除失陷的旧 Issuing CA**（不保留重叠窗口）；<br>3. 审计 `pki_node_certificates` 中由失陷 `issuing_ca_id` 签发的记录并批量撤销 | 因剔除了失陷 Issuing CA，尚未换证的节点需通过离线 Root 信任锚重签或带外下发一次性注册令牌重新注册 |
+| **离线 Root CA 私钥失陷** | 整个 PKI 信任根失效 | 1. 离线生成全新一代 Root CA 及全新 Issuing CA；<br>2. 废弃旧 `root-bundle.crt` 与旧 `client-ca-bundle.crt`；<br>3. 全量吊销旧信任根下的证书登记 | **必须通过带外信任恢复（SSH / Ansible / 宿主机控制台）**向所有受管节点重新分发新 Root CA 信任锚并重新注册 |
+
+---
+
+## 8. 威胁模型与当前剩余风险
+
+| 威胁场景 | P10.2 已落地的防御机制 | 当前剩余风险 / 后续阶段边界 |
+| --- | --- | --- |
+| 在线 Hub 被攻陷导致 Root CA 泄露 | Root CA 私钥物理离线；在线代码拒绝加载自签名 Root CA | 攻击者仍可使用当前在线 Issuing CA 在被控期间签发短期证书，需靠离线 Root CA 废止该 Issuing CA 恢复 |
+| CSR 提权（请求 `IsCA=true`、`ServerAuth`、DNS SAN 或冒充其他节点 UUID） | `ValidateNodeCSR` 白名单拒绝非 SAN 扩展、非 SPIFFE URI SAN 及跨节点身份，且签发器完全忽略 CSR 扩展独立构造证书模板 | P10.3 对接公网 Enrollment 时必须先验证一次性注册令牌与速率限制，再调用内部 `IssueAndRegister` |
+| 证书签发成功但数据库落盘失败导致无审计幽灵证书 | 单事务登记失败时立即丢弃内存证书，且验证端强制要求 `pki_node_certificates` 正向白名单命中 | P10.4 接入在线 mTLS 时须统一调用 `VerifyRegisteredClientCertificate` 而非仅做纯 TLS 链校验 |
+| 短期证书在 72h 窗口内被盗用 | 支持按序列号 `RevokeCertificate` 与按节点 `RevokeNodeIdentity` 即时数据库撤权 | 在线长连接断开重连前的中断控制将在 P10.4 WebSocket/RPC 会话层联动实现 |
+
+---
+
+## 9. 后续 P10.3 Enrollment 与 P10.4 mTLS 对接规范
+
+1. **P10.3（一次性注册凭证 Enrollment）对接规范**：
+   - Enrollment HTTP 接口必须先完成一次性高熵令牌哈希校验、TTL/单次消费原子锁、可选角色/预期主机约束及 IP 速率限制；
+   - 仅在注册令牌消费事务通过后，由服务端生成或绑定不可变 `node_uuid`，再将节点本地生成的 `csr_pem` 传入 `pki.Service.IssueAndRegister`；**严禁信任请求体客户端自报的 `node_uuid` 作为签发身份**。
+2. **P10.4（TLS 1.3 mTLS 接入）对接规范**：
+   - 独立 mTLS 监听端点使用 `IssuingAuthority.ServerClientTLSConfig` 挂载 `ClientCAs`，并在握手或请求中间件层调用 `Service.VerifyRegisteredClientCertificate` 绑定经过验证的 `VerifiedIdentity.NodeUUID` 到连接上下文；
+   - 旧静态 Agent Token 迁移期间必须对每个节点显式记录认证模式，防止已切换为 `mtls_required` 的节点回退使用旧静态 Token。

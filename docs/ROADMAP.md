@@ -4,7 +4,7 @@
 
 2026-10-03 执行调整：用户暂缓真实 VPS 验收，继续开发 M1。M0 本地运行与公开源码发布已完成；后续开发不等待用户上线测试，仍执行变更所需的本地构建与授权回归。
 
-当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测、Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），以及 **P10.1 安全加固与 3 节点 Linux Network Namespace 真实内核集成验收**（DEVLOG 041–044，覆盖策略路由、`noprefixroute`、核心按接口转发、三链 nftables 隔离、真实 WireGuard 握手、ICMP/TCP/UDP ACL、Peer 撤权、密钥轮换与崩溃超时自动回滚）；待维护者确认 P10.1 交接后按 [Identity 开发规划](IDENTITY-ROADMAP.md) 启动 P10.2（PKI）。详见 [Fabric 文档](FABRIC.md) 与 [Fabric 安全模型](FABRIC-SECURITY.md)。
+当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测、Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），以及 **P10.1 安全加固与 3 节点 Linux Network Namespace 真实内核集成验收**（DEVLOG 041–046，含资源所有权显式证明、全量内核状态收敛核验与真实监听端口 ACL 闭环）；**P10.2（PierOps Identity PKI 基础设施）**已完成交付（DEVLOG 047，详见 [PKI 文档](PKI.md)），等待维护者审查后进入 P10.3（一次性注册凭证 Enrollment）。详见 [Identity 开发规划](IDENTITY-ROADMAP.md)、[Fabric 文档](FABRIC.md) 与 [Fabric 安全模型](FABRIC-SECURITY.md)。
 
 ## 2026-11-11 执行调整：先补验证与安全底座，再做 M3
 
@@ -20,7 +20,7 @@
 | P5（原 M4）审计与交付 | 范围见下表 M4；另含受限账户的运维界面 | 同 M4 | 2–3 周 |
 | P6（原 M5）受控写操作 | 范围见下表 M5（Docker 启停、文件写入二次确认、审计导出与自研总览） | 视 P1–P5 实测结果确定；完成 Debian 13 实机验收为 Fabric 前置门槛 | 另行估算 |
 | P7–P10 PierOps Fabric（核心闭环） | WireGuard 私有网络编排子系统：P7 只读发现 → P8 独立 `net-helper` 与 IPAM → P9 星型自动组网 → P10 安全策略与隔离（详见 [Fabric 开发规划](FABRIC-ROADMAP.md)） | 每阶段独立提交与安全关口；已完成本地实现与 Debian 13 单节点合验 | 按阶段评估 |
-| P10.1–P10.6 PierOps Identity（规划草案） | 节点身份与自动化交付子系统：P10.1 前置加固与 CI/多节点验收 → P10.2 PKI → P10.3 一次性凭证注册 → P10.4 TLS 1.3 mTLS 与旧 Token 迁移 → P10.5 签名期望配置 → P10.6 一键安装与签名发布（详见 [Identity 开发规划](IDENTITY-ROADMAP.md)） | 仅归档提案，待维护者确认；按阶段独立提交与安全关口，不将提案宣称为已实现功能 | 按阶段评估 |
+| P10.1–P10.6 PierOps Identity | 节点身份与自动化交付子系统：P10.1 前置加固与 CI/多节点验收（已完成）→ P10.2 两级 Ed25519 PKI（已完成，见 [PKI 文档](PKI.md)）→ P10.3 一次性凭证注册 → P10.4 TLS 1.3 mTLS 与旧 Token 迁移 → P10.5 签名期望配置 → P10.6 一键安装与签名发布（详见 [Identity 开发规划](IDENTITY-ROADMAP.md)） | P10.1–P10.2 已完成；P10.3–P10.6 待按阶段审查推进 | 按阶段评估 |
 | P11–P12 PierOps Fabric 扩展（规划草案） | P11 多核心与复杂拓扑 → P12 可选 Gateway 服务发布（详见 [Fabric 开发规划](FABRIC-ROADMAP.md)） | 在 Identity 与多节点数据平面验收通过后按需评估 | 按阶段评估 |
 
 排序理由：实机验收可能暴露执行身份或 PTY 的问题，影响之后所有阶段，所以在 P2 之前；Docker 只读是第一条新增链路，建立在新票据上可避免做完再迁移；P3 不阻塞其他阶段，可与 P2 并行，但不应拖到 P5 之后。
