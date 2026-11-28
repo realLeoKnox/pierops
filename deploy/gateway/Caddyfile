@@ -1,0 +1,24 @@
+# PierOps test gateway: HTTPS with a local CA plus a basic-auth gate for
+# browser paths. Agent paths stay behind Hub token authentication only, because
+# the Agent cannot send basic-auth credentials.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# Agents and browsers that connect by IP address send no SNI.
+	default_sni {$PIEROPS_PUBLIC_HOST}
+}
+
+https://{$PIEROPS_PUBLIC_HOST}:25774 {
+	tls internal
+
+	# /api/clients/* = Agent report, v2 RPC, file transfer and terminal relay;
+	# all require the node token in Hub. /api/clients itself (the browser node
+	# list socket) is not matched and stays gated.
+	@browser not path /api/clients/*
+	basic_auth @browser {
+		{$PIEROPS_GATE_USER} {$PIEROPS_GATE_HASH}
+	}
+
+	reverse_proxy hub:25774
+}

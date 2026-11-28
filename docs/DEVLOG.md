@@ -186,3 +186,15 @@
 - **失败与处理：** 第一次直接 `go get x/net@latest` 时，`go` 自动把 `go` 指令改成 1.26.0。当时先恢复原文件、逐个核对修复版本对 Go 的要求，确认无法留在 1.25 后才正式升级。
 - **边界：** 本轮没有 Linux 运行记录：本机 Docker 守护进程（colima）未运行，未构建 Hub 镜像，Linux 上的全量测试以推送后的 CI 结果为准。依赖升级未经真实 Agent–Hub 端到端或 VPS 运行验证；上述两项 macOS 测试失败未修复（Linux CI 上不出现）。
 - **对应提交：** 本次提交；前序 `14070b7`。
+
+## 2026-11-28 · 018 · P1 准备：公网测试网关（HTTPS + Basic 门禁）
+
+- **目标：** P1 实机验收中，Hub 与 Agent 分别在两台公网 Debian 13 上，需要让 Hub 监听公网并加一层简单鉴权（用户要求）。
+- **改动：** 新增 `deploy/gateway/`：`compose.yaml` 作为 `compose.yaml` 的叠加文件，用 `ports: !reset []` 取消 Hub 的主机端口映射，并新增 `caddy:2-alpine` 网关服务；`Caddyfile` 使用 `tls internal` 为公网地址签发证书，对 `/api/clients/*` 以外的所有路径要求 Basic 认证；`README.md` 说明 `.env`、口令哈希、根证书导出和 Agent 信任方式。
+- **关键决定：**
+  - Agent 不能携带 Basic 认证，所以 `/api/clients/*`（上报、v2 RPC、文件传输、终端转发）放行，交给 Hub 的节点 token 鉴权；`/api/clients` 本身（浏览器节点列表 WS）及其他所有路径仍在门禁内。`/api/clients/register` 也落在放行范围，由 Hub 的 AutoDiscovery key 控制，未配置 key 时不可用。
+  - 用 Caddy 本地 CA 而不是 `--ignore-unsafe-cert`：Agent 机把根证书加入系统信任，保留证书校验，token 不以明文在公网传输。Agent 未设置该选项时使用系统根证书（`agent/cmd/root.go`、`agent/server/websocket.go`）。
+  - 门禁凭据只放在服务器上被忽略的 `.env`，保存 bcrypt 哈希，不入 Git。
+- **验证：** 本机 `docker compose -f compose.yaml -f deploy/gateway/compose.yaml config` 使用示例变量解析通过：Hub 无主机端口，网关映射 `0.0.0.0:25774`，哈希中的 `$` 按字面保留。Caddyfile 尚未在本机校验（本机无 Caddy、Docker 守护进程未运行），在 Hub 机部署时用 `caddy validate` 校验。
+- **边界：** 证书由自建 CA 签发，浏览器会显示不受信任；这是验收用的门禁，不是正式部署方案，Hub 记录的客户端地址为网关容器地址。尚无运行结果，P1 验收结果另行记录。
+- **对应提交：** 本次提交；前序 `cd3dbb8`。

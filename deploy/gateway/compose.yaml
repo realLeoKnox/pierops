@@ -1,0 +1,27 @@
+# Overlay for compose.yaml: publish Hub only through the HTTPS gateway.
+#   docker compose -f compose.yaml -f deploy/gateway/compose.yaml up -d --build
+# Values come from the project .env file (not tracked); see deploy/gateway/README.md.
+services:
+  hub:
+    # Hub is reachable only on the Compose network, never on a host port.
+    ports: !reset []
+
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - hub
+    ports:
+      - "${PIEROPS_GATEWAY_BIND:-0.0.0.0}:${PIEROPS_GATEWAY_PORT:-25774}:25774"
+    environment:
+      PIEROPS_PUBLIC_HOST: ${PIEROPS_PUBLIC_HOST:?set PIEROPS_PUBLIC_HOST in .env}
+      PIEROPS_GATE_USER: ${PIEROPS_GATE_USER:?set PIEROPS_GATE_USER in .env}
+      PIEROPS_GATE_HASH: ${PIEROPS_GATE_HASH:?set PIEROPS_GATE_HASH in .env}
+    volumes:
+      - ./deploy/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - pierops-gateway-data:/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pierops-gateway-data:
