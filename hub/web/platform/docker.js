@@ -30,7 +30,7 @@
     if (!resp.ok || body.status === "error") {
       throw new Error(body.message || "HTTP " + resp.status);
     }
-    return body.data;
+    return body.status === "success" ? body.data : body;
   }
 
   function clearChildren(el) {

@@ -319,3 +319,13 @@
   - `go -C agent test -v ./protocol/v2 ./internal/docker ./internal/localpolicy ./server ./terminal` 全部通过（覆盖 mock Unix socket 引擎信息、容器列表、详情剔除环境变量、多路日志解复用、64 KiB 截断、stats、非法容器 ID 防穿越与缺失 socket 报错）。
 - **未完成事项与边界：** P4 尚未在两台 Debian 13 测试机上针对真实 Docker Engine 29.9.3 做端到端验收；验证通过后进入 P5（原 M4 审计与交付）。
 - **对应提交：** 本次提交；前序 `eb83d37`。
+
+## 2026-11-28 · 025 · 修复 Docker 只读页面解析 /api/admin/client/list 返回格式
+
+- **目标：** 修复 P4 浏览器实机验收中 `/api/admin/docker/ui` 提示“当前账户没有可见节点”的问题。
+- **原因：** `/api/admin/client/list` 返回顶层 JSON 数组而非 `{status:"success", data:[...]}` 包装结构，`hub/web/platform/docker.js` 的 `apiGet` 无条件读取 `body.data` 导致拿到 `undefined`。
+- **改动：**
+  - `hub/web/platform/docker.js`：`apiGet` 与 `access.js` 对齐，改为 `body.status === "success" ? body.data : body`。
+  - `hub/web/platform/access.js`：将 `docker.read` 标签由“Docker（预留）”更新为“Docker 只读”。
+- **验证：** 本机 `make fmt-check vet` 与 `go -C hub build` 通过；待 Hub 机重建镜像刷新页面复验。
+- **对应提交：** 本次提交；前序 `d91e259`。
