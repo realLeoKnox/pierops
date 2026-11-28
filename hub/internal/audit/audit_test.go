@@ -91,3 +91,39 @@ func TestTerminalRecordingLifecycleAndTruncation(t *testing.T) {
 		t.Fatal("path traversal recording filename accepted")
 	}
 }
+
+func TestPruneRecordingsRemovesOldAndKeepsRecent(t *testing.T) {
+	db := openAuditTestDB(t)
+	dir := t.TempDir()
+
+	oldRec, err := StartRecordingWithOptions(db, dir, 1024, "sess-old", "owner-1", "node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRec.RecordOutput([]byte("old-output\n"))
+	if err := oldRec.Close("completed"); err != nil {
+		t.Fatal(err)
+	}
+	db.Model(&models.TerminalRecording{}).Where("id = ?", oldRec.ID()).Update("started_at", time.Now().UTC().Add(-45*24*time.Hour))
+
+	recentRec, err := StartRecordingWithOptions(db, dir, 1024, "sess-new", "owner-1", "node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recentRec.RecordOutput([]byte("recent-output\n"))
+	if err := recentRec.Close("completed"); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := PruneRecordings(db, dir, time.Now().UTC().Add(-30*24*time.Hour))
+	if err != nil {
+		t.Fatalf("PruneRecordings failed: %v", err)
+	}
+	if res.DeletedRows != 1 || res.DeletedFiles != 1 || res.FreedBytes <= 0 {
+		t.Fatalf("unexpected prune result: %+v", res)
+	}
+	listed, err := ListRecordings(db, RecordingQuery{})
+	if err != nil || listed.Total != 1 || listed.Items[0].ID != recentRec.ID() {
+		t.Fatalf("expected only recent recording to remain, got err=%v listed=%+v", err, listed)
+	}
+}

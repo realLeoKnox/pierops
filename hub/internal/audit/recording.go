@@ -309,3 +309,40 @@ func sanitizeUTF8(b []byte) string {
 	}
 	return strings.ToValidUTF8(string(b), "\uFFFD")
 }
+
+type PruneResult struct {
+	DeletedRows  int   `json:"deleted_rows"`
+	DeletedFiles int   `json:"deleted_files"`
+	FreedBytes   int64 `json:"freed_bytes"`
+}
+
+// PruneRecordings removes completed terminal recordings started before cutoff
+// along with their on-disk JSONL files. Active ("recording") sessions are kept.
+func PruneRecordings(db *gorm.DB, dir string, cutoff time.Time) (*PruneResult, error) {
+	if db == nil {
+		return nil, errors.New("database unavailable")
+	}
+	if strings.TrimSpace(dir) == "" {
+		dir = RecordingDir()
+	}
+	var stale []models.TerminalRecording
+	if err := db.Where("status <> ? AND started_at < ?", "recording", cutoff.UTC()).Find(&stale).Error; err != nil {
+		return nil, err
+	}
+	res := &PruneResult{}
+	for _, rec := range stale {
+		if validRecordingFile.MatchString(rec.FileName) {
+			fullPath := filepath.Join(dir, rec.FileName)
+			if info, err := os.Stat(fullPath); err == nil {
+				if os.Remove(fullPath) == nil {
+					res.DeletedFiles++
+					res.FreedBytes += info.Size()
+				}
+			}
+		}
+		if err := db.Delete(&models.TerminalRecording{}, "id = ?", rec.ID).Error; err == nil {
+			res.DeletedRows++
+		}
+	}
+	return res, nil
+}

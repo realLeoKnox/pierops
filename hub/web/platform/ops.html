@@ -39,7 +39,8 @@
       <span id="roleBadge" class="badge">加载中...</span>
     </div>
     <nav id="topNav">
-      <a href="/api/admin/docker/ui">Docker 只读</a>
+      <a href="/api/admin/dashboard/ui">总览</a>
+      <a href="/api/admin/docker/ui">Docker</a>
       <a id="navAccess" href="/api/admin/access/ui" hidden>授权管理</a>
       <a id="navAudit" href="/api/admin/audit/ui" hidden>审计与回放</a>
     </nav>
@@ -58,10 +59,26 @@
     </section>
 
     <section id="fileCard" class="card" hidden>
-      <h2>文件只读浏览（file.read · 受 Agent file_roots 边界约束）</h2>
+      <h2>文件浏览与受控写入（file.read / file.write · 受 Agent file_roots 边界约束）</h2>
       <div class="row" style="margin-bottom:10px">
+        <button id="upDirBtn" type="button">上级目录</button>
         <input id="filePathInput" value="/" style="min-width:280px" aria-label="目录路径">
         <button id="listFilesBtn" type="button">列出目录</button>
+      </div>
+      <div id="fileWriteBox" style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg)" hidden>
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <strong style="font-size:13px;color:#d29922">受控文件写入（file.write · Ed25519 票据 · 删除不可撤销，需输入文件名二次确认）</strong>
+          <span id="fileWriteStatus" class="muted" style="font-size:12px"></span>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="mkdirNameInput" placeholder="新建子目录名（如 logs-2026）" style="min-width:220px">
+          <button id="mkdirBtn" type="button">新建目录</button>
+        </div>
+        <div class="row">
+          <input id="delPathInput" placeholder="待删除完整路径（点击下方列表可填充）" style="min-width:260px" readonly>
+          <input id="delConfirmInput" placeholder="输入文件名以确认删除（不可撤销）" style="min-width:240px">
+          <button id="delBtn" type="button" style="border-color:var(--err);color:var(--err)">确认删除</button>
+        </div>
       </div>
       <div style="overflow-x:auto">
         <table>

@@ -170,7 +170,51 @@
     recordingsSection.hidden = false;
     loadRecordings();
   });
+  function buildFilterParams() {
+    const params = new URLSearchParams();
+    for (const [id, key] of [["fActor", "actor"], ["fNode", "client_uuid"], ["fAction", "action"], ["fOutcome", "outcome"], ["fQuery", "q"]]) {
+      const v = document.getElementById(id).value.trim();
+      if (v) params.set(key, v);
+    }
+    return params;
+  }
+
+  function exportEvents(format) {
+    const params = buildFilterParams();
+    params.set("format", format);
+    window.location.href = "/api/admin/audit/events/export?" + params.toString();
+  }
+
+  async function pruneRecordings() {
+    const days = parseInt(document.getElementById("pruneDaysInput").value, 10) || 30;
+    const confirmVal = document.getElementById("pruneConfirmInput").value.trim();
+    if (confirmVal !== "PRUNE") {
+      setStatus("请在输入框中输入 PRUNE 以确认清理早于 " + days + " 天的历史录制（不可撤销）。", true);
+      return;
+    }
+    setStatus("正在清理历史录制...", false);
+    try {
+      const resp = await fetch("/api/admin/audit/recordings/prune", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ older_than_days: days, confirm: confirmVal }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok || body.status === "error") throw new Error(body.message || "HTTP " + resp.status);
+      const d = body.data || {};
+      document.getElementById("pruneConfirmInput").value = "";
+      setStatus("清理完成：删除记录 " + (d.deleted_rows || 0) + " 条，文件 " + (d.deleted_files || 0) + " 个，释放 " + (d.freed_bytes || 0) + " 字节。", false);
+      await loadRecordings();
+    } catch (err) {
+      setStatus("清理失败：" + err.message, true);
+    }
+  }
+
   document.getElementById("searchBtn").addEventListener("click", () => { offset = 0; loadEvents(); });
+  document.getElementById("exportCsvBtn").addEventListener("click", () => exportEvents("csv"));
+  document.getElementById("exportJsonBtn").addEventListener("click", () => exportEvents("json"));
+  document.getElementById("pruneBtn").addEventListener("click", pruneRecordings);
   document.getElementById("prevPage").addEventListener("click", () => { offset = Math.max(0, offset - limit); loadEvents(); });
   document.getElementById("nextPage").addEventListener("click", () => { if (offset + limit < totalEvents) { offset += limit; loadEvents(); } });
   document.getElementById("reloadRecsBtn").addEventListener("click", loadRecordings);

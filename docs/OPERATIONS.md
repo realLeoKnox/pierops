@@ -56,8 +56,9 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 
 | 页面 / 接口 | 权限 | 用途 |
 | --- | --- | --- |
-| `/api/admin/ops/ui` | `owner` / `operator` / `viewer` | PierOps 自研受限账户运维工作台（按节点授权展示文件只读与远程命令） |
-| `/api/admin/docker/ui` | `owner` / 获授 `docker.read` 账户 | Docker 只读视图（容器、详情剔除环境变量、stats、有限日志） |
+| `/api/admin/dashboard/ui` | `owner` / `operator` / `viewer` | PierOps 自研节点实时总览（在线状态、CPU/内存/磁盘/网络、Ed25519 策略 v3 与本地能力） |
+| `/api/admin/ops/ui` | `owner` / `operator` / `viewer` | PierOps 自研受限账户运维工作台（文件浏览、受控建目录/删除二次确认、远程命令） |
+| `/api/admin/docker/ui` | `owner` / 获授 `docker.read` 或 `docker.write` 账户 | Docker 管理视图（只读详情/stats/有限日志；有 `docker.write` 时支持短 ID 二次确认启停/重启） |
 | `/api/admin/access/ui` | 仅 `owner` | 账户与节点动作授权管理 |
-| `/api/admin/audit/ui` | 仅 `owner` | 操作审计多条件检索与终端会话录制回放 |
+| `/api/admin/audit/ui` | 仅 `owner` | 操作审计检索、CSV/JSON 导出、终端录制回放与按天数清理 |
 | `/api/admin/access/signing-key` | 仅 `owner` | 查询当前 Hub Ed25519 公钥与指纹 |

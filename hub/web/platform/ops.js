@@ -13,6 +13,11 @@
   const filePreviewBox = document.getElementById("filePreviewBox");
   const filePreviewTitle = document.getElementById("filePreviewTitle");
   const filePreviewPre = document.getElementById("filePreviewPre");
+  const fileWriteBox = document.getElementById("fileWriteBox");
+  const fileWriteStatus = document.getElementById("fileWriteStatus");
+  const mkdirNameInput = document.getElementById("mkdirNameInput");
+  const delPathInput = document.getElementById("delPathInput");
+  const delConfirmInput = document.getElementById("delConfirmInput");
   const execCard = document.getElementById("execCard");
   const cmdInput = document.getElementById("cmdInput");
   const cmdOutput = document.getElementById("cmdOutput");
@@ -59,7 +64,7 @@
   function grantsForNode(uuid) {
     if (!selfInfo) return new Set();
     if (currentRole() === "owner") {
-      return new Set(["node.read", "docker.read", "file.read", "file.write", "command.exec", "command.read", "terminal.open"]);
+      return new Set(["node.read", "docker.read", "docker.write", "file.read", "file.write", "command.exec", "command.read", "terminal.open"]);
     }
     const set = new Set();
     const list = Array.isArray(selfInfo.grants) ? selfInfo.grants : [];
@@ -110,8 +115,12 @@
     addStat("Agent 版本", node.version || "-");
 
     fileCard.hidden = !granted.has("file.read");
+    fileWriteBox.hidden = !granted.has("file.write");
     execCard.hidden = !granted.has("command.exec");
     filePreviewBox.hidden = true;
+    delPathInput.value = "";
+    delConfirmInput.value = "";
+    fileWriteStatus.textContent = "";
     clearEl(fileRows);
     cmdOutput.textContent = "等待执行...";
     if (granted.has("file.read")) {
@@ -151,6 +160,10 @@
           tr.appendChild(td);
         });
         tr.addEventListener("click", () => {
+          if (!fileWriteBox.hidden) {
+            delPathInput.value = fullPath;
+            delConfirmInput.value = "";
+          }
           if (isDir) {
             filePathInput.value = fullPath;
             loadFiles();
@@ -243,9 +256,78 @@
     }
   }
 
+  function goUpDir() {
+    const cur = (filePathInput.value.trim() || "/").replace(/\/+$/, "");
+    if (!cur || cur === "/") {
+      filePathInput.value = "/";
+      loadFiles();
+      return;
+    }
+    const idx = cur.lastIndexOf("/");
+    filePathInput.value = idx <= 0 ? "/" : cur.slice(0, idx);
+    loadFiles();
+  }
+
+  async function doMkdir() {
+    const uuid = nodeSelect.value;
+    const base = (filePathInput.value.trim() || "/").replace(/\/+$/, "");
+    const name = mkdirNameInput.value.trim();
+    if (!uuid || !name || name.includes("/") || name === "." || name === "..") {
+      fileWriteStatus.className = "err";
+      fileWriteStatus.textContent = "请输入合法的子目录名（不含 /）";
+      return;
+    }
+    const target = (base === "" ? "" : base) + "/" + name;
+    fileWriteStatus.className = "muted";
+    fileWriteStatus.textContent = "正在创建目录 " + target + "...";
+    try {
+      await rpcCall("admin:fileMkdir", { uuid, path: target });
+      mkdirNameInput.value = "";
+      fileWriteStatus.className = "muted";
+      fileWriteStatus.textContent = "已创建目录：" + target;
+      await loadFiles();
+    } catch (err) {
+      fileWriteStatus.className = "err";
+      fileWriteStatus.textContent = "创建失败：" + err.message;
+    }
+  }
+
+  async function doDelete() {
+    const uuid = nodeSelect.value;
+    const target = delPathInput.value.trim();
+    if (!uuid || !target || target === "/") {
+      fileWriteStatus.className = "err";
+      fileWriteStatus.textContent = "请先从列表中选择要删除的文件或目录";
+      return;
+    }
+    const baseName = target.split("/").filter(Boolean).pop() || "";
+    if (delConfirmInput.value.trim() !== baseName) {
+      fileWriteStatus.className = "err";
+      fileWriteStatus.textContent = "请准确输入名称以确认不可撤销删除：" + baseName;
+      return;
+    }
+    fileWriteStatus.className = "muted";
+    fileWriteStatus.textContent = "正在删除 " + target + "...";
+    try {
+      await rpcCall("admin:fileDelete", { uuid, path: target });
+      delPathInput.value = "";
+      delConfirmInput.value = "";
+      filePreviewBox.hidden = true;
+      fileWriteStatus.className = "muted";
+      fileWriteStatus.textContent = "已删除：" + target;
+      await loadFiles();
+    } catch (err) {
+      fileWriteStatus.className = "err";
+      fileWriteStatus.textContent = "删除失败：" + err.message;
+    }
+  }
+
   nodeSelect.addEventListener("change", renderSelectedNode);
   document.getElementById("reloadBtn").addEventListener("click", init);
+  document.getElementById("upDirBtn").addEventListener("click", goUpDir);
   document.getElementById("listFilesBtn").addEventListener("click", loadFiles);
+  document.getElementById("mkdirBtn").addEventListener("click", doMkdir);
+  document.getElementById("delBtn").addEventListener("click", doDelete);
   document.getElementById("runCmdBtn").addEventListener("click", runCommand);
   init();
 })();

@@ -36,8 +36,9 @@
       <button id="tabRecordings" type="button">终端录制回放</button>
     </div>
     <nav>
+      <a href="/api/admin/dashboard/ui">总览</a>
       <a href="/api/admin/access/ui">授权管理</a>
-      <a href="/api/admin/docker/ui">Docker 只读</a>
+      <a href="/api/admin/docker/ui">Docker</a>
       <a href="/api/admin/ops/ui">运维工作台</a>
     </nav>
   </header>
@@ -59,6 +60,8 @@
         </select>
         <input id="fQuery" placeholder="关键词（原因/详情）">
         <button id="searchBtn" type="button">检索</button>
+        <button id="exportCsvBtn" type="button">导出 CSV</button>
+        <button id="exportJsonBtn" type="button">导出 JSON</button>
       </div>
       <div style="overflow-x:auto">
         <table>
@@ -78,7 +81,12 @@
     <section id="recordingsSection" class="card" hidden>
       <div class="row" style="justify-content:space-between">
         <span class="muted">仅录制终端输出流与窗口缩放（单会话上限 4 MiB），不记录原始键盘输入，避免明文捕获密码提示。</span>
-        <button id="reloadRecsBtn" type="button">刷新列表</button>
+        <div class="row" style="margin:0">
+          <input id="pruneDaysInput" type="number" min="1" max="3650" value="30" style="width:76px" aria-label="保留天数">
+          <input id="pruneConfirmInput" placeholder="输入 PRUNE 清理更早录制" style="width:190px">
+          <button id="pruneBtn" type="button" style="border-color:var(--err);color:var(--err)">清理历史录制</button>
+          <button id="reloadRecsBtn" type="button">刷新列表</button>
+        </div>
       </div>
       <div style="overflow-x:auto">
         <table>

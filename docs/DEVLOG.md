@@ -416,3 +416,25 @@
   - `go -C agent test -v ./protocol/v2 ./internal/docker ./internal/localpolicy ./server ./terminal` 全部通过（覆盖 mock Unix socket 的 `start`/`stop`/`restart`、`304` 幂等、超时钳制与非法容器 ID 拦截）。
 - **未完成事项与边界：** P6 尚未在两台 Debian 13 测试机上针对真实容器执行停止/启动/重启与审计复验。
 - **对应提交：** 本次提交；前序 `fd9081e`。
+
+## 2026-11-28 · 031 · 自研界面与运维能力增强：文件受控写入、审计导出/录制清理、节点总览页
+
+- **目标：** 批量推进 P6 与自研控制台完整度，在一次合批验收前同时补齐受控文件写入（带二次确认）、审计导出与录制留存清理，以及不依赖上游 Web UI 的自研节点实时总览页。
+- **改动：**
+  - **受控文件写入（`hub/web/platform/ops.html`、`ops.js`）：**
+    - 在 `/api/admin/ops/ui` 新增“上级目录”按钮；当账户对当前节点拥有 `file.write` 时展示“受控文件写入”面板，支持新建子目录（`admin:fileMkdir`）与删除文件/目录（`admin:fileDelete`，强制输入目标文件名二次确认并明示不可撤销）。
+  - **审计导出与录制留存清理（`hub/internal/audit/`、`hub/web/platform/audit.*`、`hub/web/router/router.go`）：**
+    - `hub/internal/audit/search.go` 新增 `ExportEvents`（单次上限 5000 行）；`hub/web/platform/audit.go` 新增 `GET /api/admin/audit/events/export?format=csv|json`（仅 `owner`，下载同时写入审计）。
+    - `hub/internal/audit/recording.go` 新增 `PruneRecordings`（仅清理早于指定天数且非 `recording` 状态的录制记录与磁盘 `.jsonl` 文件，严格校验文件名正则）；新增 `POST /api/admin/audit/recordings/prune`（仅 `owner`，强制要求 `confirm="PRUNE"` 二次确认并记入审计）。
+    - `/api/admin/audit/ui` 接入“导出 CSV / 导出 JSON”和“按天数清理历史录制”控件。
+  - **自研节点实时总览页与统一导航（`hub/web/platform/dashboard.*`、`hub/web/api/access.go`、`hub/web/router/router.go`、`docs/OPERATIONS.md`）：**
+    - 新增 `GET /api/admin/dashboard/summary`（按角色与节点授权过滤，聚合在线状态、CPU/内存/磁盘/网络实时上报、`control_policy` 版本、Hub 公钥指纹匹配状态与本地能力列表）及 `/api/admin/dashboard/ui`（5 秒自动刷新开关、状态概览卡片、一键跳转运维工作台与 Docker 页面）。
+    - 统一 `dashboard` / `ops` / `docker` / `audit` 顶部导航链接，形成完整的 PierOps 自研控制台入口。
+- **关键决定：**
+  - 所有删除与清理操作（文件删除、历史录制清理、Docker 启停）统一要求输入目标标识或关键字（文件名 / `PRUNE` / 容器短 ID）二次确认，并记录审计。
+  - 总览页接口 `GET /api/admin/dashboard/summary` 复用 `access.Default().Resolve`，受限账户只能看到获授节点，不能越权枚举全站节点。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `make protocol-check fmt-check vet`、`go -C hub build` 与 `make check-public` 通过。
+  - `go -C hub test -v ./internal/audit ./internal/access ./web/docker ./web/agent ./web/router` 全部通过（含新增 `TestPruneRecordingsRemovesOldAndKeepsRecent` 验证旧录制清理与近期录制保留）。
+- **未完成事项与边界：** 030（P6 Docker 启停）与 031（文件受控写入、审计导出/录制清理、节点总览页）将一并在 Debian 13 测试机上做分批合验。
+- **对应提交：** 本次提交；前序 `f056170`。
