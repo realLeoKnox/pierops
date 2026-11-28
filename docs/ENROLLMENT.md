@@ -117,3 +117,7 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
   1. 本阶段未开放正式 mTLS 数据上报或控制通道，既有监控/运维仍依赖原有 Token + Ed25519 操作票据；
   2. `migration_reserved` 仅作为 Grant 数据字段预留，P10.3 在 `Bootstrap`/`Redeem` 中显式拒绝未就绪的迁移兑换；
   3. 完整 Linux `systemd` 自动化安装器留待 P10.6。
+
+## P10.3 安全收尾：注册 HTTP 边界（Codex，2026-11-28）
+
+注册 Endpoint 必须是纯 HTTPS origin（例如 `https://hub.example.invalid`）；禁止 userinfo、query、fragment、非根路径与无效端口，默认 443 与域名大小写规范化。所有 Enrollment HTTP 重定向一律拒绝，包括同源、跨源 HTTPS、307/308 POST 重放与 HTTPS 降级；注册凭证不随重定向传递。失败只返回本地固定错误与 HTTP 状态码，不回显远端错误正文或解析异常中的响应数据，防止凭证反射与终端控制字符注入。这只是 Section 0.1 的收尾，不代表其他 Enrollment 收尾或 P10.4 已完成。

@@ -22,11 +22,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -223,11 +225,31 @@ func Enroll(ctx context.Context, opts Options) (*PersistedIdentity, error) {
 }
 
 func validateHTTPSURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", errors.New("enrollment endpoint must be a valid https:// URL")
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") || (u.Path != "" && u.Path != "/") || u.RawPath != "" {
+		return "", errors.New("enrollment endpoint must be an HTTPS origin without credentials, query, fragment, or path")
 	}
-	return strings.TrimRight(u.String(), "/"), nil
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("invalid enrollment endpoint port")
+	}
+	if port != "" {
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 {
+			return "", errors.New("invalid enrollment endpoint port")
+		}
+	}
+	if port == "443" {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return "https://" + host, nil
 }
 
 func buildVerifiedHTTPSClient(caCertPath string) (*http.Client, error) {
@@ -250,8 +272,9 @@ func buildVerifiedHTTPSClient(caCertPath string) (*http.Client, error) {
 		tlsCfg.RootCAs = pool
 	}
 	return &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     &http.Transport{TLSClientConfig: tlsCfg},
 	}, nil
 }
 
@@ -328,15 +351,15 @@ func postJSON(ctx context.Context, client *http.Client, targetURL string, reqBod
 	}
 	var env apiEnvelope
 	if err := json.Unmarshal(rawResp, &env); err != nil {
-		return fmt.Errorf("malformed enrollment response (HTTP %d): %w", resp.StatusCode, err)
+		return fmt.Errorf("malformed enrollment response (HTTP %d)", resp.StatusCode)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || env.Status == "error" {
-		if env.Message != "" {
-			return fmt.Errorf("enrollment failed (HTTP %d): %s", resp.StatusCode, env.Message)
-		}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || env.Status != "success" {
 		return fmt.Errorf("enrollment failed (HTTP %d)", resp.StatusCode)
 	}
-	return json.Unmarshal(env.Data, dst)
+	if err := json.Unmarshal(env.Data, dst); err != nil {
+		return errors.New("malformed enrollment response data")
+	}
+	return nil
 }
 
 func verifyIssuedCertificate(res *enrollResponse, expectedPub ed25519.PublicKey, now time.Time) error {
