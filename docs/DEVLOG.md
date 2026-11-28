@@ -368,3 +368,16 @@
   - `go -C hub test -v ./internal/audit ./internal/access ./web/docker ./web/agent ./web/router` 全部通过（覆盖审计多条件检索/分页、终端录制 `0600` 落盘/回放/4 MiB 截断/路径穿越文件名拒绝、路由与权限回归）。
 - **未完成事项与边界：** P5 尚未在两台 Debian 13 测试机上做真机验收（含创建受限账户登录 `/api/admin/ops/ui`、打开终端后在 `/api/admin/audit/ui` 回放录制、以及备份恢复演练）。
 - **对应提交：** 本次提交；前序 `4f439c0`。
+
+## 2026-11-28 · 028 · 修复受限账户工作台角色字段解析并记录 P5 阶段实机验收
+
+- **目标：** 修复 P5 浏览器实机验收中 `/api/admin/ops/ui` 显示 `角色：unknown` 的问题，同时记录本轮已通过的审计检索与终端录制回放实机结果。
+- **原因：** `/api/admin/access/self` 对登录用户返回 `access.Policy` 结构（`user.access_role` + `grants`），仅对 API-key 返回顶层 `role`；`hub/web/platform/ops.js` 之前只读取了 `selfInfo.role`。
+- **改动：** `hub/web/platform/ops.js` 新增 `currentRole()` 优先读取 `selfInfo.user.access_role` 并兼容 `selfInfo.role`，顶部徽章同时显示用户名与角色。
+- **验证：**
+  - 本机（macOS arm64，Go 1.26.11）：`make fmt-check vet` 与 `go -C hub build` 通过。
+  - Debian 13 实机已验收项（提交 `eaed3e6`）：
+    - `/api/admin/audit/ui` 操作审计检索正常列出 `docker.read`（含 `op=stats`/`logs`/`inspect` 与 `duration_ms`）、`terminal.open`、`file.read`、`node.list`、`hub.manage`。
+    - `/api/admin/audit/ui` 终端录制回放正常捕获并回放完整 Web 终端输出（`id; uname -a` 与 `uid=1000(pierops-exec)` 结果）。
+    - `/api/admin/ops/ui` 节点概览已正常展示，角色与受限动作卡片待本次修复重建 Hub 后复验。
+- **对应提交：** 本次提交；前序 `eaed3e6`。

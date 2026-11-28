@@ -49,9 +49,16 @@
     return body.result;
   }
 
+  function currentRole() {
+    if (!selfInfo) return "unknown";
+    if (selfInfo.user && selfInfo.user.access_role) return selfInfo.user.access_role;
+    if (selfInfo.role) return selfInfo.role;
+    return "unknown";
+  }
+
   function grantsForNode(uuid) {
     if (!selfInfo) return new Set();
-    if (selfInfo.role === "owner") {
+    if (currentRole() === "owner") {
       return new Set(["node.read", "docker.read", "file.read", "file.write", "command.exec", "command.read", "terminal.open"]);
     }
     const set = new Set();
@@ -210,8 +217,10 @@
         apiFetch("/api/admin/client/list"),
       ]);
       nodes = Array.isArray(nodes) ? nodes : [];
-      roleBadge.textContent = "角色：" + (selfInfo.role || "unknown");
-      if (selfInfo.role === "owner") {
+      const role = currentRole();
+      const uname = (selfInfo && selfInfo.user && selfInfo.user.username) ? selfInfo.user.username + " · " : "";
+      roleBadge.textContent = "账户：" + uname + role;
+      if (role === "owner") {
         navAccess.hidden = false;
         navAudit.hidden = false;
       }
