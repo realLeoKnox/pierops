@@ -4,7 +4,7 @@
 
 2026-10-03 执行调整：用户暂缓真实 VPS 验收，继续开发 M1。M0 本地运行与公开源码发布已完成；后续开发不等待用户上线测试，仍执行变更所需的本地构建与授权回归。
 
-当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测及 Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），待 2+ Agent 节点实测完整星型隧道握手与 nftables 转发策略；后续可选阶段为 P11（多核心/复杂拓扑）与 P12（可选 Gateway 服务发布）。详见 [Fabric 文档](FABRIC.md)、[Fabric 安全模型](FABRIC-SECURITY.md) 与 [Fabric 开发规划](FABRIC-ROADMAP.md)。
+当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测、Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），以及 **P10.1 安全加固与 3 节点 Linux Network Namespace 真实内核集成验收**（DEVLOG 041–044，覆盖策略路由、`noprefixroute`、核心按接口转发、三链 nftables 隔离、真实 WireGuard 握手、ICMP/TCP/UDP ACL、Peer 撤权、密钥轮换与崩溃超时自动回滚）；待维护者确认 P10.1 交接后按 [Identity 开发规划](IDENTITY-ROADMAP.md) 启动 P10.2（PKI）。详见 [Fabric 文档](FABRIC.md) 与 [Fabric 安全模型](FABRIC-SECURITY.md)。
 
 ## 2026-11-11 执行调整：先补验证与安全底座，再做 M3
 
