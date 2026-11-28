@@ -329,3 +329,18 @@
   - `hub/web/platform/access.js`：将 `docker.read` 标签由“Docker（预留）”更新为“Docker 只读”。
 - **验证：** 本机 `make fmt-check vet` 与 `go -C hub build` 通过；待 Hub 机重建镜像刷新页面复验。
 - **对应提交：** 本次提交；前序 `d91e259`。
+
+## 2026-11-28 · 026 · P4（原 M3）Docker 只读 Debian 13 实机验收通过
+
+- **目标：** 在两台公网 Debian 13 测试机上针对真实 Docker Engine 29.9.3 完成 P4 Docker 只读端到端验收。
+- **改动：** 更新 `docs/ROADMAP.md` 当前进度（标记 P4 实机验收完成，下一阶段为 P5 审计与交付）；追加本条开发日志。无业务代码改动。
+- **验证（Debian 13 x86_64，提交 `77ecd0a`，Hub 容器未挂载 Docker socket）：**
+  - Agent 机开启 `enable_docker_read: true` 并运行带环境变量 `SECRET_ENV` 的测试容器 `pierops-p4-demo`（`alpine:3.21`）。
+  - 浏览器访问 `/api/admin/docker/ui`：
+    - 引擎概览正常展示 Docker `29.9.3`、API `1.56`、运行中/总数、镜像数与 `linux / amd64`。
+    - 容器列表正常列出节点容器并支持点击选中。
+    - 详情面板正常展示 `pierops-p4-demo` 状态、网络与元数据，且确认不含容器环境变量（`SECRET_ENV` 未泄露）。
+    - 实时 `stats` 快照正常展示 CPU、内存、网络收发字节、在线 CPU 与 PIDs。
+    - 有限日志（`tail=100`）正常解复用并带时间戳输出 `pierops-p4-log-line-1..16`（无二进制帧头乱码）。
+- **边界：** 本轮实机验收以 owner 账户完成；受限账户（仅授 `docker.read`）的端到端验收将与 P5 受限账户运维界面一并覆盖。
+- **对应提交：** 本次提交；前序 `77ecd0a`。
