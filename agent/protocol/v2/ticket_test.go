@@ -164,6 +164,7 @@ func TestTicketBindsAllControlledMethods(t *testing.T) {
 		{MethodAgentTerminal, TerminalRequestParams{RequestID: "terminal-a"}},
 		{MethodAgentFile, FileOperation{UUID: "node-a", RequestID: "f", Op: "mkdir", Args: map[string]any{"path": "/srv/work/a", "mode": "0755"}}},
 		{MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d", Op: "containers", Args: map[string]any{"all": true}}},
+		{MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d-w", Op: "restart", Args: map[string]any{"id": "abcdef123456"}}},
 	} {
 		p, e := SignOperation("node-a", fixtureEpoch, "actor", priv, entry.method, entry.params, now)
 		if e != nil {
@@ -176,9 +177,9 @@ func TestTicketBindsAllControlledMethods(t *testing.T) {
 	if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentFile, FileOperation{UUID: "node-a", RequestID: "f", Op: "chown"}, now); e == nil {
 		t.Fatal("disabled action signed")
 	}
-	for _, writeOp := range []string{"start", "stop", "restart", "rm", "exec", "pull"} {
-		if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d", Op: writeOp}, now); e == nil {
-			t.Fatalf("write docker op %q signed", writeOp)
+	for _, forbiddenOp := range []string{"rm", "exec", "pull", "kill", "create", "prune"} {
+		if _, e := SignOperation("node-a", fixtureEpoch, "actor", priv, MethodAgentDocker, DockerOperation{UUID: "node-a", RequestID: "d", Op: forbiddenOp}, now); e == nil {
+			t.Fatalf("forbidden docker op %q signed", forbiddenOp)
 		}
 	}
 }

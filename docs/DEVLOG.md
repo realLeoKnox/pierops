@@ -391,3 +391,28 @@
   - 新建受限 `viewer` 账户（仅授 `node.read`、`file.read`、`docker.read`）在无痕窗口访问 `/api/admin/ops/ui`：顶部仅显示 `viewer` 身份与“Docker 只读”入口，隐藏管理与命令执行卡片；`/srv/pierops-p1` 目录列表正常展示；跳转 `/api/admin/docker/ui` 可只读查看容器、详情（无环境变量）、stats 与有限日志。
 - **边界：** 备份恢复演练文档已提供在 `docs/OPERATIONS.md`，尚未在独立测试卷实际执行一次停服恢复演练（可按需在后续交付前演练）。
 - **对应提交：** 本次提交；前序 `661e9d6`。
+
+## 2026-11-28 · 030 · P6（原 M5）受控写操作：Docker 受控启停/重启与强制二次确认
+
+- **目标：** 在已验证的授权、Ed25519 票据与审计底座上，落地首批受控写操作（Docker 容器 `start`/`stop`/`restart`），做到逐项授权、二次确认、可逆范围受限、全程可追溯且默认关闭。
+- **改动：**
+  - **授权与协议（`hub/internal/access/access.go`、`hub/protocol/v2/ticket.go`、`agent/protocol/v2/ticket.go`）：**
+    - 新增 `access.DockerWrite = "docker.write"`，仅允许授予 `operator`（`viewer` 不可授，`owner` 默认拥有）。
+    - `DockerAction` 放行 `start`/`stop`/`restart` → `docker.write`，仍显式拒绝 `rm`/`exec`/`pull`/`kill`/`create`/`prune` 等破坏性或越权操作。
+  - **Agent 本机受控写能力（`agent/cmd/flags/flag.go`、`agent/cmd/root.go`、`agent/internal/docker/adapter.go`、`agent/server/docker.go`）：**
+    - 新增 `enable_docker_write` / `AGENT_ENABLE_DOCKER_WRITE` / `--enable-docker-write`（默认 `false`），开启时要求 `--node-uuid` 与 `--hub-public-key`。
+    - `agent/internal/docker/adapter.go` 新增 `StartContainer`、`StopContainer`、`RestartContainer`（严格校验容器 ID、超时钳制 `1..60s`、`304 Not Modified` 幂等返回 `not_modified`）；`executeDockerOperation` 按动作分别校验 `docker.read` 与 `docker.write`，确保只开 `enable_docker_read` 无法触发启停。
+  - **Hub 确认门禁、审计与界面（`hub/web/docker/client.go`、`hub/web/api/access.go`、`hub/web/router/router.go`、`hub/web/platform/docker.*`、`hub/web/platform/access.js`）：**
+    - 新增 `POST /api/admin/client/:uuid/docker/containers/:id/{start,stop,restart}`：校验 `access.DockerWrite`、强制要求请求体 `confirm` 字段与目标容器 ID 完全一致（否则 `400` 拒绝）、签发 Ed25519 票据并写入含 `op`、容器 `id` 与 `duration_ms` 的 `docker.write` 审计。
+    - `/api/admin/docker/ui` 仅对拥有 `docker.write` 的账户显示“受控启停操作”栏，操作前需手动输入当前容器短 ID 二次确认；`/api/admin/access/ui` 新增 `Docker 启停` 授权列。
+  - **文档与示例：** 更新 `docs/AGENT-POLICY.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`、`README.md`、`packaging/agent/agent.readonly.example.json`。
+- **关键决定：**
+  - 受控 Docker 写操作严格限定在可逆生命周期动作（`start`/`stop`/`restart`），不开放 `rm`/`exec`/`create`/`pull`，避免经 Docker 能力绕过文件/终端边界。
+  - 二次确认同时在前端界面与 Hub 后端 API 强制执行，且 `enable_docker_write` 与 `enable_docker_read` 独立开关，双端均默认关闭。
+- **验证（macOS arm64，Go 1.26.11，普通用户）：**
+  - `make protocol-check fmt-check vet`（含 Agent `GOOS=windows`）与 `make check-public` 通过。
+  - `go -C hub build` 与 `go -C agent build` 通过。
+  - `go -C hub test -v ./protocol/v2 ./internal/access ./internal/audit ./web/docker ./web/agent ./web/router` 全部通过（覆盖 `viewer` 拒绝 `docker.write`、破坏性 `rm` 拒绝、`operator` 获授 `docker.write` 经 Ed25519 票据执行 `restart`）。
+  - `go -C agent test -v ./protocol/v2 ./internal/docker ./internal/localpolicy ./server ./terminal` 全部通过（覆盖 mock Unix socket 的 `start`/`stop`/`restart`、`304` 幂等、超时钳制与非法容器 ID 拦截）。
+- **未完成事项与边界：** P6 尚未在两台 Debian 13 测试机上针对真实容器执行停止/启动/重启与审计复验。
+- **对应提交：** 本次提交；前序 `fd9081e`。

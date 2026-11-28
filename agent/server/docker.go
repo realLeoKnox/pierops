@@ -51,15 +51,16 @@ func executeDockerOperation(op v2.DockerOperation) v2.DockerResult {
 		UUID:      op.UUID,
 		RequestID: op.RequestID,
 	}
-	if !flags.Allows("docker.read") {
-		res.Error = "docker read capability is disabled by local policy"
+	action := v2.DockerAction(op.Op)
+	if action == "" {
+		res.Error = "unsupported or forbidden docker operation rejected"
 		return res
 	}
-	if v2.DockerAction(op.Op) != "docker.read" {
-		res.Error = "unsupported or write docker operation rejected"
+	if !flags.Allows(action) {
+		res.Error = "docker capability " + action + " is disabled by local policy"
 		return res
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	adapter := currentDockerAdapter()
@@ -83,6 +84,12 @@ func executeDockerOperation(op v2.DockerOperation) v2.DockerResult {
 		)
 	case "stats":
 		payload, err = adapter.ContainerStats(ctx, dockerArgString(op.Args, "id"))
+	case "start":
+		payload, err = adapter.StartContainer(ctx, dockerArgString(op.Args, "id"))
+	case "stop":
+		payload, err = adapter.StopContainer(ctx, dockerArgString(op.Args, "id"), dockerArgInt(op.Args, "timeout", 10))
+	case "restart":
+		payload, err = adapter.RestartContainer(ctx, dockerArgString(op.Args, "id"), dockerArgInt(op.Args, "timeout", 10))
 	default:
 		err = errors.New("unsupported docker operation")
 	}

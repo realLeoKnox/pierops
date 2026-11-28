@@ -2,7 +2,7 @@
 const byId = id => document.getElementById(id);
 const actions = [
   ['node.read', '节点信息', true], ['file.read', '读取文件', true],
-  ['command.read', '命令结果', true], ['docker.read', 'Docker 只读', true], ['terminal.open', '终端', false],
+  ['command.read', '命令结果', true], ['docker.read', 'Docker 只读', true], ['docker.write', 'Docker 启停', false], ['terminal.open', '终端', false],
   ['file.write', '修改文件', false], ['command.exec', '执行命令', false],
 ];
 let users = [], nodes = [], grants = new Set();

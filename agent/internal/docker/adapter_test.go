@@ -135,3 +135,45 @@ func TestMissingSocketReturnsExplainableError(t *testing.T) {
 		t.Fatalf("expected explainable missing-socket error, got %v", err)
 	}
 }
+
+func TestControlledDockerLifecycleOperations(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/containers/abcdef123456/start", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST for start, got %s", r.Method)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/containers/abcdef123456/stop", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Query().Get("t") != "10" {
+			t.Errorf("unexpected stop request: %s %s", r.Method, r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusNotModified)
+	})
+	mux.HandleFunc("/containers/abcdef123456/restart", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Query().Get("t") != "60" {
+			t.Errorf("unexpected restart request: %s %s", r.Method, r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	sock := startMockDockerSocket(t, mux)
+	adapter := NewAdapter(sock)
+	ctx := context.Background()
+
+	res, err := adapter.StartContainer(ctx, "abcdef123456")
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("StartContainer failed: err=%v res=%+v", err, res)
+	}
+	res, err = adapter.StopContainer(ctx, "abcdef123456", 0)
+	if err != nil || res.Status != "not_modified" {
+		t.Fatalf("StopContainer failed: err=%v res=%+v", err, res)
+	}
+	res, err = adapter.RestartContainer(ctx, "abcdef123456", 999)
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("RestartContainer failed: err=%v res=%+v", err, res)
+	}
+	if _, err := adapter.StopContainer(ctx, "../escape", 5); err == nil {
+		t.Fatal("invalid container id accepted by StopContainer")
+	}
+}

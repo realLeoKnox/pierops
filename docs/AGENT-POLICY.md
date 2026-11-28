@@ -12,6 +12,7 @@ Hub 的用户授权与 Agent 的本地策略必须同时允许一项操作。Age
 | `enable_terminal` | `AGENT_ENABLE_TERMINAL` | `false` |
 | `enable_exec` | `AGENT_ENABLE_EXEC` | `false` |
 | `enable_docker_read` | `AGENT_ENABLE_DOCKER_READ` | `false`，通过本机 Docker Unix socket 只读查询引擎、容器、详情、有限日志与指标 |
+| `enable_docker_write` | `AGENT_ENABLE_DOCKER_WRITE` | `false`，仅允许受控容器启停/重启（`start`/`stop`/`restart`），禁止删除/exec/拉取 |
 | `docker_socket` | `AGENT_DOCKER_SOCKET` | `/var/run/docker.sock`，本机 Docker Engine Unix socket 路径 |
 | `execution_user` | `AGENT_EXECUTION_USER` | 空；开启终端/命令必须指定已有非 root 用户 |
 | `node_uuid` | `AGENT_NODE_UUID` | 空；开启运维能力必须填写 Hub 中该节点的 UUID |

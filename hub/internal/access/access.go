@@ -26,6 +26,7 @@ const (
 	CommandExec = "command.exec"
 	CommandRead = "command.read"
 	DockerRead  = "docker.read"
+	DockerWrite = "docker.write"
 	NodeList    = "node.list"
 	Self        = "access.self"
 )
@@ -91,7 +92,7 @@ func Grantable(role, action string) bool {
 	switch action {
 	case NodeRead, FileRead, CommandRead, DockerRead:
 		return role == Operator || role == Viewer
-	case Terminal, FileWrite, CommandExec:
+	case Terminal, FileWrite, CommandExec, DockerWrite:
 		return role == Operator
 	default:
 		return false

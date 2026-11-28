@@ -113,6 +113,12 @@ type ContainerStats struct {
 	MemoryCached uint64  `json:"memory_cached,omitempty"`
 }
 
+type ContainerActionResult struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	Status string `json:"status"`
+}
+
 func NewAdapter(socketPath string) *Adapter {
 	path := strings.TrimSpace(socketPath)
 	if path == "" {
@@ -520,4 +526,73 @@ func (a *Adapter) getJSON(ctx context.Context, endpointPath string, query url.Va
 		return fmt.Errorf("decode docker response: %w", err)
 	}
 	return nil
+}
+
+func clampLifecycleTimeout(seconds int) int {
+	if seconds <= 0 {
+		return 10
+	}
+	if seconds > 60 {
+		return 60
+	}
+	return seconds
+}
+
+func (a *Adapter) doLifecyclePost(ctx context.Context, action, id string, query url.Values) (*ContainerActionResult, error) {
+	cleanID, err := validateContainerID(id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(a.socketPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("docker socket unavailable: %s does not exist (is Docker installed and running?)", a.socketPath)
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return nil, fmt.Errorf("docker socket permission denied: %s (check agent user permissions)", a.socketPath)
+		}
+		return nil, fmt.Errorf("docker socket check failed: %w", err)
+	}
+	u := "http://docker/containers/" + cleanID + "/" + action
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) || strings.Contains(strings.ToLower(err.Error()), "permission denied") {
+			return nil, fmt.Errorf("docker socket permission denied: %s (check agent user permissions)", a.socketPath)
+		}
+		return nil, fmt.Errorf("docker daemon unavailable on %s: %v", a.socketPath, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		return &ContainerActionResult{ID: cleanID, Action: action, Status: "not_modified"}, nil
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return &ContainerActionResult{ID: cleanID, Action: action, Status: "ok"}, nil
+	}
+	msg := readDockerError(resp.Body)
+	if msg != "" {
+		return nil, fmt.Errorf("docker engine returned %d: %s", resp.StatusCode, msg)
+	}
+	return nil, fmt.Errorf("docker engine returned status %d", resp.StatusCode)
+}
+
+func (a *Adapter) StartContainer(ctx context.Context, id string) (*ContainerActionResult, error) {
+	return a.doLifecyclePost(ctx, "start", id, nil)
+}
+
+func (a *Adapter) StopContainer(ctx context.Context, id string, timeoutSec int) (*ContainerActionResult, error) {
+	q := url.Values{}
+	q.Set("t", strconv.Itoa(clampLifecycleTimeout(timeoutSec)))
+	return a.doLifecyclePost(ctx, "stop", id, q)
+}
+
+func (a *Adapter) RestartContainer(ctx context.Context, id string, timeoutSec int) (*ContainerActionResult, error) {
+	q := url.Values{}
+	q.Set("t", strconv.Itoa(clampLifecycleTimeout(timeoutSec)))
+	return a.doLifecyclePost(ctx, "restart", id, q)
 }

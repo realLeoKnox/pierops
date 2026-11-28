@@ -10,6 +10,7 @@
   "enable_terminal": false,
   "enable_exec": false,
   "enable_docker_read": false,
+  "enable_docker_write": false,
   "docker_socket": "/var/run/docker.sock",
   "file_roots": "/srv/pierops-workspace",
   "execution_user": ""

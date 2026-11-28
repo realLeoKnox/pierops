@@ -40,10 +40,11 @@
 <body>
   <header>
     <div class="controls">
-      <h1>PierOps · Docker 只读视图</h1>
-      <span class="badge">仅只读（docker.read · Ed25519 票据 · 不含写操作）</span>
+      <h1>PierOps · Docker 管理视图</h1>
+      <span id="modeBadge" class="badge">只读（docker.read · Ed25519 票据）</span>
     </div>
     <div class="controls">
+      <a href="/api/admin/ops/ui" style="color:var(--fg);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:6px 10px">运维工作台</a>
       <select id="nodeSelect" aria-label="选择节点"></select>
       <label class="muted"><input type="checkbox" id="showAll" checked> 包含已停止</label>
       <button id="refreshBtn" type="button">刷新</button>
@@ -70,6 +71,19 @@
         <div class="controls">
           <label class="muted">日志行数 <input id="tailInput" type="number" min="1" max="500" value="100" style="width:76px"></label>
           <button id="reloadDetailBtn" type="button">重新读取</button>
+        </div>
+      </div>
+      <div id="writeBox" style="margin-bottom:14px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg)" hidden>
+        <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+          <strong style="font-size:13px;color:var(--warn)">受控启停操作（docker.write · 需输入容器短 ID 二次确认 · 仅启停/重启，不提供删除）</strong>
+          <span id="writeStatus" class="muted" style="font-size:12px"></span>
+        </div>
+        <div class="controls">
+          <input id="confirmIdInput" placeholder="输入当前容器短 ID 以确认" style="min-width:210px">
+          <input id="writeReasonInput" placeholder="操作原因（可选，记入审计）" style="min-width:200px">
+          <button id="startBtn" type="button">启动</button>
+          <button id="restartBtn" type="button">重启</button>
+          <button id="stopBtn" type="button" style="border-color:var(--err);color:var(--err)">停止</button>
         </div>
       </div>
       <div class="detail-grid">

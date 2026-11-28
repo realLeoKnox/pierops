@@ -15,8 +15,25 @@
   const logsHeading = document.getElementById("logsHeading");
   const tailInput = document.getElementById("tailInput");
   const reloadDetailBtn = document.getElementById("reloadDetailBtn");
+  const modeBadge = document.getElementById("modeBadge");
+  const writeBox = document.getElementById("writeBox");
+  const writeStatus = document.getElementById("writeStatus");
+  const confirmIdInput = document.getElementById("confirmIdInput");
+  const writeReasonInput = document.getElementById("writeReasonInput");
+  const startBtn = document.getElementById("startBtn");
+  const restartBtn = document.getElementById("restartBtn");
+  const stopBtn = document.getElementById("stopBtn");
 
   let selectedContainer = "";
+  let selfInfo = null;
+
+  function canWriteDocker(uuid) {
+    if (!selfInfo) return false;
+    const role = (selfInfo.user && selfInfo.user.access_role) || selfInfo.role;
+    if (role === "owner") return true;
+    const grants = Array.isArray(selfInfo.grants) ? selfInfo.grants : [];
+    return grants.some(g => g.client_uuid === uuid && g.action === "docker.write");
+  }
 
   function setStatus(msg, isError) {
     statusBox.textContent = msg;
@@ -59,7 +76,11 @@
   async function loadNodes() {
     setStatus("正在加载节点列表...", false);
     try {
-      const nodes = await apiGet("/api/admin/client/list");
+      const [me, nodes] = await Promise.all([
+        apiGet("/api/admin/access/self").catch(() => null),
+        apiGet("/api/admin/client/list"),
+      ]);
+      selfInfo = me;
       clearChildren(nodeSelect);
       const list = Array.isArray(nodes) ? nodes : [];
       if (list.length === 0) {
@@ -145,8 +166,49 @@
     if (rowEl) rowEl.classList.add("selected");
     selectedContainer = id;
     detailTitle.textContent = "容器详情 · " + name + " (" + id + ")";
+    const writable = canWriteDocker(nodeSelect.value);
+    writeBox.hidden = !writable;
+    modeBadge.textContent = writable ? "只读 + 受控启停（docker.write · 二次确认）" : "仅只读（docker.read · Ed25519 票据）";
+    confirmIdInput.value = "";
+    writeStatus.textContent = "";
     detailCard.hidden = false;
     await loadContainerDetail();
+  }
+
+  async function runLifecycleAction(action) {
+    const uuid = nodeSelect.value;
+    if (!uuid || !selectedContainer) return;
+    const confirmVal = confirmIdInput.value.trim();
+    if (confirmVal !== selectedContainer) {
+      writeStatus.className = "err";
+      writeStatus.textContent = "请先准确输入容器短 ID：" + selectedContainer;
+      return;
+    }
+    writeStatus.className = "muted";
+    writeStatus.textContent = "正在签发 Ed25519 票据并执行 " + action + "...";
+    try {
+      const resp = await fetch(
+        "/api/admin/client/" + encodeURIComponent(uuid) + "/docker/containers/" + encodeURIComponent(selectedContainer) + "/" + action,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm: confirmVal, timeout: 10, reason: writeReasonInput.value.trim() }),
+        }
+      );
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok || body.status === "error") {
+        throw new Error(body.message || "HTTP " + resp.status);
+      }
+      const data = body.status === "success" ? body.data : body;
+      writeStatus.className = "muted";
+      writeStatus.textContent = "执行完成：" + action + " (" + (data.status || "ok") + ")";
+      confirmIdInput.value = "";
+      await loadDocker();
+    } catch (err) {
+      writeStatus.className = "err";
+      writeStatus.textContent = "失败：" + err.message;
+    }
   }
 
   async function loadContainerDetail() {
@@ -177,5 +239,8 @@
   showAll.addEventListener("change", loadDocker);
   refreshBtn.addEventListener("click", loadDocker);
   reloadDetailBtn.addEventListener("click", loadContainerDetail);
+  startBtn.addEventListener("click", () => runLifecycleAction("start"));
+  restartBtn.addEventListener("click", () => runLifecycleAction("restart"));
+  stopBtn.addEventListener("click", () => runLifecycleAction("stop"));
   loadNodes();
 })();

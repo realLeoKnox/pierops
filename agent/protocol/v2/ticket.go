@@ -99,12 +99,14 @@ func FileAction(op string) string {
 	return ""
 }
 
-// DockerAction classifies supported read-only Docker operations; any write or
-// unknown operation fails closed.
+// DockerAction classifies supported Docker operations; destructive or unknown
+// operations fail closed.
 func DockerAction(op string) string {
 	switch op {
 	case "info", "containers", "inspect", "logs", "stats":
 		return "docker.read"
+	case "start", "stop", "restart":
+		return "docker.write"
 	}
 	return ""
 }

@@ -41,8 +41,9 @@ type pendingCall struct {
 }
 
 func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMessage, error) {
-	if v2.DockerAction(op) != access.DockerRead {
-		return nil, errors.New("unsupported or write docker operation rejected")
+	action := v2.DockerAction(op)
+	if action != access.DockerRead && action != access.DockerWrite {
+		return nil, errors.New("unsupported or forbidden docker operation rejected")
 	}
 	if !agent_runtime.IsV2Client(uuid) {
 		return nil, ErrUnsupported
@@ -76,21 +77,26 @@ func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMe
 	timer := time.NewTimer(defaultTimeout)
 	defer timer.Stop()
 	meta := rpc.MetaFromContext(ctx)
+	targetID, _ := args["id"].(string)
+	auditSuffix := "op=" + op
+	if targetID != "" {
+		auditSuffix += " id=" + truncateDetail(targetID)
+	}
 	select {
 	case result := <-responses:
 		durationMs := time.Since(started).Milliseconds()
 		if !result.OK {
 			msg := result.Error
 			if msg == "" {
-				msg = "docker read operation failed"
+				msg = "docker operation failed"
 			}
-			_ = access.Default().Audit(meta, access.DockerRead, uuid, "error", fmt.Sprintf("op=%s duration_ms=%d err=%s", op, durationMs, truncateDetail(msg)))
+			_ = access.Default().Audit(meta, action, uuid, "error", fmt.Sprintf("%s duration_ms=%d err=%s", auditSuffix, durationMs, truncateDetail(msg)))
 			return nil, errors.New(msg)
 		}
-		_ = access.Default().Audit(meta, access.DockerRead, uuid, "ok", fmt.Sprintf("op=%s duration_ms=%d", op, durationMs))
+		_ = access.Default().Audit(meta, action, uuid, "ok", fmt.Sprintf("%s duration_ms=%d", auditSuffix, durationMs))
 		return result.Result, nil
 	case <-timer.C:
-		_ = access.Default().Audit(meta, access.DockerRead, uuid, "timeout", fmt.Sprintf("op=%s duration_ms=%d", op, time.Since(started).Milliseconds()))
+		_ = access.Default().Audit(meta, action, uuid, "timeout", fmt.Sprintf("%s duration_ms=%d", auditSuffix, time.Since(started).Milliseconds()))
 		return nil, ErrTimeout
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -191,6 +197,54 @@ func HandleStats(c *gin.Context) {
 	handleDockerRead(c, "stats", map[string]any{"id": id})
 }
 
+func HandleStart(c *gin.Context) {
+	handleDockerWrite(c, "start")
+}
+
+func HandleStop(c *gin.Context) {
+	handleDockerWrite(c, "stop")
+}
+
+func HandleRestart(c *gin.Context) {
+	handleDockerWrite(c, "restart")
+}
+
+func handleDockerWrite(c *gin.Context, op string) {
+	uuid := strings.TrimSpace(c.Param("uuid"))
+	id := strings.TrimSpace(c.Param("id"))
+	if uuid == "" || id == "" {
+		api.RespondError(c, http.StatusBadRequest, "node uuid and container id are required")
+		return
+	}
+	if !api.AuthorizeOperation(c, access.DockerWrite, uuid) {
+		return
+	}
+	var req struct {
+		Confirm string `json:"confirm"`
+		Timeout int    `json:"timeout"`
+		Reason  string `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Confirm) != id {
+		api.RespondError(c, http.StatusBadRequest, "explicit confirmation matching container id is required")
+		return
+	}
+	args := map[string]any{"id": id}
+	if op == "stop" || op == "restart" {
+		args["timeout"] = req.Timeout
+	}
+	raw, err := Call(c.Request.Context(), uuid, op, args)
+	if err != nil {
+		respondDockerError(c, err)
+		return
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		api.RespondError(c, http.StatusBadGateway, "invalid docker response from agent")
+		return
+	}
+	api.RespondSuccess(c, decoded)
+}
+
 func handleDockerRead(c *gin.Context, op string, args map[string]any) {
 	uuid := strings.TrimSpace(c.Param("uuid"))
 	if uuid == "" {
@@ -202,20 +256,7 @@ func handleDockerRead(c *gin.Context, op string, args map[string]any) {
 	}
 	raw, err := Call(c.Request.Context(), uuid, op, args)
 	if err != nil {
-		status := http.StatusBadGateway
-		switch {
-		case errors.Is(err, access.ErrDenied):
-			status = http.StatusForbidden
-		case errors.Is(err, ErrLocalPolicy):
-			status = http.StatusForbidden
-		case errors.Is(err, ErrOffline), errors.Is(err, ErrUnsupported):
-			status = http.StatusServiceUnavailable
-		case errors.Is(err, ErrTimeout):
-			status = http.StatusGatewayTimeout
-		case strings.Contains(err.Error(), "invalid container identifier"):
-			status = http.StatusBadRequest
-		}
-		api.RespondError(c, status, err.Error())
+		respondDockerError(c, err)
 		return
 	}
 	var decoded any
@@ -224,4 +265,19 @@ func handleDockerRead(c *gin.Context, op string, args map[string]any) {
 		return
 	}
 	api.RespondSuccess(c, decoded)
+}
+
+func respondDockerError(c *gin.Context, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, access.ErrDenied), errors.Is(err, ErrLocalPolicy):
+		status = http.StatusForbidden
+	case errors.Is(err, ErrOffline), errors.Is(err, ErrUnsupported):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, ErrTimeout):
+		status = http.StatusGatewayTimeout
+	case strings.Contains(err.Error(), "invalid container identifier"):
+		status = http.StatusBadRequest
+	}
+	api.RespondError(c, status, err.Error())
 }
