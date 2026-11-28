@@ -10,6 +10,7 @@ import (
 	public_api "github.com/komari-monitor/komari/web/api/public"
 	"github.com/komari-monitor/komari/web/api/terminal"
 	docker_relay "github.com/komari-monitor/komari/web/docker"
+	enroll_handler "github.com/komari-monitor/komari/web/enrollment"
 	fabric_relay "github.com/komari-monitor/komari/web/fabric"
 	"github.com/komari-monitor/komari/web/filemanager"
 	"github.com/komari-monitor/komari/web/platform"
@@ -65,6 +66,16 @@ func registerPublicRoutes(r *gin.Engine) {
 	// JSON-RPC 直连入口。
 	r.GET("/api/rpc2", jsonRpc.OnRpcRequest)
 	r.POST("/api/rpc2", jsonRpc.OnRpcRequest)
+
+	// PierOps Identity P10.3: Agent enrollment endpoints over verified HTTPS.
+	// Disabled cleanly (HTTP 503) when PKI is unconfigured.
+	enrollGroup := r.Group("/api/enrollment/v1")
+	{
+		enrollGroup.POST("/bootstrap", enroll_handler.HandleBootstrap)
+		enrollGroup.POST("/redeem", enroll_handler.HandleRedeem)
+		enrollGroup.POST("/recover/challenge", enroll_handler.HandleRecoverChallenge)
+		enrollGroup.POST("/recover/complete", enroll_handler.HandleRecoverComplete)
+	}
 }
 
 // registerAgentRoutes agent（客户端）上报与拉取路由。
@@ -112,6 +123,13 @@ func registerAdminRoutes(r *gin.Engine) {
 	g.GET("/fabric/nodes/:uuid/status", fabric_relay.HandleNodeStatus)
 	g.POST("/fabric/nodes/:uuid/keygen", fabric_relay.HandleNodeKeygen)
 	g.POST("/fabric/nodes/:uuid/rotate-key", fabric_relay.HandleNodeRotateKey)
+	g.GET("/enrollment/ui", platform.EnrollmentPage)
+	g.GET("/enrollment/ui.js", platform.EnrollmentScript)
+	g.GET("/enrollment/grants", enroll_handler.HandleAdminListGrants)
+	g.POST("/enrollment/grants", enroll_handler.HandleAdminCreateGrant)
+	g.POST("/enrollment/grants/:id/revoke", enroll_handler.HandleAdminRevokeGrant)
+	g.GET("/enrollment/identities", enroll_handler.HandleAdminListIdentities)
+	g.GET("/enrollment/audits", enroll_handler.HandleAdminListAudits)
 	g.GET("/ops/ui", platform.OpsPage)
 	g.GET("/ops/ui.js", platform.OpsScript)
 	g.GET("/audit/ui", platform.AuditPage)

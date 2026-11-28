@@ -39,8 +39,8 @@ test: stub-frontend
 	cd agent && GOWORK=off go test ./...
 
 test-race: stub-frontend
-	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./web/agent ./internal/fabric ./web/fabric ./protocol/v2 ./web/router
-	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./protocol/v2 ./server
+	cd hub && GOWORK=off go test -race ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./protocol/v2 ./web/router
+	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./protocol/v2 ./server
 
 vet: stub-frontend
 	cd hub && GOWORK=off go vet ./...
@@ -49,7 +49,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/platform agent/internal agent/protocol agent/cmd/net-helper
+PIEROPS_GO_DIRS := hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/enrollment hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/enrollment hub/web/platform agent/internal agent/protocol agent/cmd/net-helper agent/cmd/enroll.go
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

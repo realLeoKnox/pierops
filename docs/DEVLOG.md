@@ -740,3 +740,25 @@
   - `go -C hub test -race -v ./internal/pki` 10 个测试集全部通过。
   - `make pki-tool protocol-check fmt-check vet test-race check-public` 全部通过；推送后核验远端 GitHub Actions Run 三项任务全绿。
 - **对应提交：** 本次提交；前序 `f0bd6fe`。
+
+
+## 2026-11-28 · 049 · P10.3 实现 PierOps Identity 节点注册（Enrollment Grant、单事务签发、丢失响应恢复与 Agent 客户端）
+
+- **目标：** 在确认提交 `40302e5`（P10.2 安全收尾）远端 GitHub Actions Run #35 三项任务全部通过后，按 `docs/IDENTITY-ROADMAP.md`（`PO-IDENTITY-PLAN-001`）实施 P10.3 — Enrollment，交付完整可控的节点注册闭环，不提前开启 P10.4 mTLS 在线接入、P10.5 通用配置或 P10.6 安装器。
+- **改动：**
+  - `hub/internal/enrollment/enrollment.go`：
+    1. 新增 `EnrollmentGrant`（`pki_enrollment_grants`）、`EnrollmentRecoveryChallenge`（`pki_enrollment_challenges`）、`EnrollmentAuditEvent`（`pki_enrollment_audits`）；256-bit 一次性凭证仅在创建时展示一次，数据库仅存 SHA-256 摘要，绝不写入日志/审计/错误文本。
+    2. `Redeem` 在单一互斥锁 + 单一 SQLite 事务中调用 `pki.Service.IssueAndRegisterTx(tx, ...)` 并通过 `WHERE status='pending'` 原子消费 Grant，避免“签发成功但凭证未消费”或“DB 失败返回孤立证书”。
+    3. 丢失响应恢复（`IssueRecoveryChallenge` / `CompleteRecovery`）：严格绑定原 Grant、`request_id`、CSR 指纹、节点公钥指纹及 60 秒单次 Ed25519 私钥签名挑战，仅在恢复窗口内返回原已登记证书，绝不重签或换钥；未消费/无效/过期/撤销/重放统一返回无枚举外部错误。
+  - `hub/web/enrollment/handler.go`、`hub/web/platform/enrollment.{go,html,js}`、`hub/web/router/router.go`、`hub/internal/server/runtime.go`：
+    - 新增 `/api/enrollment/v1/{bootstrap,redeem,recover/challenge,recover/complete}`（Per-IP 限流 30/min、并发上限 16、`32 KiB` `MaxBytesReader`、`DisallowUnknownFields`、PKI 未配置时返回 `503`）与 Owner-only 管理接口 `/api/admin/enrollment/{ui,ui.js,grants,grants/:id/revoke,identities,audits}`；`http.Server` 增加 `ReadHeaderTimeout: 10s`。
+  - `agent/internal/enrollment/client.go` 与 `agent/cmd/enroll.go`：
+    - 独立实现在 Agent Go 模块（不导入 Hub 私有包），通过 stdin 读取一次性凭证，强制 HTTPS TLS 验证（禁用 `InsecureSkipVerify` 与 TOFU），本地生成 `0600` Ed25519 私钥与 CSR，落盘 `pending_enrollment.json` 断点检查点（不含凭证），严格校验证书公钥/EKU/SPIFFE SAN/签名链后再落盘，支持中断后自动通过恢复挑战取回原证书。
+  - `hub/internal/enrollment/enrollment_test.go`、`hub/web/enrollment/handler_test.go`、`agent/internal/enrollment/client_test.go` 与 `Makefile`：
+    - 纳入 `PIEROPS_GO_DIRS` 与 `make test-race`，新增 16 协程并发兑换竞态、SAN 冒用、DB 事务回滚、丢失响应恢复、挑战重放、公钥替换、错误 HTTPS 证书、返回公钥不匹配及未配置关闭等测试。
+  - 新增 `docs/ENROLLMENT.md`，同步更新 `README.md`、`docs/ROADMAP.md`、`docs/ARCHITECTURE.md`、`docs/PKI.md`。
+- **验证（macOS arm64，Go 1.26.11）：**
+  - `make protocol-check fmt-check vet test-race check-public` 全部通过。
+  - 推送后主动核验远端 GitHub Actions Run 三项任务（含全量测试 + `-race`、`govulncheck`、3 节点 Linux netns 集成）全部通过。
+- **未完成事项与边界：** 本阶段未启用正式 TLS 1.3 mTLS 在线数据/控制监听器（P10.4）、旧静态 Token 正式迁移、签名期望配置下发（P10.5）或完整 systemd 安装器（P10.6）；等待维护者审查确认后进入 P10.4。
+- **对应提交：** 本次提交；前序 `40302e5`。

@@ -1,0 +1,119 @@
+# PierOps Node Enrollment 协议与安全设计（P10.3）
+
+> 对应规划基线：[PierOps Identity 开发规划书](IDENTITY-ROADMAP.md)（`PO-IDENTITY-PLAN-001` §4.2 & §08 P10.3）。
+> 当前阶段范围：**仅实现 P10.3（管理员创建注册意图、一次性凭证、Agent 本地生成密钥与 CSR、可信 HTTPS 兑换、单事务签发登记、丢失响应安全恢复及注册管理 UI）**。P10.4（TLS 1.3 mTLS 在线接入与旧 Token 迁移）、P10.5（签名期望配置下发）与 P10.6（完整 systemd 一键安装器）尚未启用。
+
+---
+
+## 1. 注册协议与信任引导方式
+
+1. **首次信任锚（严禁 TOFU）**：
+   - Agent 仅通过**已验证的 HTTPS** 连接 Hub 注册接口（`MinVersion: tls.VersionTLS12`，代码层禁止 `InsecureSkipVerify`、禁止跳过主机名校验、禁止忽略证书错误）。
+   - 首次信任通过公开可信 HTTPS 服务端证书（系统 CA 池），或管理员带外预置的私有服务端 CA（`--ca-cert`）建立；**严禁 Trust On First Use（TOFU）直接信任首次响应返回的未知 CA**。
+2. **身份权威由可信 Grant 决定**：
+   - `node_uuid` 与 `trust_domain` 由 Hub 管理员创建 Grant 时在服务端生成并绑定，客户端不得自行指定或冒用其他节点 UUID。
+   - `node_name` 与 `allowed_initial_capabilities` 仅作为展示与初始策略元数据，**绝不构成身份认证依据**。
+   - `POST /api/enrollment/v1/bootstrap` 需在请求体携带有效一次性凭证才返回服务端分配的 `(grant_id, node_uuid, trust_domain)`；也可直接向 `POST /api/enrollment/v1/redeem` 提交不含 SAN 的裸 Ed25519 CSR。
+
+---
+
+## 2. Grant 数据模型与状态机
+
+持久化表位于 Hub SQLite：
+- `pki_enrollment_grants`（`EnrollmentGrant`）：`grant_id`、`node_uuid`（唯一索引）、`trust_domain`、`node_name`、`enrollment_purpose`（`new_node` | `migration_reserved`）、`token_digest`（SHA-256 唯一索引，**绝不存原始凭证**）、`allowed_initial_capabilities`、`created_by`、`created_at`、`expires_at`（默认 15 分钟）、`status`、`consumed_at`、`request_id`、`csr_fingerprint`、`public_key_fingerprint`、`issued_certificate_serial`、`recovery_deadline`、`revoked_at`、`revoked_by`、`revoke_reason`。
+- `pki_enrollment_challenges`（`EnrollmentRecoveryChallenge`）：`challenge_id`、`grant_id`、`request_id`、`nonce`（256-bit）、`expires_at`（60 秒）、`consumed_at`。
+- `pki_enrollment_audits`（`EnrollmentAuditEvent`）：记录创建、撤销、引导、兑换、恢复及拒绝事件，**绝不记录原始凭证**。
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: 管理员 CreateGrant (256-bit 凭证展示一次)
+  pending --> consumed: Redeem 单事务成功 (签发 + 登记 + 消费)
+  pending --> revoked: 管理员 RevokeGrant
+  pending --> expired: 超过 expires_at
+  consumed --> consumed: 恢复窗口内 CompleteRecovery (仅返回原证书)
+```
+
+---
+
+## 3. 管理端与 Agent 注册 API
+
+### 3.1 管理端接口（Owner-only + `RequirePlatformAccess` + `access.Manage` + CSRF/Origin）
+
+- `GET /api/admin/enrollment/ui` & `GET /api/admin/enrollment/ui.js`：自研暗色管理界面（严格 CSP、`Cache-Control: no-store`）。
+- `GET /api/admin/enrollment/grants`：查看所有 Grant 状态（不含 `token_digest` 与原始凭证）。
+- `POST /api/admin/enrollment/grants`：创建 Grant 并**仅在本次响应中返回一次** `token`（`pierops_enroll_v1_...`）。
+- `POST /api/admin/enrollment/grants/:id/revoke`：撤销尚未使用的 `pending` Grant。
+- `GET /api/admin/enrollment/identities`：查看已登记 `NodeIdentity` 与 `NodeCertificate` 指纹/序列号/有效期。
+- `GET /api/admin/enrollment/audits`：查看注册审计日志。
+
+### 3.2 Agent 注册接口（仅当 PKI 已配置时启用，否则返回 `HTTP 503`）
+
+- `POST /api/enrollment/v1/bootstrap`
+- `POST /api/enrollment/v1/redeem`
+- `POST /api/enrollment/v1/recover/challenge`
+- `POST /api/enrollment/v1/recover/complete`
+
+安全防护：
+- Per-IP 滑动窗口限流（30 次/分钟）、并发信号量上限（16）、请求体上限 `32 KiB`（`http.MaxBytesReader`）、严格 JSON 解码（`DisallowUnknownFields`）与 10 秒上下文超时。
+- 无效、过期、已撤销、已消费或恶意 CSR 一律返回统一外部错误（`enrollment credential is invalid, expired, revoked, or already consumed`），避免状态枚举。
+
+---
+
+## 4. 注册与丢失响应恢复时序
+
+```mermaid
+sequenceDiagram
+  participant Admin as 管理员
+  participant Hub as Hub (SQLite + Issuing CA)
+  participant Agent as Agent 本地 (0700/0600)
+
+  Admin->>Hub: POST /api/admin/enrollment/grants
+  Hub-->>Admin: 一次性 256-bit token (仅展示一次)
+  Admin-->>Agent: 带外 stdin 传入 token
+  Agent->>Agent: 生成 Ed25519 私钥 node.key (0600)
+  Agent->>Hub: POST /api/enrollment/v1/bootstrap {token}
+  Hub-->>Agent: {grant_id, node_uuid, trust_domain}
+  Agent->>Agent: 构造 CSR + 写 pending_enrollment.json (不含 token)
+  Agent->>Hub: POST /api/enrollment/v1/redeem {token, request_id, csr_pem}
+  Note over Hub: 单事务: 锁 Grant -> 验 CSR -> 签发 -> 写 Identity+Cert -> 消费 Grant -> 写审计
+  Hub--xAgent: (若响应因网络中断丢失)
+  Agent->>Hub: POST /api/enrollment/v1/recover/challenge {token, request_id, csr_pem}
+  Hub-->>Agent: {challenge_id, nonce (60s)}
+  Agent->>Agent: 用 node.key 签名 pierops-enroll-recover-v1\0...
+  Agent->>Hub: POST /api/enrollment/v1/recover/complete {signature}
+  Hub-->>Agent: 返回原已登记证书与链 (不重签/不换钥)
+```
+
+---
+
+## 5. 原子事务边界与恢复安全约束
+
+- **单事务不可分割**：`Service.Redeem` 通过互斥锁与单一 `db.Transaction` 调用 `pki.Service.IssueAndRegisterTx(tx, ...)`，将“校验锁定 Grant → 校验 CSR → 签发证书 → 登记 `NodeIdentity` + `NodeCertificate` → `WHERE status='pending'` 原子消费 Grant → 写入审计”绑定在同一事务内；任一步骤失败（包括数据库写入失败）即整笔回滚并丢弃内存证书，绝不出现“凭证未消费但证书已签发”或“孤立未登记证书”。
+- **丢失响应恢复约束**：
+  - 仅在 `consumed_at` 至 `recovery_deadline`（默认 5 分钟）内允许恢复，且同时绑定：**原 Grant 凭证摘要** + **原 `request_id`** + **原 CSR DER SHA-256 指纹** + **原节点公钥指纹** + **单次 `challenge_id`/`nonce` 的 Ed25519 私钥签名证明**。
+  - 恢复仅返回**原有已登记证书**，绝不重新签发、更换公钥或创建新身份；若节点身份或证书已被撤销，恢复立即拒绝。
+
+---
+
+## 6. 凭证、密钥存储规范与 Agent 最小命令
+
+- Agent 端独立实现于 `agent/internal/enrollment/client.go` 与 `agent/cmd/enroll.go`，**不跨模块导入 Hub 私有包**。
+- 原始凭证仅通过 **stdin**（`--token-stdin` 或交互输入）读取，拒绝命令行参数传参，避免进入 `ps` 或 Shell 历史。
+- 本地目录 `<state_dir>` 强制 `0700`，`node.key`、`pending_enrollment.json` 与 `identity.json` 强制 `0600`，`os.Lstat` 拒绝符号链接并原子落盘；落盘前强制校验证书公钥匹配本地 `node.key`、`!IsCA`、仅 `ClientAuth` EKU、SPIFFE URI SAN 匹配及证书链签名有效。
+
+```bash
+printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
+  --endpoint https://hub.example.invalid \
+  --state-dir /var/lib/pierops-agent/identity \
+  --token-stdin
+```
+
+---
+
+## 7. P10.4 对接规范与当前实现限制
+
+- **P10.4 mTLS 对接**：P10.4 启用在线 TLS 1.3 mTLS 监听器时，Agent 使用本阶段落盘的 `node.key` + `chain.crt` 发起双向 TLS 连接，Hub 经 `pki.Service.VerifyRegisteredClientCertificate` 验证并绑定 `VerifiedIdentity.NodeUUID`；同时基于 `EnrollmentGrant.EnrollmentPurpose == migration_reserved` 的受控旧 Token 迁移流程将在 P10.4 正式设计上线。
+- **当前限制**：
+  1. 本阶段未开放正式 mTLS 数据上报或控制通道，既有监控/运维仍依赖原有 Token + Ed25519 操作票据；
+  2. `migration_reserved` 仅作为 Grant 数据字段预留，P10.3 在 `Bootstrap`/`Redeem` 中显式拒绝未就绪的迁移兑换；
+  3. 完整 Linux `systemd` 自动化安装器留待 P10.6。

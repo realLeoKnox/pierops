@@ -243,9 +243,7 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
 
 ## 9. 后续 P10.3 Enrollment 与 P10.4 mTLS 对接规范
 
-1. **P10.3（一次性注册凭证 Enrollment）对接规范**：
-   - Enrollment HTTP 接口必须先完成一次性高熵令牌哈希校验、TTL/单次消费原子锁、可选角色/预期主机约束及 IP 速率限制；
-   - 仅在注册令牌消费事务通过后，由服务端生成或绑定不可变 `node_uuid`，再将节点本地生成的 `csr_pem` 传入 `pki.Service.IssueAndRegister`；**严禁信任请求体客户端自报的 `node_uuid` 作为签发身份**。
+1. **P10.3（一次性注册凭证 Enrollment）已落地**：详见 [Enrollment 文档](ENROLLMENT.md)。Enrollment 接口已完成 256-bit 一次性令牌摘要校验、单次消费原子锁、IP 限流与单事务 `pki.Service.IssueAndRegisterTx` 对接。
 2. **P10.4（TLS 1.3 mTLS 接入）对接规范**：
    - 独立 mTLS 监听端点使用 `IssuingAuthority.ServerClientTLSConfig` 挂载 `ClientCAs`，并在握手或请求中间件层调用 `Service.VerifyRegisteredClientCertificate` 绑定经过验证的 `VerifiedIdentity.NodeUUID` 到连接上下文；
    - 旧静态 Agent Token 迁移期间必须对每个节点显式记录认证模式，防止已切换为 `mtls_required` 的节点回退使用旧静态 Token。

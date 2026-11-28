@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PierOps · 节点注册管理（P10.3）</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0f131a; --card: #161c26; --border: #283244; --text: #e6edf3; --muted: #8b949e; --accent: #3b82f6; --danger: #ef4444; --ok: #22c55e; --warn: #f59e0b; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    h1, h2 { margin: 0 0 12px; font-size: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, select, button { background: #0c1016; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    button { background: var(--accent); border-color: var(--accent); cursor: pointer; font-weight: 600; }
+    button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); word-break: break-all; }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border); }
+    .ok { color: var(--ok); border-color: var(--ok); }
+    .warn { color: var(--warn); border-color: var(--warn); }
+    .danger-txt { color: var(--danger); }
+    .token-box { background: #0b1220; border: 1px solid var(--warn); padding: 12px; border-radius: 8px; margin-top: 10px; display: none; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h1>PierOps 节点注册管理（P10.3 Enrollment）</h1>
+      <span id="pkiStatus" class="badge">加载中...</span>
+    </div>
+    <p style="margin:6px 0 0;color:var(--muted);font-size:12px;">
+      一次性注册凭证仅在创建时展示一次，数据库仅存 SHA-256 摘要；节点名称仅作标识元数据，不构成身份认证依据。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>创建节点注册意图（Enrollment Grant）</h2>
+    <div class="row">
+      <input id="nodeName" placeholder="节点名称（如 hk-edge-01）" maxlength="64">
+      <select id="purpose">
+        <option value="new_node">new_node（新节点注册）</option>
+        <option value="migration_reserved">migration_reserved（预留迁移，暂不开放兑换）</option>
+      </select>
+      <input id="ttlMinutes" type="number" min="1" max="1440" value="15" style="width:90px" title="有效期（分钟）">
+      <input id="caps" value="monitoring" placeholder="初始能力（逗号分隔）" style="min-width:220px">
+      <button id="createBtn" type="button">生成一次性注册凭证</button>
+    </div>
+    <div id="tokenBox" class="token-box">
+      <div style="color:var(--warn);font-weight:600;margin-bottom:6px;">一次性注册凭证（仅显示一次，请通过安全通道 stdin 传入 Agent）：</div>
+      <div><code id="onceToken"></code></div>
+      <div style="margin-top:6px;color:var(--muted);font-size:12px;">分配节点 UUID：<code id="onceUUID"></code> · 信任域：<code id="onceDomain"></code></div>
+    </div>
+    <div id="msg" class="danger-txt" style="margin-top:8px;font-size:12px;"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <h2>注册凭证（Grants）</h2>
+      <button id="refreshBtn" type="button">刷新</button>
+    </div>
+    <table>
+      <thead><tr><th>Grant ID</th><th>节点 UUID</th><th>节点名称</th><th>用途</th><th>状态</th><th>过期时间</th><th>证书序列号</th><th>操作</th></tr></thead>
+      <tbody id="grantsBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>已登记节点身份与证书指纹</h2>
+    <table>
+      <thead><tr><th>节点 UUID</th><th>信任域</th><th>身份状态</th><th>证书序列号</th><th>证书 DER 指纹</th><th>公钥指纹</th><th>到期时间</th></tr></thead>
+      <tbody id="identitiesBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>注册审计日志（不含原始凭证）</h2>
+    <table>
+      <thead><tr><th>时间</th><th>事件</th><th>结果</th><th>Grant ID</th><th>节点 UUID</th><th>详情</th></tr></thead>
+      <tbody id="auditsBody"></tbody>
+    </table>
+  </div>
+</div>
+<script src="/api/admin/enrollment/ui.js"></script>
+</body>
+</html>
