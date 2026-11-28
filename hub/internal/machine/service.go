@@ -55,12 +55,14 @@ type Service struct {
 	fence         *fenceStore
 	gate          sync.RWMutex
 	authorization sync.RWMutex
+	renewalMu     sync.Mutex
 	runtime       *connectionRuntime
 	lease         func()
 	closeOnce     sync.Once
 	closeErr      error
 	onChange      func(string, string)
 	enrollment    *enroll.Service
+	publicKey     func() (string, string, bool)
 }
 
 var defaultMu sync.RWMutex
@@ -72,7 +74,7 @@ func New(db *gorm.DB, pk *pki.Service, stateDir string) (*Service, error) {
 	if db == nil {
 		return nil, errors.New("nil machine database")
 	}
-	if err := db.AutoMigrate(&NodeMode{}, &Audit{}); err != nil {
+	if err := db.AutoMigrate(&NodeMode{}, &Audit{}, &Renewal{}); err != nil {
 		return nil, err
 	}
 	fence, err := openFence(stateDir)
@@ -275,6 +277,9 @@ func (s *Service) Verify(ctx context.Context, chain []byte, allowPending bool, n
 		var err error
 		verified, err = s.pki.VerifyRegisteredClientCertificateTx(tx, chain, now)
 		if err != nil {
+			return err
+		}
+		if err = s.checkRetirement(verified.NodeUUID, verified.SerialNumber, now); err != nil {
 			return err
 		}
 		mode, err := s.modeAndFenceTx(tx, verified.NodeUUID)

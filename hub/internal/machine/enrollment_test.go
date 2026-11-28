@@ -20,7 +20,7 @@ func identityFixture(t *testing.T) (*Service, *pki.Service, time.Time) {
 	now := time.Now().UTC()
 	dir := t.TempDir()
 	db := testDB(t, filepath.Join(dir, "identity.db"))
-	root, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now})
+	root, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now.Add(-48 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func identityFixture(t *testing.T) (*Service, *pki.Service, time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, csr, pki.IssueCAOptions{Now: now})
+	issuer, err := pki.SignIssuingCA(root.Certificate, root.PrivateKey, csr, pki.IssueCAOptions{Now: now.Add(-48 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

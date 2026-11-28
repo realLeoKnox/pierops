@@ -58,6 +58,28 @@ func NewRouter(service *identity.Service) *gin.Engine {
 		}
 		c.JSON(200, gin.H{"status": "success", "data": gin.H{"node_uuid": result.NodeUUID, "serial_number": result.SerialNumber, "auth_mode": identity.ModeMTLSOnly}})
 	})
+	router.POST("/api/agent/identity/renew", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32*1024)
+		decoder := json.NewDecoder(c.Request.Body)
+		decoder.DisallowUnknownFields()
+		var request identity.RenewalRequest
+		if decoder.Decode(&request) != nil {
+			c.AbortWithStatus(400)
+			return
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			c.AbortWithStatus(400)
+			return
+		}
+		verified := identity.FromContext(c.Request.Context())
+		result, err := service.Renew(c.Request.Context(), verified.ChainPEM(), request, time.Now().UTC())
+		if err != nil {
+			c.JSON(403, gin.H{"status": "error", "message": "certificate renewal rejected"})
+			return
+		}
+		c.JSON(200, gin.H{"status": "success", "data": result})
+	})
 	router.GET("/api/clients/v2/rpc", client.WebSocketV2RPC)
 	router.POST("/api/clients/v2/rpc", client.UploadV2RPC)
 	router.GET("/api/clients/transfer/:id", filemanager.AgentTransfer)

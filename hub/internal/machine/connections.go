@@ -254,6 +254,9 @@ func (s *Service) WithControl(ctx context.Context, node string, fn func() error)
 		if identity.NodeUUID != node {
 			return ErrDenied
 		}
+		if err := s.checkRetirement(identity.NodeUUID, identity.SerialNumber, time.Now().UTC()); err != nil {
+			return err
+		}
 		mode, err := s.modeAndFenceTx(s.db.WithContext(ctx), node)
 		if err != nil || mode.Mode != ModeMTLSOnly {
 			return ErrDenied
@@ -270,6 +273,7 @@ func (r *connectionRuntime) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			_ = r.service.RetireDueRenewals(ctx, time.Now().UTC())
 			r.mu.Lock()
 			snapshot := map[*managedConn]connectionBinding{}
 			for conn, binding := range r.connections {
@@ -341,6 +345,9 @@ func (s *Service) WithIdentity(ctx context.Context, fn func(context.Context) err
 		if verified.NodeUUID != identity.NodeUUID() {
 			return ErrDenied
 		}
+		if err := s.checkRetirement(verified.NodeUUID, verified.SerialNumber, time.Now().UTC()); err != nil {
+			return err
+		}
 		mode, err := s.modeAndFenceTx(s.db.WithContext(ctx), verified.NodeUUID)
 		if err != nil || mode.Mode != ModeMTLSOnly {
 			return ErrDenied
@@ -371,4 +378,18 @@ func AuthorizeContext(ctx context.Context, node string, fn func(context.Context)
 
 func (c *IdentityContext) RecordControl(ctx context.Context) error {
 	return c.service.RecordControlIdentity(ctx)
+}
+
+func (s *Service) CloseSerialConnections(node, serial string) {
+	s.runtime.mu.Lock()
+	var conns []*managedConn
+	for conn, binding := range s.runtime.connections {
+		if binding != nil && binding.node == node && binding.serial == serial {
+			conns = append(conns, conn)
+		}
+	}
+	s.runtime.mu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
 }

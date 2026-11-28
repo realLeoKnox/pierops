@@ -23,6 +23,7 @@ func (s *Service) ConfigureEnrollment(publicKey func() (string, string, bool)) e
 	service.SetLifecycleHooks(&enroll.LifecycleHooks{ValidateMigration: s.validateMigrationTx, RecordIssued: s.recordEnrollmentTx})
 	s.gate.Lock()
 	s.enrollment = service
+	s.publicKey = publicKey
 	s.gate.Unlock()
 	return nil
 }
@@ -201,7 +202,13 @@ func (s *Service) Confirm(ctx context.Context, chain []byte, now time.Time) (*pk
 		if err != nil {
 			return err
 		}
+		if err = s.checkRetirement(node, serial, now); err != nil {
+			return err
+		}
 		if mode.Mode == ModeMTLSOnly {
+			if err = s.confirmRenewalTx(tx, verified, now); err != nil {
+				return err
+			}
 			return s.ensureClientTx(tx, node)
 		}
 		var grant enroll.EnrollmentGrant

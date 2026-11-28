@@ -21,10 +21,19 @@ type fenceEntry struct {
 	Mode      string    `json:"mode"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+type retirementEntry struct {
+	NodeUUID  string    `json:"node_uuid"`
+	OldSerial string    `json:"old_serial"`
+	NewSerial string    `json:"new_serial"`
+	RequestID string    `json:"request_id"`
+	Deadline  time.Time `json:"deadline"`
+}
+
 type fenceDocument struct {
-	Version  int                   `json:"version"`
-	Sequence uint64                `json:"sequence"`
-	Nodes    map[string]fenceEntry `json:"nodes"`
+	Retiring map[string]retirementEntry `json:"retiring,omitempty"`
+	Version  int                        `json:"version"`
+	Sequence uint64                     `json:"sequence"`
+	Nodes    map[string]fenceEntry      `json:"nodes"`
 }
 type fenceStore struct{ root *os.Root }
 
@@ -130,6 +139,14 @@ func (s *fenceStore) read() (*fenceDocument, error) {
 	var extra any
 	if decoder.Decode(&extra) != io.EOF {
 		return nil, ErrIntegrity
+	}
+	if doc.Retiring == nil {
+		doc.Retiring = make(map[string]retirementEntry)
+	}
+	for serial, entry := range doc.Retiring {
+		if serial == "" || entry.OldSerial != serial || entry.NewSerial == "" || entry.NodeUUID == "" || entry.RequestID == "" || entry.Deadline.IsZero() {
+			return nil, ErrIntegrity
+		}
 	}
 	for node, entry := range doc.Nodes {
 		if node == "" || entry.Sequence == 0 || entry.Sequence > doc.Sequence || (entry.Mode != ModeMTLSOnly && entry.Mode != ModeSuspended && entry.Mode != ModeRevoked) {
