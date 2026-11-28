@@ -583,3 +583,17 @@
   - 新增 `.github/workflows/release-agent.yml`：推送 `v*` 标签或手动触发时，在 `ubuntu-24.04` 上以 Go `1.26.x` 交叉编译 `linux/amd64` 与 `linux/arm64` 的 `pierops-agent`、`pierops-net-helper`，连同 `pierops-net-helper.service` 与 `SHA256SUMS` 自动发布到 GitHub Release（含 `-` 后缀标签自动标记为 prerelease）。
 - **验证：** 工作流语法与仓库边界检查完成；随后推送标签 `v0.10.0-rc1` 由 GitHub Actions 实际产出 Release 资产供 Debian 13 节点拉取。
 - **对应提交：** 本次提交；前序 `a578b97`。
+
+## 2026-11-28 · 039 · P7–P10 Debian 13 单节点实机合验通过
+
+- **目标：** 记录 PierOps Fabric P7–P10（提交 `f67eb07` / 预发布 `v0.10.0-rc1`）在两台公网 Debian 13（1 台 Hub + 1 台 Agent）环境中的实机合验结果与剩余多节点验证边界。
+- **改动：**
+  - 更新 `docs/ROADMAP.md` 当前进度，记录 P7–P10 单节点 Debian 13 实机核验已通过。
+- **实机验证（Debian 13 x86_64，Hub Docker Compose 重建 + GitHub Release `v0.10.0-rc1` 静态二进制与 `SHA256SUMS` 校验）：**
+  - **独立特权进程与 socket 隔离（P8）：** `pierops-net-helper.service` 正常常驻运行（内存约 `2.5M`），监听 `/run/pierops/net-helper.sock`（`srw-rw----` / `0660`）；非特权用户 `pierops-exec` 连接直接被拒（`PermissionError: [Errno 13] Permission denied`）。
+  - **总览与能力上报：** `/api/admin/dashboard/ui` 显示 Agent `v0.10.0-rc1` 在线、`v3 ✓` 与 `network.read` / `network.interface.write` / `network.key.rotate` 全部本地能力徽章及 `Fabric` 入口。
+  - **只读发现（P7）：** `/api/admin/fabric/ui` 准确识别 `平台：linux · wg 命令：已找到 · 实际：无活动接口 · 只读观察（未接管）`。
+  - **IPAM、本地 `0600` 密钥与轮换（P8 + P10）：** 创建 `test-star`（`10.66.0.0/24` / `pf0` / `51820`）、分配 `10.66.0.1`、本机生成公钥并执行 `ROTATE` 轮换后，网络版本准确推进至 `rev 4`；节点侧 `/var/lib/pierops-net-helper/keys/` 目录权限 `0700`，`pf0.key` 与 `pf0.key.prev` 权限均为 `0600`（各 45 字节），页面与接口仅见公钥、无私钥暴露。
+  - **星型计划预览与阻塞校验（P9 + P10）：** 单节点状态下点击生成星型计划预览，正确输出 `plan_id`、`plan_digest`、`base_revision=4 -> target_revision=5`、默认拒绝与隔离表警告，并准确标记 `存在阻塞项 (Not Ready)` 禁止下发。
+- **未完成事项与边界：** 本轮实机环境为单 Agent 节点，尚未实测 2+ Agent 节点间的真实 WireGuard `pf0` 隧道握手、`inet pierops_fabric_pf0` 实网抓包及跨节点回滚；待接入第 2 台 Agent 后即可直接复验完整星型下发与 ACL 放行/拒绝。
+- **对应提交：** 本次提交；前序 `f67eb07`。
