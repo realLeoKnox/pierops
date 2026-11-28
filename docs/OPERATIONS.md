@@ -62,3 +62,12 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 | `/api/admin/access/ui` | 仅 `owner` | 账户与节点动作授权管理 |
 | `/api/admin/audit/ui` | 仅 `owner` | 操作审计检索、CSV/JSON 导出、终端录制回放与按天数清理 |
 | `/api/admin/access/signing-key` | 仅 `owner` | 查询当前 Hub Ed25519 公钥与指纹 |
+
+
+## P10.4 身份运维更新（2026-11-29，Codex）
+
+新增 owner 机器身份中心 `/api/admin/identity/ui`。升级后 Legacy 仍可监控/诊断，但敏感运维必须通过已确认 mTLS 机器身份，先选测试节点迁移验证，不能假定旧操作通道保持原权限。独立 Listener 默认禁用；Docker overlay、可信 CA 分离、原 UUID 迁移及故障恢复步骤见 [MTLS.md](MTLS.md)。
+
+备份/恢复必须将 SQLite、在线 PKI Generation/Issuing key、PKI 独立撤销账本及水位、认证 fence（含永久模式与旧序列号截止）分别识别；不能一起回滚独立状态来迁就旧数据库。丢失账本或权限错误会拒绝认证，owner 的 reconcile 只将外部限制复制回数据库。Root 私钥保持离线。Agent 身份备份视为私钥材料，受保护并按证书生命周期销毁；删除文件不承诺清除快照/SSD 的历史副本。
+
+当前仅单 Hub、Unix 安全存储，不能启动共享相同状态的多个副本。客户端身份全部过期且没有有效候选/备份时，必须停止，不能用旧 Token 自动续期；同 UUID 全自动灾难恢复安装器不在 P10.4 范围。控制面证书撤销不自动删除 WireGuard Peer，需要另外显式处理数据面授权。

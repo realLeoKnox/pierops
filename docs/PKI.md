@@ -1,7 +1,7 @@
 # PierOps Identity PKI 架构与操作手册（P10.2）
 
 > 对应规划基线：[PierOps Identity 开发规划书](IDENTITY-ROADMAP.md)（`PO-IDENTITY-PLAN-001` §4.1 & §08 P10.2）。
-> 当前阶段范围：**仅实现并交付 P10.2（PKI 基础设施、受控内部签发、身份/证书登记与离线 CA 工具）**。一次性注册凭证（P10.3）、TLS 1.3 mTLS 在线监听器与旧 Token 迁移（P10.4）、签名期望配置（P10.5）及自动化安装器（P10.6）尚未启用，不在本文宣称为已上线功能。
+> 历史阶段范围（P10.2 原始说明）：**仅实现并交付 P10.2（PKI 基础设施、受控内部签发、身份/证书登记与离线 CA 工具）**。一次性注册凭证（P10.3）、TLS 1.3 mTLS 在线监听器与旧 Token 迁移（P10.4）、签名期望配置（P10.5）及自动化安装器（P10.6）尚未启用，不在本文宣称为已上线功能。
 
 ---
 
@@ -266,3 +266,12 @@ P10.2 代码位于 [hub/internal/pki](file:///Users/leoknox/Documents/Antigravit
 签发与验收均检查外部撤销账本序号与 SQLite 水位完全一致；任一方向回退或有撤销水位但账本缺失时拒绝新的签发，不能因旧证书已被拒绝就继续生成新身份。需要管理员按既有显式 reconciliation/reestablishment 流程恢复完整性。
 
 证书的 NotBefore/NotAfter 登记值与响应元数据取自最终 DER 解析结果（X.509 秒精度），不能使用编码前带纳秒的模板时间。兼容旧记录时，仅当完整 DER 指纹及 serial 匹配、原时间恰好是 DER 时间的同秒纳秒差异，启动迁移才在单事务中归一时间并写审计；不修改证书、公钥、身份或撤销状态，其他不一致仍拒绝验证。
+
+
+## 2026-11-29 P10.4 实际接入更新
+
+上方 P10.2 的后续规划不再表示当前代码状态。P10.3 安全收尾采用完整不可变信任 Generation、真实 Issuer 恢复、独立撤销锁/账本/水位；叶证书时间元数据以编码 DER 的秒精度绑定，旧纳秒记录只在完整指纹/序列号/同秒证书精确匹配时受控规范化并审计。
+
+P10.4 正式 Listener 位于 `internal/mtlstransport`，依赖机器服务、完整登记校验及当前 PKI Generation；不是将早期纯 TLS helper 直接挂载即视为授权。关闭会话恢复；ServerAuth 与 ClientAuth 分离。`WithVerifiedClient` 对有界派发/结果持有共享进程锁，节点/证书/CA 撤销使用排他锁；连接生命周期每秒重验、证书到期定时关闭，敏感操作即时重验。
+
+续期按同 UUID 新 Ed25519 CSR 原子签发登记，新证书确认后最多重叠五分钟。旧序列号截止保存在数据库之外的认证 fence，随后进入独立 PKI 撤销账本；旧 SQLite 快照不能重新授权旧 Token 或延长该重叠。恢复按证书原 Issuer 取链，active/overlap 接受，retired/revoked 拒绝。在线 mTLS 与 Enrollment 必须使用 `PIEROPS_PKI_DIR` 管理模式；三文件静态模式不具备这一保证。详见 [mTLS 运维与边界](MTLS.md)。

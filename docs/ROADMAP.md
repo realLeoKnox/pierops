@@ -6,6 +6,12 @@
 
 当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测、Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），以及 **P10.1 安全加固与 3 节点 Linux Network Namespace 真实内核集成验收**（DEVLOG 041–046）；**P10.2（PierOps Identity PKI 基础设施）**（DEVLOG 047–048，[PKI 文档](PKI.md)）与 **P10.3（一次性凭证节点注册 Enrollment）**（DEVLOG 049，[Enrollment 文档](ENROLLMENT.md)）已完成交付，等待维护者审查后进入 P10.4（TLS 1.3 mTLS 正式接入与旧 Token 迁移）。详见 [Identity 开发规划](IDENTITY-ROADMAP.md)、[Fabric 文档](FABRIC.md) 与 [Fabric 安全模型](FABRIC-SECURITY.md)。
 
+## 2026-11-29 当前有效更新（Codex 接管）
+
+P10.3 独立安全审查收尾完成，`0396943` 的 CI Run #37 三项全绿后继续 P10.4。P10.4 的独立 mTLS Listener、正式 Agent 统一传输、自动换钥续期、连接撤权、防数据库恢复认证降级、原 UUID 迁移及 Identity Center 已实现；本轮不接触正式 VPS。最新事实、提交、验证范围与未验收项以 [mTLS 文档](MTLS.md)、[阶段交接报告](P10.4-HANDOFF.md) 和 DEVLOG 050 起记录为准，上方及后文为此前历史阶段说明。
+
+停止在 P10.4，等待负责人及独立审查；没有执行 P10.5、P10.6、P11 或 P12。Docker 提供独立机器端口 overlay，未运行本机容器；最终代码 `a7363b4` 的 [CI Run #40](https://github.com/realLeoKnox/pierops/actions/runs/46171426707) 已确认 Linux 全量、race、静态/漏洞/仓库检查及三节点 netns 全部通过。
+
 ## 2026-11-11 执行调整：先补验证与安全底座，再做 M3
 
 开发由 Claude 接手，Codex 暂时退出本项目。M0–M2 的结论不变；在 M3 之前插入 P0–P3 四个短阶段，原 M3–M5 顺延为 P4–P6。下表是当前生效的执行顺序，后文的原里程碑表保留作为范围说明。

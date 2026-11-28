@@ -110,7 +110,7 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 
 ---
 
-## 7. P10.4 对接规范与当前实现限制
+## 7. P10.3 原始阶段限制（历史，当前状态见第 8 节）
 
 - **P10.4 mTLS 对接**：P10.4 启用在线 TLS 1.3 mTLS 监听器时，Agent 使用 `LoadIdentity` 从同一活动 Generation 读取 `node.key` + `chain.crt` 发起双向 TLS 连接，Hub 经 `pki.Service.VerifyRegisteredClientCertificate` 验证并绑定 `VerifiedIdentity.NodeUUID`；同时基于 `EnrollmentGrant.EnrollmentPurpose == migration_reserved` 的受控旧 Token 迁移流程将在 P10.4 正式设计上线。
 - **当前限制**：
@@ -164,3 +164,12 @@ printf '%s\n' "$PIEROPS_ENROLL_TOKEN" | ./bin/pierops-agent enroll \
 叶证书校验以本地 pending 为依据：Grant/UUID/domain、CSR 签名及公钥、Ed25519、ClientAuth 专用 EKU、精确 DigitalSignature usage、无额外 DNS/IP/email SAN、有效期、规范序列号及 CA ID 与元数据一致，完整链必须到达 bootstrap 已固定根。Hub 票据公钥须可解析且对应 Key ID 匹配。ClientAuth 根从不加入通用 HTTPS Server CA 池，`--ca-cert` 继续只用于验证注册 HTTPS 服务端。
 
 在线 Enrollment 要求 `PIEROPS_PKI_DIR` 的受管 Generation 模式；只配置显式三文件的静态 PKI 不开放注册（503）。公开管理端 Origin 必须是无 userinfo/path/query/fragment 的同 Host HTTPS origin；仅回环开发主机允许 HTTP。不得通过客户端自报 `X-Forwarded-Proto` 绕过。
+
+
+## 8. 2026-11-29 安全收尾与 P10.4 当前实现（Codex）
+
+注册客户端禁用所有重定向、严格 HTTPS origin，不回显恶意服务端正文；检查点区分 prepared/redeem_unknown/response_received，重试复用原请求/CSR/密钥。bootstrap 固定预期 UUID/domain/Grant 和 ClientAuth 根，完整验证返回算法、用途、时间、DER/序列号、原 Issuer、密钥及票据公钥。完整身份写入私有不可变 Generation 后单指针激活，不能覆盖已有成功身份。公网入口具有真实正文截止、大小/并发/限流桶容量与审计增长限制，显式可信代理，管理操作沿用 owner、CSRF/JSON 与二次验证。
+
+P10.4 已开放专用 mTLS 正式传输和自动续期。受控迁移由 Identity Center owner 在服务器内部创建绑定**原 Client.UUID** 的 Grant，公开新节点注册 DTO 不能自报已有 UUID；原 `migration_reserved` 已由该受控路径实际接入，不再只是预留字段。兑换、登记、消费、待确认模式与审计同事务。首次 mTLS 确认后不可逆禁用原 Token；新节点只在确认时插入监控行，原迁移节点不重建。数据库恢复须核对独立认证 fence 和撤销账本。
+
+原未使用 Grant 可撤销后重发；已消费的迁移 Grant 在恢复窗口结束后须先显式撤销其证书，再为原 UUID 重发，历史保留。不能覆盖已有身份目录，应保留失败现场并使用新的空目录；失败不允许换 UUID 接管另一个原节点。成功 mtls_only 后不能再用旧 Token/迁移 Grant 重置身份。自动安装与额外灾难恢复注册流程仍未实现。实际命令、Listener 分离、续期状态机和恢复表见 [MTLS.md](MTLS.md)。

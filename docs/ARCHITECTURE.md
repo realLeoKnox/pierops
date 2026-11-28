@@ -58,3 +58,12 @@ Agent 主动通过 HTTPS/WSS 连接 Hub；Hub 不向节点发起入站连接。H
 2026-11-28 P10.2（PierOps Identity PKI）更新：新增 `hub/internal/pki` 与独立离线 CA 管理工具 `hub/cmd/pierops-pki`（纯标准库 `crypto/ed25519` + `crypto/x509` + `crypto/tls`），建立离线 Root CA（10 年，`MaxPathLen=1`，私钥严禁入 Hub）与槽位化在线 Issuing CA（1 年，`MaxPathLen=0`，`0600` 私钥与重叠窗口信任束）两级证书体系，签发 72 小时短期 Agent `ClientAuth` 证书（`spiffe://<trust_domain>/node/<uuid>`），通过 SQLite 正向白名单登记与撤销表（`pki_node_identities`、`pki_node_certificates`、`pki_identity_audits`、`pki_revocation_watermarks`）及外部 `revocation-ledger.json` 保障事务一致性与防撤销回退。未配置 PKI 时保持安全关闭，不静默生成 Root CA，且与 Hub 服务端 TLS 证书、Ed25519 操作票据签名密钥及 WireGuard 密钥严格隔离。详见 [PKI 文档](PKI.md)。
 
 2026-11-28 P10.3（PierOps Identity Enrollment）更新：新增 `hub/internal/enrollment`、`hub/web/enrollment`、自研管理界面 `/api/admin/enrollment/ui` 及独立 Agent 注册客户端 `agent/internal/enrollment` + `agent/cmd/enroll.go`（两模块严格独立）。管理员创建带 256-bit 一次性凭证的 Grant（数据库仅存 SHA-256 摘要）；Agent 通过已验证 HTTPS（禁用 `InsecureSkipVerify` 与 TOFU）本地生成 Ed25519 密钥（`0600`）与 CSR，在单事务中完成凭证消费与证书登记，并支持基于原 Grant + `request_id` + CSR 指纹 + 单次 Ed25519 挑战签名的丢失响应安全恢复。P10.4 mTLS 在线接入与旧 Token 迁移尚未启用。详见 [Enrollment 文档](ENROLLMENT.md)。
+
+
+## 2026-11-29 P10.4 当前架构（Codex）
+
+P10.3 收尾后以完整不可变 PKI Generation 和 Agent Identity Generation 为基线。普通管理 Listener 承载 owner Identity Center 与 HTTPS Enrollment；专用 TLS 1.3 Listener 只承载 Agent 机器路由，不经过插件。`hub/internal/machine` 联合验证 PKI、持久认证模式和独立 fence，从真实 TLS 连接构造不可伪造上下文。所有敏感派发/结果重新授权，并与本机模式、PKI 排他撤销同步；后台处理证书截止及撤销断连，清空待处理能力/队列/会话。
+
+Agent `internal/mtlstransport` 是所有 Hub HTTP/WSS 的共享可信传输，禁止混入 Legacy 或绕过 ServerAuth。`internal/enrollment/rotation.go` 使用同一安全存储锁持久化新密钥/CSR/候选 Generation，新证书确认后单一活动指针切换；Hub 同事务签发登记及审计，并用独立旧序列号截止 fence 与 PKI 撤销账本防 SQLite 回滚延长权限。默认 72h，约半生续期，重叠最多 5 分钟。独立服务进程租约限制为单 Hub，未实现 HA。
+
+模式 legacy → migration_pending → mtls_only；冻结和永久撤销拒绝，owner 解冻只能恢复有效的 mTLS 身份。既有迁移保持原 UUID 及所有关联；Legacy 敏感操作收缩，不能以证书过期自动回退。证书认证不替代 RBAC、Ed25519 票据、本地策略、Net-helper 或 Fabric 数据平面授权。详见 [MTLS.md](MTLS.md)；此前阶段的未来式说明保留为历史背景，不代表当前缺少 P10.4 实现。

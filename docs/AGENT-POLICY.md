@@ -82,8 +82,8 @@ Hub 在授权后签发单次票据（票据版本 `2`），绑定节点 UUID、�
 
 已完成本地构建、协议票据、Agent 实际接收器及 Hub 授权/队列回归。真实 VPS、真实终端和 Linux 用户切换运行仍未验证；本轮不重建或发布 Hub Docker 镜像。受限账户完整运维界面和 M3 Docker 只读信息待继续开发。
 
-## P10.4 mTLS 传输（开发中）
+## P10.4 mTLS 传输
 
 选择 `auth_mode=mtls` 时从 `identity_dir` 固定活动身份，Hub endpoint 指向专用机器端口；`server_ca_cert` 只验证 HTTPS ServerAuth。该模式禁止旧 Token、自动发现和 TLS bypass，失败不降级。节点 UUID 与 Hub 票据公钥从已验证身份取得；显式本机配置若冲突则拒绝。远程文件允许目录不可与身份私钥目录交叠。mTLS 不替代 RBAC、Ed25519 票据、本地能力或 Net-helper 校验。
 
-Hub P10.4 将 Legacy 收缩为监控/探测/迁移，敏感操作需已确认 mTLS 身份和新鲜能力声明。当前统一 Agent 传输和正式进程基础联调已完成，自动续期及管理 UI 仍在开发，部署细节以 [MTLS.md](MTLS.md) 的实际状态为准。
+Hub P10.4 将 Legacy 收缩为监控/探测/迁移，敏感操作需已确认 mTLS 身份和新鲜能力声明。正式 Agent 全通道统一传输、约半生命周期自动换钥续期、候选 Generation/原子指针、六分钟后退役密钥副本清理和 owner Identity Center 已实现。续期不修改本地能力、执行身份或票据公钥；认证失败/过期不回退。正式进程临时环境已验证自动换钥、重连与签名文件调用，真实 VPS/安装器验收仍待安排。部署细节以 [MTLS.md](MTLS.md) 的实际状态为准。

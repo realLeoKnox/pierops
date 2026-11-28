@@ -77,7 +77,8 @@ Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，�
 - 已实现 P10（PierOps Fabric 安全策略与隔离）：新增默认拒绝细粒度 ACL（`network.acl.write`，按接口隔离 `inet pierops_fabric_<iface>` nftables 表、跨网络引用拒绝）、Peer 反源地址欺骗与 `AllowedIPs` 重叠拒绝、本地 X25519 密钥轮换（`network.key.rotate` + `enable_network_key_rotate` + `ROTATE` 二次确认与 `0600` 旧钥备份），并通过 **P10.1** 完成内核资源所有权显式证明、全量内核状态收敛核验与 GitHub Actions 3 节点真实 Linux Network Namespace 集成测试。
 - 已实现 **P10.2（PierOps Identity PKI 证书基础设施）**：交付离线 Ed25519 Root CA（默认 10 年）+ 槽位化在线 Issuing CA（默认 1 年，`MaxPathLen=0`）+ 短期 Agent `ClientAuth` 证书（默认 72 小时，SPIFFE URI SAN `spiffe://<trust_domain>/node/<uuid>`）、严格 CSR 校验、SQLite 正向登记/撤销持久化（`hub/internal/pki`）、外部撤销账本防回退、事务化槽位切换及独立 CLI 工具 `pierops-pki`（`make pki-tool`）；未配置时身份功能安全关闭，不静默生成 Root CA。操作说明见 [PKI 文档](docs/PKI.md)。
 - 已实现 **P10.3（PierOps Identity 节点注册 Enrollment）**：新增 256-bit 一次性注册凭证 Grant（数据库仅存 SHA-256 摘要、原始凭证仅展示一次）、管理端自研控制台 `/api/admin/enrollment/ui`、受限 HTTPS 注册与断点恢复接口 `/api/enrollment/v1/{bootstrap,redeem,recover/challenge,recover/complete}`（单事务签发登记并原子消费 Grant，丢失响应需 Ed25519 挑战签名恢复）及 Agent 最小注册命令 `pierops-agent enroll`（stdin 读凭证、`0600` 本地生成密钥与断点恢复）。详见 [Enrollment 文档](docs/ENROLLMENT.md)。
-- 后续 Identity 阶段（P10.4 TLS 1.3 mTLS 正式接入与旧 Token 迁移、P10.5 签名期望配置、P10.6 自动化安装器，尚未实现）见 [Identity 开发规划](docs/IDENTITY-ROADMAP.md)。
+- 已实现 **P10.4（TLS 1.3 mTLS Transport）**：独立机器 Listener、统一正式 Agent HTTP/WSS 身份、自动证书续期与本地换钥、有界旧证书退役、主动断连、旧 Token 保留 UUID 受控迁移及 owner Identity Center `/api/admin/identity/ui`。默认不启用 mTLS；Legacy 收缩为监控/诊断，敏感运维要求已确认机器身份，Ed25519 票据、本地策略和 Net-helper 边界继续保留。部署、故障恢复与验证限制见 [mTLS 文档](docs/MTLS.md) 和 [阶段交接](docs/P10.4-HANDOFF.md)。
+- 后续 P10.5 签名期望配置、P10.6 自动安装器尚未实现，等待阶段审查，不自动继续推进；见 [Identity 开发规划](docs/IDENTITY-ROADMAP.md)。
 - 2026-11-11 起的执行顺序：P0 接手基线 → P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → P4 Docker 只读（原 M3）→ P5 审计与交付。见 [开发路线](docs/ROADMAP.md)。
 - 开发时先阅读 [架构与边界](docs/ARCHITECTURE.md) 和 [阶段计划](docs/ROADMAP.md)。
 

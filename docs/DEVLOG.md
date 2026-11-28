@@ -929,3 +929,13 @@
 - 验证：`go test -race ./internal/machine ./web/router` 通过；新增真实 managed PKI 启用但 Legacy 尚未注册的永久撤销，返回成功且旧认证立即拒绝。未改动任何已有安全断言或测试跳过范围。
 - 未完成：最新代码完整远端 CI、最终文档与交接；P10.5 仍未开始。
 - 对应提交：本次提交。
+
+### 069 — 2026-11-29 — P10.4 最终代码 CI、Docker 示例与正式交接（Codex）
+
+- 目标：冻结 P10.4，实现、验证与部署边界统一记录，交付后停止推进。
+- 代码验证：`a7363b4d4da05631e386d50f81a787a5705d8e17` 的 [GitHub Actions Run #40](https://github.com/realLeoKnox/pierops/actions/runs/46171426707) 已主动查询并确认三项 completed/success：Test/vet/repository checks（含 Linux 全量、race、公开仓库/格式/协议检查）、Known vulnerabilities、Fabric 3-node Linux netns integration。中间 #38/#39 被后续收尾推送取消，未当作完整验收。
+- 文档：新增/定稿 MTLS.md、P10.4-HANDOFF.md，更新 README、ROADMAP、DEVLOG、ARCHITECTURE、PKI、ENROLLMENT、AGENT-POLICY、OPERATIONS 及 Identity 规划实施状态说明；区分历史规划、实际源码、本地/CI 与正式环境结论。
+- 部署：新增 `deploy/mtls/compose.yaml` 和不含凭证的 `env.example`；独立机器端口、managed PKI 持久目录、只读独立 ServerAuth TLS、持久认证 fence。叠加 Compose `config --quiet` 通过；本机 Docker 引擎未运行，未宣称镜像/容器/真实反代验收。示例复制到被忽略的 .env 才使用，不放宽公开路径规则。
+- 产物：以提交的 Agent 模块独立 Git archive 构建 Linux amd64/arm64 Agent 与 Net-helper（Go 1.26.11、CGO=0、trimpath），ELF 架构核对通过，BUILD.json 写入源码提交和哈希；本机未运行这些 Linux 二进制。最初离线缓存缺少 Linux numcpus 依赖，联网下载后完成，未更改双模块依赖。
+- 交接边界：原始 make check-public 和相同规则全部历史对象补充扫描均通过；正式 VPS、生产 CA、Docker 运行、全自动同 UUID 灾难恢复和 HA 不属于已验收成果。代码已提供 P10.5 对接基础，仍须负责人及独立审查确认准入。没有推进 P10.5/P10.6/P11/P12。
+- 对应提交：本次文档/部署示例提交；提交后继续核实该文档 head 的远端 CI，不在此预写未来结果。

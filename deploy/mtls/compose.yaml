@@ -1,0 +1,26 @@
+# Overlay: docker compose --env-file deploy/mtls/.env -f compose.yaml -f deploy/mtls/compose.yaml config
+# This does not create any CA or enable mTLS until explicitly selected.
+services:
+  hub:
+    ports:
+      - "${PIEROPS_MTLS_BIND_HOST:-127.0.0.1}:${PIEROPS_MTLS_PORT:-25775}:25775"
+    environment:
+      PIEROPS_PKI_DIR: /app/pki
+      PIEROPS_PKI_TRUST_DOMAIN: ${PIEROPS_PKI_TRUST_DOMAIN:-pierops.internal}
+      PIEROPS_IDENTITY_STATE_DIR: /app/data/pierops-identity
+      PIEROPS_MTLS_LISTEN: 0.0.0.0:25775
+      PIEROPS_MTLS_SERVER_CERT: /app/server-tls/server-chain.crt
+      PIEROPS_MTLS_SERVER_KEY: /app/server-tls/server.key
+      PIEROPS_MTLS_SERVER_CA: /app/server-tls/server-ca.crt
+    volumes:
+      - type: bind
+        source: ${PIEROPS_PKI_HOST_DIR:?Set the managed online PKI directory}
+        target: /app/pki
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PIEROPS_SERVER_TLS_HOST_DIR:?Set the separate ServerAuth TLS directory}
+        target: /app/server-tls
+        read_only: true
+        bind:
+          create_host_path: false
