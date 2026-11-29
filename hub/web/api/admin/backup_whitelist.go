@@ -29,12 +29,15 @@ func copyWhitelistedFiles(tempDir string) error {
 func copyWhitelistedFilesFrom(dataDir, tempDir string) error {
 	for _, relPath := range backupWhitelist {
 		src := filepath.Join(dataDir, relPath)
-		info, err := os.Stat(src)
+		info, err := os.Lstat(src)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return fmt.Errorf("stat whitelist entry %s: %v", relPath, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			continue
 		}
 		if info.IsDir() {
 			if err := copyDir(src, filepath.Join(tempDir, relPath)); err != nil {
@@ -54,6 +57,9 @@ func copyDir(srcDir, dstDir string) error {
 	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return nil
 		}
 		rel, err := filepath.Rel(srcDir, path)
 		if err != nil {

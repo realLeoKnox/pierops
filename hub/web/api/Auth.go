@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"github.com/komari-monitor/komari/utils"
 	"io"
 	"net/http"
 	"strings"
@@ -179,7 +180,7 @@ func hasTempAccess(c *gin.Context) bool {
 	if err != nil {
 		return false
 	}
-	if allowKey == "" || tempKey != allowKey {
+	if allowKey == "" || !utils.SecretEqual(tempKey, allowKey) {
 		return false
 	}
 	return expireAt >= time.Now().Unix()
@@ -241,7 +242,7 @@ func isApiKeyValid(apiKey string) bool {
 	if apiKeyConfig == "" || len(apiKeyConfig) < 12 {
 		return false
 	}
-	return apiKey == "Bearer "+apiKeyConfig
+	return utils.SecretEqual(apiKey, "Bearer "+apiKeyConfig)
 }
 
 func RequireMachineTransport() gin.HandlerFunc {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/komari-monitor/komari/utils"
 	"io"
 	"net/http"
 	"time"
@@ -253,7 +254,7 @@ func hasTempShareAccess(c *gin.Context) bool {
 		return false
 	}
 	allowKey, err := config.GetAs[string]("tempory_share_token", "")
-	if err != nil || allowKey == "" || tempKey != allowKey {
+	if err != nil || allowKey == "" || !utils.SecretEqual(tempKey, allowKey) {
 		return false
 	}
 	return expireAt >= time.Now().Unix()

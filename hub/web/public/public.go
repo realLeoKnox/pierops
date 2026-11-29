@@ -315,7 +315,7 @@ func static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc), force
 				return
 			}
 
-			if allowTempKey == "" || tempKey != allowTempKey {
+			if allowTempKey == "" || !utils.SecretEqual(tempKey, allowTempKey) {
 				return
 			}
 			now := time.Now().Unix()

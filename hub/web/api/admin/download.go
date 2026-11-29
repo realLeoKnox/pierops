@@ -22,12 +22,25 @@ func copyFile(srcPath, destPath string) error {
 		return fmt.Errorf("failed to create parent directory: %v", err)
 	}
 
+	before, err := os.Lstat(srcPath)
+	if err != nil {
+		return err
+	}
+	if !before.Mode().IsRegular() {
+		return fmt.Errorf("backup source must be a regular non-symlink file")
+	}
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return fmt.Errorf("failed to open source file: %v", err)
 	}
 	defer src.Close()
-
+	after, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, after) || !after.Mode().IsRegular() {
+		return fmt.Errorf("backup source changed during open")
+	}
 	dest, err := os.Create(destPath)
 	if err != nil {
 		return fmt.Errorf("failed to create destination file: %v", err)

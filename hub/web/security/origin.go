@@ -1,6 +1,7 @@
 package security
 
 import (
+	"github.com/komari-monitor/komari/utils"
 	"net/http"
 	"net/url"
 	"strings"
@@ -55,7 +56,7 @@ func IsAPIKeyRequest(r *http.Request) bool {
 	if err != nil || apiKeyConfig == "" || len(apiKeyConfig) < 12 {
 		return false
 	}
-	return r.Header.Get("Authorization") == "Bearer "+apiKeyConfig
+	return utils.SecretEqual(r.Header.Get("Authorization"), "Bearer "+apiKeyConfig)
 }
 
 func IsAuthorizationPreflight(r *http.Request) bool {

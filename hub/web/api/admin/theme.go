@@ -207,11 +207,13 @@ func extractAndValidateTheme(zipPath string) (models.Theme, error) {
 
 		// 安全检查，防止路径遍历攻击
 		if !strings.HasPrefix(path, filepath.Clean(themeDir)+string(os.PathSeparator)) {
-			continue
+			if f.FileInfo().IsDir() && filepath.Clean(f.Name) == "." {
+				continue
+			}
+			return themeInfo, fmt.Errorf("invalid theme archive path")
 		}
-
 		if f.FileInfo().IsDir() {
-			os.MkdirAll(path, f.FileInfo().Mode())
+			os.MkdirAll(path, 0755)
 			continue
 		}
 
@@ -226,7 +228,7 @@ func extractAndValidateTheme(zipPath string) (models.Theme, error) {
 			return themeInfo, fmt.Errorf("打开压缩文件失败: %v", err)
 		}
 
-		outFile, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.FileInfo().Mode())
+		outFile, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 		if err != nil {
 			rc.Close()
 			return themeInfo, fmt.Errorf("创建文件失败: %v", err)
@@ -250,6 +252,20 @@ func validateThemeArchive(files []*zip.File) error {
 	}
 	var total uint64
 	for _, file := range files {
+		if file == nil || !filepath.IsLocal(file.Name) || strings.ContainsAny(file.Name, "\\\x00") {
+			return fmt.Errorf("invalid theme archive path")
+		}
+		for _, part := range strings.Split(file.Name, "/") {
+			if part == ".." {
+				return fmt.Errorf("invalid theme archive path")
+			}
+		}
+		if filepath.Clean(file.Name) == "." && !file.FileInfo().IsDir() {
+			return fmt.Errorf("invalid theme archive root file")
+		}
+		if !file.FileInfo().IsDir() && !file.Mode().IsRegular() {
+			return fmt.Errorf("special theme archive files are forbidden")
+		}
 		if file.FileInfo().IsDir() {
 			continue
 		}
