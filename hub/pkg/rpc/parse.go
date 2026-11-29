@@ -3,7 +3,10 @@ package rpc
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 )
+
+const MaxBatchRequests = 32
 
 // ParseRequest 解析单个 JSON-RPC 请求。返回请求与错误（解析层面）。
 func ParseRequest(data []byte) (*JsonRpcRequest, *JsonRpcError) {
@@ -35,23 +38,37 @@ func ParseRequests(data []byte) ([]*JsonRpcRequest, *JsonRpcError) {
 		}
 		return []*JsonRpcRequest{&r}, nil
 	}
-	if first == '[' { // 批量
-		var arr []JsonRpcRequest
-		if err := json.Unmarshal(data, &arr); err != nil {
-			return nil, &JsonRpcError{Code: ParseError, Message: "invalid json", Data: err.Error()}
+	if first == '[' {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		if _, err := decoder.Token(); err != nil {
+			return nil, &JsonRpcError{Code: ParseError, Message: "invalid json"}
 		}
-		if len(arr) == 0 {
-			return nil, &JsonRpcError{Code: InvalidRequest, Message: "empty batch"}
-		}
-		res := make([]*JsonRpcRequest, 0, len(arr))
-		for i := range arr {
-			rr := arr[i]
-			if e := rr.Validate(); e != nil {
-				return nil, e
+		res := make([]*JsonRpcRequest, 0, MaxBatchRequests)
+		for decoder.More() {
+			if len(res) == MaxBatchRequests {
+				return nil, &JsonRpcError{Code: InvalidRequest, Message: "batch request limit exceeded"}
 			}
-			res = append(res, &rr)
+			var req JsonRpcRequest
+			if err := decoder.Decode(&req); err != nil {
+				return nil, &JsonRpcError{Code: ParseError, Message: "invalid json"}
+			}
+			if err := req.Validate(); err != nil {
+				return nil, err
+			}
+			res = append(res, &req)
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil, &JsonRpcError{Code: ParseError, Message: "invalid json"}
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			return nil, &JsonRpcError{Code: ParseError, Message: "single JSON value required"}
+		}
+		if len(res) == 0 {
+			return nil, &JsonRpcError{Code: InvalidRequest, Message: "empty batch"}
 		}
 		return res, nil
 	}
+
 	return nil, &JsonRpcError{Code: ParseError, Message: "invalid json: not object/array"}
 }

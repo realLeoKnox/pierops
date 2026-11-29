@@ -10,11 +10,26 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
+	"github.com/komari-monitor/komari/internal/access"
 	"github.com/komari-monitor/komari/internal/config"
 	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"github.com/komari-monitor/komari/web/api"
+	"github.com/komari-monitor/komari/web/security"
 )
+
+// NewHandler gives independently constructed routers separate admission state.
+func NewHandler() gin.HandlerFunc {
+	guard := security.NewRPCGuard()
+	return func(c *gin.Context) { guard.Bind(c); OnRpcRequest(c) }
+}
+func chargeRPC(c *gin.Context, meta *rpc.ContextMeta, count int) bool {
+	principal := access.Actor(meta)
+	if meta == nil || meta.Principal == nil || meta.Principal.Type == rpc.PrincipalAnonymous {
+		principal = "anonymous:" + c.ClientIP()
+	}
+	return security.RPCGuardFor(c).Charge(c, principal, count)
+}
 
 // OnRpcRequest 是 /api/rpc2 的统一入口：GET 升级为 WebSocket，POST 处理单条/批量 JSON-RPC。
 func OnRpcRequest(c *gin.Context) {
@@ -110,7 +125,12 @@ func serveWebSocket(c *gin.Context) {
 	meta := buildContextMeta(c)
 	for {
 		var req rpc.JsonRpcRequest
-		if err := conn.ReadJSON(&req); err != nil {
+		err := conn.ReadJSON(&req)
+		if !chargeRPC(c, meta, 1) {
+			_ = conn.WriteJSON(rpc.ErrorResponse(req.ID, rpc.Unavailable, "RPC budget exceeded", nil))
+			return
+		}
+		if err != nil {
 			var se *json.SyntaxError
 			var ute *json.UnmarshalTypeError
 			if errors.As(err, &se) || errors.As(err, &ute) {
@@ -125,11 +145,21 @@ func serveWebSocket(c *gin.Context) {
 			continue
 		}
 		// 同步写：SafeConn 内部有锁，串行写避免响应乱序与并发竞态。
-		conn.WriteJSON(dispatchWithSensitive(context.Background(), c, meta, &req))
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 40*time.Second)
+		response := dispatchWithSensitive(ctx, c, meta, &req)
+		cancel()
+		conn.WriteJSON(response)
 	}
 }
 
 func servePost(c *gin.Context) {
+	release, ok := security.RPCGuardFor(c).Admit(c)
+	if !ok {
+		return
+	}
+	defer release()
+	c.Header("Cache-Control", "no-store")
+
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, rpc.ErrorResponse(nil, rpc.ParseError, "read body error", err.Error()))
@@ -141,9 +171,17 @@ func servePost(c *gin.Context) {
 		return
 	}
 	meta := buildContextMeta(c)
-
+	if !chargeRPC(c, meta, len(requests)) {
+		c.Header("Retry-After", "1")
+		c.JSON(429, rpc.ErrorResponse(nil, rpc.Unavailable, "RPC budget exceeded", nil))
+		return
+	}
 	responses := make([]*rpc.JsonRpcResponse, 0, len(requests))
 	for _, rreq := range requests {
+		if c.Request.Context().Err() != nil {
+			responses = append(responses, rpc.ErrorResponse(rreq.ID, rpc.DeadlineExceeded, "request deadline exceeded", nil))
+			break
+		}
 		responses = append(responses, dispatchWithSensitive(c.Request.Context(), c, meta, rreq))
 	}
 	// 单条直接对象，批量数组（符合 JSON-RPC 2.0）。

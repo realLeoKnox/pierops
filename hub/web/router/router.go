@@ -64,8 +64,9 @@ func registerPublicRoutes(r *gin.Engine) {
 	r.GET("/api/task/ping", jsonRpc.Bind("public:getPublicPingTasks"))
 
 	// JSON-RPC 直连入口。
-	r.GET("/api/rpc2", jsonRpc.OnRpcRequest)
-	r.POST("/api/rpc2", jsonRpc.OnRpcRequest)
+	rpcHandler := jsonRpc.NewHandler()
+	r.GET("/api/rpc2", rpcHandler)
+	r.POST("/api/rpc2", rpcHandler)
 
 	// PierOps Identity P10.3: Agent enrollment endpoints over verified HTTPS.
 	// Disabled cleanly (HTTP 503) when PKI is unconfigured.

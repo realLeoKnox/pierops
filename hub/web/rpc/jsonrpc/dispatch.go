@@ -25,6 +25,9 @@ func Dispatch(ctx context.Context, meta *rpc.ContextMeta, req *rpc.JsonRpcReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if ctx.Err() != nil {
+		return rpc.ErrorResponse(req.ID, rpc.DeadlineExceeded, "request deadline exceeded", nil)
+	}
 	if meta == nil {
 		meta = &rpc.ContextMeta{Principal: rpc.NewAnonymousPrincipal()}
 	}
