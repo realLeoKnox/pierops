@@ -71,3 +71,13 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 备份/恢复必须将 SQLite、在线 PKI Generation/Issuing key、PKI 独立撤销账本及水位、认证 fence（含永久模式与旧序列号截止）分别识别；不能一起回滚独立状态来迁就旧数据库。丢失账本或权限错误会拒绝认证，owner 的 reconcile 只将外部限制复制回数据库。Root 私钥保持离线。Agent 身份备份视为私钥材料，受保护并按证书生命周期销毁；删除文件不承诺清除快照/SSD 的历史副本。
 
 当前仅单 Hub、Unix 安全存储，不能启动共享相同状态的多个副本。客户端身份全部过期且没有有效候选/备份时，必须停止，不能用旧 Token 自动续期；同 UUID 全自动灾难恢复安装器不在 P10.4 范围。控制面证书撤销不自动删除 WireGuard Peer，需要另外显式处理数据面授权。
+
+## 2026-11-29 审计修复升级注意
+
+- 先在隔离环境备份/演练，再升级 Hub，随后升级 Agent。旧 SHA-256/bcrypt 在成功登录后改写为 Argon2id；未登录的旧账户不会凭空完成重哈希，可通过受控改密迁移。新摘要不兼容旧 Hub。回滚需单独制定数据库恢复方案，不能回退 PKI 撤销账本/认证 fence 来迁就旧库。
+- 登录哈希最多四个并发，每个约 64MiB，容器应预留额外约 256MiB 哈希预算和正常 Hub 工作内存。HTTP 登录同时最多四个；IP 0.5 次/秒（突发12）、账号0.1次/秒（突发6）、全局3次/秒（突发24）。429 带 Retry-After；内存限额重启重置，不是持久封号或分布式配额。
+- RPC 整批最多32条；正文准入、调用数量与身份额度独立。调用级 IP/principal 各20次/秒、突发64，全局200次/秒、突发256；不要通过无限重试回避429。旧脚本须拆分大批量，按错误结果退避。
+- 反向代理必须由 `PIEROPS_TRUSTED_PROXIES` 明确列出真实代理 IP/CIDR；默认不信转发头，禁止 /0。仅可信来源的单个 X-Forwarded-Proto=http/https 参与 Secure Cookie 判断。代理覆盖而非追加客户端伪造转发头；保持浏览器原始 Host，公开端使用 HTTPS。错误配置会使所有用户共用代理 IP 限额或影响 Cookie。
+- 主题切换与登出改 POST；手写工具在无 Origin 时发送 application/json 或 X-Requested-With: PierOps，敏感会话请求附 X-2FA-Code。浏览器跨站拒绝检查不因关闭可选 CORS 而关闭。
+- 升级 Agent 后诊断快照不再捕获密钥，Hub 对旧 Agent 返回也脱敏；旧 Agent 升级前仍可能发送原始配置至 Hub。运行配置和 mTLS 身份文件不应被放进截图/日志/问题反馈。
+- 默认插件关闭，启用插件相当于信任其具有 Hub 进程全部权限；owner SQL 管理能力仍存在并要求二次验证。此轮没有新增插件沙箱、TOTP 全局消费或 release 签名，不把这些事项描述为已完成。

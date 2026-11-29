@@ -990,3 +990,10 @@
 - 验证：admin/client/router/security/public/RPC/utils 包 race 通过，包含归档路径、符号链接备份、普通文件保留、名称边界、空/错误/正确密钥回归。纳入格式检查；未触碰实际运行数据。
 - 未完成：全量检查、审计逐项响应、最新远端 CI；P10.5 未开始。
 - 对应提交：本次提交。
+
+### 076 — 2026-11-29 — 审计响应与完整本地验证（Codex）
+
+- 文档：保留原审计，新增逐项响应，明确 H/M 的真实修复与 M-2 维持 owner 门、Low 的完成/部分/后续状态。更新 ACCESS 二次验证矩阵与 Argon2id 说明、OPERATIONS 内存/配额/可信代理/迁移回滚、Agent 脱敏与 README 入口；更正原报告方法名/缓存、上传空 JSON、Legacy 与 mTLS 能力及 CI run ID/就绪竞争论证。
+- 验证：`make test-race vet fmt-check protocol-check` 全部通过；Agent 独立全量 `go test ./...` 通过；联网 `make vuln` 两模块均 No vulnerabilities found。Hub 全量 `make test` 仅有接管基线的 TestNodeOSAndProcessMetrics（Darwin metrics 不支持）与 TestRequireLoadsAndCachesCommonJSModule（/var 与 /private 别名）失败，其余包通过；未删除、弱化或扩大跳过已有测试。Linux 全量与三节点必须继续依赖本次远端 CI。
+- 边界：原始 `make check-public` 全历史检查仍执行，后续结果再追加；未运行 Docker 引擎、正式 VPS、生产 CA。低风险项中 OTP 全局消费、Legacy URL token 下线、SQL 默认开关、插件沙箱、release provenance/签名均未伪报完成，没有进入 P10.5。
+- 对应提交：本次文档提交；待公开检查后推送并主动核验最新 CI。

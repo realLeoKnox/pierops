@@ -91,3 +91,7 @@ make agent-linux
 ```
 
 为 Linux amd64/arm64 交叉编译并在 `bin/releases/` 生成带源码提交标识的压缩包、占位配置、systemd 示例与 `SHA256SUMS`。打包要求 Agent 源码已提交，产物不进入 Git；没有真实凭据，也不会自动安装或启动服务。使用说明见 [Linux 包说明](packaging/agent/README.md)。本地交叉编译成功不代表已完成 Linux/VPS 运行验收。
+
+### 2026-11-29 安全审计修复
+
+密码新写统一 Argon2id、旧密码正确登录后迁移；登录/RPC 增加有界配额，上传状态限制固定根，敏感操作补齐二次验证，浏览器写操作与诊断脱敏同步加固。升级/回滚及内存预算见 [运维说明](docs/OPERATIONS.md)，逐项状态与未关闭事项见 [审计响应](docs/audit/2026-11-29-security-audit-response.md)。Fabric 平台管理保持 owner 门禁，三节点 CI 保留；没有进入 P10.5 或完成正式 VPS 验收。
