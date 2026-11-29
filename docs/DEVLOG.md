@@ -1013,3 +1013,12 @@
 - 实测：Hub healthy；Identity Center `mtls_only` / `mtls` / Grant consumed；在线节点数保持；非 root 命令、受控目录列表/创建及测试文件下载、越界目录拒绝、Docker 详情/stats/日志、演示容器重启、Fabric 只读发现和相关审计通过。仅允许节点来源的机器入口规则和非允许来源 DROP 计数核对通过。
 - 补验：Termius 会话与画面不同步，经负责人确认新会话后取得旧 Token 实际 HTTP 401；额外重启 Agent 后 active，Hub 刷新仍为 mtls_only / mtls。交互终端/上传/生命周期故障场景未实测，不虚报完整验收。未重启宿主验证入口规则持久性，未改正式 Fabric 数据平面。短期验收证书必须在到期前受控维护，未建立长期生产 CA。
 - 对应提交：本次文档提交；仅记录已观测结果及待验项，不包含私钥、数据库、凭证、完整配置或私人服务器标识。
+
+### 079 — 2026-11-29 — P10.5/P10.6 框架与无副作用预演（Codex）
+
+- 目标与授权：负责人要求继续项目路线、先搭后续框架。基线 `6551896`，工作树干净，fetch 后 main 无远端新增。此次授权覆盖本地 P10.5/P10.6 骨架，未升级或操作现有 VPS，未推进 P11/P12 实现。
+- 改动：双端 `protocol/v2/provisioning.go` 定义实验草稿、目标/递增 revision/有效期/字段与能力边界；Hub `internal/provisioning.Prepare` 输出未签名草稿；Agent `internal/provisioning.Plan` 预演请求、本地上限和环境支持的交集，明确不能验签或应用。Agent `internal/delivery` 与 `plan-install` 输出 Linux amd64/arm64 安装步骤和缺口，默认仅监控，可选 helper 不开启网络写。
+- 结构：PROVISIONING/DELIVERY 给出后续配置签名、事务 CAS、mTLS 拉取/确认、原子存储/应用、发布验签、安装/服务隔离/恢复的边界和切片。同步 README/ROADMAP/IDENTITY-ROADMAP/ARCHITECTURE；旧停止说明保留为历史。Makefile 纳入新包 race/格式与双端协议一致性检查，不降低现有断言。
+- 决定：暂不创建空表、网络入口、签名密钥、自动应用器或安装执行器。草稿快照检查不是持久 CAS/防重放，JSON 解码不是规范字节验签，能力交集不是操作授权；签名与信任固定下一切片实现。P10.4 未覆盖的实机验收仍保留。
+- 验证：两端 protocol 与 provisioning、Agent delivery/cmd 的目标测试和 race 通过；Agent 全量测试通过；make vet（含 Agent Windows 静态检查）、fmt-check、protocol-check 通过。实际运行 `go run . plan-install --arch arm64 --with-net-helper` 返回 plan_only / execution_supported=false，未读取凭证或修改服务。Linux 全量、漏洞和三节点回归待本次远端 CI，不把既有 CI 充当新提交验证。
+- 对应提交：本次提交。下一开发切片为 P10.5-B 独立配置签名与验证；本轮停在框架交付。

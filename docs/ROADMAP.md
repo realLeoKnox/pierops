@@ -6,7 +6,13 @@
 
 当前进度：P0–P6 全部完成 Debian 13 实机验收；P7–P10（PierOps Fabric：只读发现、`pierops-net-helper`、Hub IPAM、星型自动组网、默认拒绝 ACL 与本地密钥轮换）已完成本地全量单测、Debian 13 单节点实机合验（`v0.10.0-rc1`，DEVLOG 039），以及 **P10.1 安全加固与 3 节点 Linux Network Namespace 真实内核集成验收**（DEVLOG 041–046）；**P10.2（PierOps Identity PKI 基础设施）**（DEVLOG 047–048，[PKI 文档](PKI.md)）与 **P10.3（一次性凭证节点注册 Enrollment）**（DEVLOG 049，[Enrollment 文档](ENROLLMENT.md)）已完成交付，等待维护者审查后进入 P10.4（TLS 1.3 mTLS 正式接入与旧 Token 迁移）。详见 [Identity 开发规划](IDENTITY-ROADMAP.md)、[Fabric 文档](FABRIC.md) 与 [Fabric 安全模型](FABRIC-SECURITY.md)。
 
-## 2026-11-29 当前有效更新（Codex 接管）
+## 2026-11-29 后续框架推进（最新有效范围）
+
+负责人在单节点 mTLS 升级后要求继续按路线推进、先搭框架。本轮从 `6551896` 开始：P10.5-A 配置草稿契约、Hub 草稿与 Agent 能力预演；P10.6-A 无副作用安装计划 CLI。两项均为未接运行时的骨架，不宣称 P10.5/P10.6 完整交付。详情与下一切片见 [PROVISIONING](PROVISIONING.md)、[DELIVERY](DELIVERY.md)；P11/P12 继续保留规划，未开启实现。P10.4 的实际部署结果及待验项见 [单节点验收](ACCEPTANCE-2026-11-29.md)。
+
+下方“停止在 P10.4”等文字为此前交接边界；本次指令已授权上述本地框架推进，不授权自动升级现有服务器。
+
+## 2026-11-29 Codex 接管记录（此前状态）
 
 P10.3 独立安全审查收尾完成，`0396943` 的 CI Run #37 三项全绿后继续 P10.4。P10.4 的独立 mTLS Listener、正式 Agent 统一传输、自动换钥续期、连接撤权、防数据库恢复认证降级、原 UUID 迁移及 Identity Center 已实现；本轮不接触正式 VPS。最新事实、提交、验证范围与未验收项以 [mTLS 文档](MTLS.md)、[阶段交接报告](P10.4-HANDOFF.md) 和 DEVLOG 050 起记录为准，上方及后文为此前历史阶段说明。
 

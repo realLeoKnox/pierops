@@ -67,3 +67,9 @@ P10.3 收尾后以完整不可变 PKI Generation 和 Agent Identity Generation �
 Agent `internal/mtlstransport` 是所有 Hub HTTP/WSS 的共享可信传输，禁止混入 Legacy 或绕过 ServerAuth。`internal/enrollment/rotation.go` 使用同一安全存储锁持久化新密钥/CSR/候选 Generation，新证书确认后单一活动指针切换；Hub 同事务签发登记及审计，并用独立旧序列号截止 fence 与 PKI 撤销账本防 SQLite 回滚延长权限。默认 72h，约半生续期，重叠最多 5 分钟。独立服务进程租约限制为单 Hub，未实现 HA。
 
 模式 legacy → migration_pending → mtls_only；冻结和永久撤销拒绝，owner 解冻只能恢复有效的 mTLS 身份。既有迁移保持原 UUID 及所有关联；Legacy 敏感操作收缩，不能以证书过期自动回退。证书认证不替代 RBAC、Ed25519 票据、本地策略、Net-helper 或 Fabric 数据平面授权。详见 [MTLS.md](MTLS.md)；此前阶段的未来式说明保留为历史背景，不代表当前缺少 P10.4 实现。
+
+## 2026-11-29 后续框架：配置与交付
+
+新增两端 `protocol/v2/provisioning.go`（逐字同步）、Hub/Agent `internal/provisioning` 和 Agent `internal/delivery`。Hub 仅验证草稿目标与 revision 快照；Agent 仅预演能力交集。它们不注册路由、不创建表、不持有配置签名私钥、不写运行配置。`agent/cmd/plan_install.go` 注册无宿主变更的 `plan-install`，先明确 Linux 双架构安装步骤。
+
+P10.5 后续按 Store/独立 Signer/mTLS Adapter/Verifier/Agent State Store/Applier/Status Reporter 接通；P10.6 后续按发布验签/预检/暂存/服务隔离/升级恢复接通。当前只存在文档所列的预演模块，未来目录不以空实现冒充完成。实现切片见 [PROVISIONING](PROVISIONING.md) 与 [DELIVERY](DELIVERY.md)。现有票据、机器身份、本地策略与 helper 安全边界继续独立。
