@@ -1022,3 +1022,11 @@
 - 决定：暂不创建空表、网络入口、签名密钥、自动应用器或安装执行器。草稿快照检查不是持久 CAS/防重放，JSON 解码不是规范字节验签，能力交集不是操作授权；签名与信任固定下一切片实现。P10.4 未覆盖的实机验收仍保留。
 - 验证：两端 protocol 与 provisioning、Agent delivery/cmd 的目标测试和 race 通过；Agent 全量测试通过；make vet（含 Agent Windows 静态检查）、fmt-check、protocol-check 通过。实际运行 `go run . plan-install --arch arm64 --with-net-helper` 返回 plan_only / execution_supported=false，未读取凭证或修改服务。Linux 全量、漏洞和三节点回归待本次远端 CI，不把既有 CI 充当新提交验证。
 - 对应提交：本次提交。下一开发切片为 P10.5-B 独立配置签名与验证；本轮停在框架交付。
+
+### 080 — 2026-11-29 — Executor 规划归档与获批排期（Pickle）
+
+- 目标：经负责人批准，将 PierOps Executor（栈桥任务执行）v0.1 规划书 `PO-EXECUTOR-PLAN-001` 归档为 `docs/EXECUTOR-ROADMAP.md`，明确其后续 Feature 路线定位；负责人同时要求等待当前阶段收尾后再实施，本轮不进入任何代码切片。
+- 改动：新增 `docs/EXECUTOR-ROADMAP.md`，正文沿用已审阅的 v0.1 技术内容，仅调整文档状态、§10 实施顺序与 §12.2 的维护者确认说明；`docs/ROADMAP.md` 增加一节获批与延后说明。未触碰 Go/TS 代码、协议、Makefile、CI 配置或任何阶段实现。
+- 决定：§12.2 的初始默认值（指定 Agent 工作位置、原生固定模板进程、Hub 有界中转、单一非 root Web 服务模板、逐步骤短期票据、生命周期参数实测确定）视为已批准，供启动实施时直接引用；批准不扩大节点或 AI 的实际权限，也不抢跑 P10.4 实机收尾与 P10.5–P10.6。EX0–EX6 编号仍为建议，正式编号留待与接口及 App 路线统一。
+- 验证：环境无 `make`，未能执行 `make check-public`；以与 `scripts/check-public.py` 完全相同的规则（导入其 `inspect`）扫描工作树及全部 61 个可达提交、1254 个唯一 blob，结果通过。本次为纯文档提交，未运行 Go 测试与构建，Linux 全量、race、漏洞及三节点 netns 结果以本次推送后的远端 CI 为准。
+- 对应提交：本次提交。
