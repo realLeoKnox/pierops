@@ -1047,3 +1047,14 @@
 - 验证：两模块 protocol/provisioning race 通过；篡改、错钥、跨节点、旧 revision、有效期、签名域混用、规范字节固定样例、歧义 JSON/超限、密钥一致性/禁止复用与拷贝、验签后不可越本地上限均有回归。Agent 全量测试及 make vet（含 Windows）、fmt-check、protocol-check 通过；最终更改目标测试和公开扫描结果在提交前复核。Linux 全量/race/漏洞/三节点依赖本次远端 CI，不复用旧结果。
 - 文档：更新 PROVISIONING 的已实现签名格式与正式接入缺口，README/ROADMAP/ARCHITECTURE 同步；下一步 P10.5-C 事务版本存储。未触碰 VPS 或生成生产密钥。
 - 对应提交：本次提交。
+
+### 083 — 2026-11-29 — P10.5-C 内部事务版本存储与发布审计（Codex）
+
+- 基线：`36883f5`，起始工作树干净，fetch 后 main 无新增。依计划继续配置签名主线；未启动 Executor/P11/P12，也未触碰现有 VPS。
+- 改动：`hub/internal/provisioning/store.go` 新增显式迁移的 SQLite/GORM Store、节点 head 与不可变签名版本历史；Publish 将签名、版本记录、既有 OperationAudit 与 CAS head 更新放入单事务，提交后才返回。节点/版本复合主键及节点/请求唯一索引、先获取 SQLite 写锁再读取 head，覆盖独立 Store 并发；同请求同 Actor/正文幂等返回，变更输入拒绝。
+- 读取：Current 在读事务内检查 head 与历史最大版本一致、签名/规范载荷/摘要/原签发时间/关联审计，再检查当前有效期；损坏/过期不回退旧版本。不存在 Client 的发布拒绝，无秘密进入审计、数据库不保存私钥。签名有效期在取得事务写锁后重验。
+- 验证：临时文件数据库独立连接并发 CAS 与幂等、重开后读取、跨节点命名空间、构造器不隐式迁移、缺节点/取消/有效期、审计/版本/head 写失败及延迟外键 COMMIT 失败零返回零部分提交、签名/摘要/审计/head 缺失或回退/时间破坏回归。provisioning race 连续 5 次通过；Agent 全量、make vet/fmt-check/protocol-check 通过。最终目标测试、公开扫描与 Linux 完整 CI 在提交前后分别复核，不削弱已有测试。
+- 验证限制：对新存储重复 race 验证通过；把既有 audit 套件以 count=3 同进程重复时，其固定共享内存数据库夹具累积数据导致计数断言失败。未改断言或跳过测试；audit 另以其正常 count=1 模式复核。
+- 测试夹具更正：新增双节点检查首次因沿用空 Token 触发现有 clients.token 唯一索引失败；给第二个虚拟节点独立测试占位值，保留原数据库约束后重新验证，不改生产 Token 规则。
+- 边界：Store 是未接启动/路由的内部持久层，不是已上线管理员发布 API；调用方认证、owner/二次验证/同源和 mTLS 节点绑定在 D 接入。整库自洽回滚无法由同库 head/历史发现，独立水位及 Agent 持久防重放仍待实现；单固定签名键历史验证尚不支持轮换。无 Agent ACK 或自动应用。文档同步 PROVISIONING/ROADMAP/ARCHITECTURE/README。
+- 对应提交：本次提交。下一切片为 P10.5-D 管理发布及机器拉取适配器；正式密钥/可信固定仍为接入前关口。

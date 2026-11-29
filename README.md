@@ -2,7 +2,7 @@
 
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
-后续框架从 [P10.5 配置预演](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前提供草稿/已验签能力预演、独立配置签名验证和 `plan-install` 计划命令，尚未开放远程配置应用或自动安装。
+后续框架从 [P10.5 配置预演](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前提供草稿/已验签能力预演、独立配置签名验证、内部事务版本存储和 `plan-install` 计划命令，尚未开放远程配置发布/应用或自动安装。
 
 ## 目录
 

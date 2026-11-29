@@ -1,5 +1,5 @@
-// Package provisioning prepares and signs P10.5 drafts in memory. It is not
-// wired into Hub startup, HTTP/RPC routes, the database or production keys.
+// Package provisioning prepares, signs and transactionally stores P10.5 drafts.
+// It is not wired into Hub startup, HTTP/RPC routes or production keys.
 package provisioning
 
 import (
@@ -13,8 +13,8 @@ type Draft struct {
 	Proposal v2.ConfigProposal `json:"proposal"`
 }
 
-// Prepare validates against a snapshot. A future Store must repeat revision CAS
-// and write the audit event in the same transaction before publishing anything.
+// Prepare validates against a snapshot. Store.Publish repeats revision CAS
+// and writes the audit event in the same transaction before publishing anything.
 func Prepare(nodeUUID string, currentRevision uint64, proposal v2.ConfigProposal, now time.Time) (Draft, error) {
 	if err := proposal.ValidateFor(nodeUUID, currentRevision, now); err != nil {
 		return Draft{}, err
