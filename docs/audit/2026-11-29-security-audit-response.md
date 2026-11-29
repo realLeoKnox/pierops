@@ -44,3 +44,10 @@
 每一步真实验证见 DEVLOG 070–075；最终本地/远端结果在阶段交接补录，不预写 CI 成功。默认前端已执行固定上游 TypeScript/Vite/PWA 完整构建，并在真实 Chrome 合成服务检查 OTP 重试/主题 POST/批量不重放/重定向不带码；不等同真实 Hub 浏览器端到端验收。
 
 升级必须先备份，再升 Hub 与 Agent。Argon2id 迁移后旧 Hub 不认识新摘要；不得仅切旧二进制并沿用新库。PKI 独立撤销账本与认证 fence 仍不得回滚，详见 OPERATIONS/MTLS。未操作正式 VPS，未生成生产 CA，未运行 Docker 引擎。测试凭据仅在临时目录/测试内存使用，不进入发布配置。
+
+## 最终验证与交接（2026-11-29）
+
+- 代码/响应基线 `44d373c730284b56e357a3250105afd70c6d19d6`：[CI #43](https://github.com/realLeoKnox/pierops/actions/runs/46225494793) 三项 job 已查询确认 completed/success，含 Linux 全量、核心 race、vet、格式/协议/公开历史检查、漏洞扫描、Fabric 三节点 Linux netns 集成。
+- 本地 `make test-race vet fmt-check protocol-check`、Agent 全量、双模块 `make vuln`、原始 `make check-public` 通过。按同规则批量补查 73 个可达提交、46049 个历史文件项与当前树，零发现；此补充没有代替或改弱原始检查。Hub macOS 全量仅有已知两项平台失败，Linux CI 全量通过。
+- 以该提交 Git archive 在独立临时目录构建 Linux amd64/arm64 Agent 与 Net-helper，Go 1.26.11、CGO=0、trimpath；ELF 架构核对通过。测试包在本地忽略目录 `bin/review/audit-44d373c.tar.gz`，包含完整源码归档、BUILD.json、说明及 SHA256SUMS，不含真实身份或配置；没有发布 release。Hub Dockerfile 与叠加部署示例保留，Docker 运行/VPS 验收仍待负责人测试。
+- 本轮到此停止。M-2 不通过放宽 owner 门“修复”；低风险部分关闭/保留项按上表执行，等待独立审查，不推进 P10.5/P10.6/P11/P12。

@@ -997,3 +997,11 @@
 - 验证：`make test-race vet fmt-check protocol-check` 全部通过；Agent 独立全量 `go test ./...` 通过；联网 `make vuln` 两模块均 No vulnerabilities found。Hub 全量 `make test` 仅有接管基线的 TestNodeOSAndProcessMetrics（Darwin metrics 不支持）与 TestRequireLoadsAndCachesCommonJSModule（/var 与 /private 别名）失败，其余包通过；未删除、弱化或扩大跳过已有测试。Linux 全量与三节点必须继续依赖本次远端 CI。
 - 边界：原始 `make check-public` 全历史检查仍执行，后续结果再追加；未运行 Docker 引擎、正式 VPS、生产 CA。低风险项中 OTP 全局消费、Legacy URL token 下线、SQL 默认开关、插件沙箱、release provenance/签名均未伪报完成，没有进入 P10.5。
 - 对应提交：本次文档提交；待公开检查后推送并主动核验最新 CI。
+
+### 077 — 2026-11-29 — 审计修复全绿 CI 与测试产物交接（Codex）
+
+- 代码基线：`44d373c730284b56e357a3250105afd70c6d19d6`，七个独立提交均已推送 main。主动查询 [CI #43](https://github.com/realLeoKnox/pierops/actions/runs/46225494793)，Test/vet/repository checks（Linux 全量、race 等）、Known vulnerabilities、Fabric 3-node Linux netns integration 三项 completed/success，未用被取消任务充当通过。
+- 本地：原始 `make check-public` 完整通过；补充同规则扫描 73 个可达提交、46049 历史文件项及当前树零发现。完整 race/vet/fmt/protocol、Agent 全量、双模块 vuln 通过；macOS 既有两项平台差异保留，Linux 全量由上述 CI 通过，不削弱断言。
+- 产物：由该提交 Git archive 在隔离临时目录构建四个 Linux amd64/arm64 Agent/Net-helper 静态二进制，ELF 架构核对，附 BUILD.json、SHA256SUMS、完整源码归档和测试说明，本地忽略的 `bin/review/audit-44d373c.tar.gz`；未安装/启动，没有 release、生产 CA、真实配置或 VPS 操作。Hub 继续使用仓库 Docker 构建，当前无 Docker 引擎运行验收。
+- 文档：审计响应追加最终验证和停止边界；本次为验收记录提交，推送后再确认该文档 head 的远端 CI。未继续开发新阶段，等待负责人测试及独立审查。
+- 对应提交：本次文档提交。
