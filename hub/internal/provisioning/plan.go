@@ -1,5 +1,5 @@
-// Package provisioning contains P10.5 draft preparation only. It is not wired
-// into Hub startup, HTTP/RPC routes, the database or a signing key.
+// Package provisioning prepares and signs P10.5 drafts in memory. It is not
+// wired into Hub startup, HTTP/RPC routes, the database or production keys.
 package provisioning
 
 import (

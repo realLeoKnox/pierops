@@ -90,3 +90,5 @@ Agent `internal/mtlstransport` 是所有 Hub HTTP/WSS 的共享可信传输，�
 新增两端 `protocol/v2/provisioning.go`（逐字同步）、Hub/Agent `internal/provisioning` 和 Agent `internal/delivery`。Hub 仅验证草稿目标与 revision 快照；Agent 仅预演能力交集。它们不注册路由、不创建表、不持有配置签名私钥、不写运行配置。`agent/cmd/plan_install.go` 注册无宿主变更的 `plan-install`，先明确 Linux 双架构安装步骤。
 
 P10.5 后续按 Store/独立 Signer/mTLS Adapter/Verifier/Agent State Store/Applier/Status Reporter 接通；P10.6 后续按发布验签/预检/暂存/服务隔离/升级恢复接通。当前只存在文档所列的预演模块，未来目录不以空实现冒充完成。实现切片见 [PROVISIONING](PROVISIONING.md) 与 [DELIVERY](DELIVERY.md)。现有票据、机器身份、本地策略与 helper 安全边界继续独立。
+
+2026-11-29 P10.5-B：双端新增独立配置签名契约，Hub 内存 Signer 与 Agent 固定公钥 Verifier 构成已验签预演。签名域与公钥标识独立，不自动加载票据/CA 密钥；结构规范字节和目标/revision/有效期均复核。尚无网络入口、数据库 CAS、持久接受状态或自动应用，签名成功仍不能替代下游本地约束。详见 [配置签名边界](PROVISIONING.md#p105-b--配置签名与已验签预演)。

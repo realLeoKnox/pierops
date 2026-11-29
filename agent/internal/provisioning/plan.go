@@ -1,5 +1,5 @@
-// Package provisioning previews P10.5 drafts without accepting or applying
-// them. No transport handler or runtime configuration writer uses this package.
+// Package provisioning verifies and previews P10.5 drafts without persistently
+// accepting or applying them. No runtime configuration writer uses this package.
 package provisioning
 
 import (

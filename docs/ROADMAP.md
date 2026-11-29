@@ -91,3 +91,7 @@ P10.3 独立安全审查收尾完成，`0396943` 的 CI Run #37 三项全绿后�
 ## 本轮不包含
 
 公开生产部署、真实 VPS 凭据配置、多租户、高可用、Windows Agent、Kubernetes、Docker 写操作。上线验证由用户在实际环境执行，结果进入下一轮开发日志。
+
+## 2026-11-29 P10.5-B 配置签名层
+
+在同步 Executor v0.2 规划 `9229b62` 后继续 Identity 主线：独立配置签名域、规范载荷、Hub 内存签名器和 Agent 固定公钥验证器已实现；成功后仍仅预演、不能应用。后续为 P10.5-C 事务版本存储，再接 mTLS 拉取与 Agent 原子状态。没有启动 Executor 或变更服务器。详情见 [PROVISIONING](PROVISIONING.md)。

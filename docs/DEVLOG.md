@@ -1038,3 +1038,12 @@
 - 决定：v0.2 的 EX-R01–R05 与 v0.1 §12.2 的初始默认值一并冻结为启动实施时的引用基线；冻结只覆盖规划，不新增代码、路由、表结构或节点权限，不抢跑 P10.4 实机收尾与 P10.5–P10.6，EX0–EX6 仍未启动。顶层原则以“必要条件而非充分条件”表述：人类审批、Hub 票据、证书与签名配置都不能替代下游本地校验，缺失证据默认拒绝。
 - 验证：纯文档改动。环境无 `make` 与 `go`，未执行 `make check-public`、Go 测试或构建；以与 `scripts/check-public.py` 完全相同的规则（导入其 `inspect`，工作树逐文件＋全部 62 个可达提交、1241 个唯一 blob 经单次 `git cat-file --batch` 检查）运行，结果无发现。Linux 全量、race、漏洞与三节点 netns 结果以本次推送后的远端 CI 为准，不把既有 CI 充当新提交验证。
 - 对应提交：本次提交。
+
+### 082 — 2026-11-29 — P10.5-B 独立配置签名与固定信任验证（Codex）
+
+- 基线：起始工作树干净；fetch 发现远端 Executor 文档 `f3970a3`/`9229b62`，快进保留并阅读 v0.2 冻结边界，仍沿 Identity 主线，不开始 EX0。
+- 改动：双端 `protocol/v2/config_signature` 定义固定结构规范字节、完整配置 KeyID、独立 pierops-config-v1 签名域、128 KiB envelope / 64 KiB 载荷限制。Hub 内存 Signer 复制并验证独立私钥，支持禁止复用现有公钥列表；Agent Verifier 复制带外固定公钥、验证真实签名字节和目标/revision/时间，再计算本地能力交集。Makefile 增加双端签名代码及测试逐字检查。
+- 决定：签名输入不使用任意 JSON 的隐式归一化；接收规范 envelope/载荷，拒绝重复/未知/缺失字段及其他非规范编码。签名成功只产出 verified_preview_only，apply_supported 仍 false；没有网络入口、表、后台应用、配置密钥装载或公钥自动引导。裸密钥不能证明用途独立，正式装载器与信任/轮换仍待实现；revision 快照不是持久防重放或数据库 CAS。
+- 验证：两模块 protocol/provisioning race 通过；篡改、错钥、跨节点、旧 revision、有效期、签名域混用、规范字节固定样例、歧义 JSON/超限、密钥一致性/禁止复用与拷贝、验签后不可越本地上限均有回归。Agent 全量测试及 make vet（含 Windows）、fmt-check、protocol-check 通过；最终更改目标测试和公开扫描结果在提交前复核。Linux 全量/race/漏洞/三节点依赖本次远端 CI，不复用旧结果。
+- 文档：更新 PROVISIONING 的已实现签名格式与正式接入缺口，README/ROADMAP/ARCHITECTURE 同步；下一步 P10.5-C 事务版本存储。未触碰 VPS 或生成生产密钥。
+- 对应提交：本次提交。
