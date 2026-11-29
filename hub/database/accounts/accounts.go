@@ -1,67 +1,68 @@
 package accounts
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
-	"golang.org/x/crypto/bcrypt"
+	"github.com/komari-monitor/komari/internal/password"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-const constantSalt = "06Wm4Jv1Hkxx"
-
-// CheckPassword 检查密码是否正确
-//
-// 如果密码正确，返回用户的 UUID 和 true；否则返回空字符串和 false
-func CheckPassword(username, passwd string) (uuid string, success bool) {
-	db := dbcore.GetDBInstance()
+// CheckPassword upgrades a successfully verified historical hash with CAS.
+// A concurrent password reset or role change cannot be overwritten by login.
+func CheckPassword(username, passwd string) (string, bool) {
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	var user models.User
-	result := db.Where("username = ?", username).First(&user)
-	if result.Error != nil {
-		// 静默处理错误，不显示日志
+	if db.Where("username = ?", username).First(&user).Error != nil || user.AccessRole == "disabled" {
+		password.Dummy(passwd)
 		return "", false
 	}
-	if user.AccessRole == "disabled" {
+	valid, upgrade := password.Verify(user.Passwd, passwd)
+	if !valid {
 		return "", false
 	}
-	if strings.HasPrefix(user.Passwd, "$2") {
-		if bcrypt.CompareHashAndPassword([]byte(user.Passwd), []byte(passwd)) != nil {
+	if upgrade {
+		hash, err := password.Hash(passwd)
+		if err != nil {
 			return "", false
 		}
-		return user.UUID, true
-	}
-	if hashPasswd(passwd) != user.Passwd {
-		return "", false
+		result := db.Model(&models.User{}).Where("uuid = ? AND passwd = ? AND access_role <> ?", user.UUID, user.Passwd, "disabled").Update("passwd", hash)
+		if result.Error != nil {
+			return "", false
+		}
+		if result.RowsAffected != 1 {
+			var current models.User
+			if db.Where("uuid = ?", user.UUID).First(&current).Error != nil || current.AccessRole == "disabled" {
+				return "", false
+			}
+			ok, _ := password.Verify(current.Passwd, passwd)
+			if !ok {
+				return "", false
+			}
+		}
 	}
 	return user.UUID, true
 }
-
-// ForceResetPassword 强制重置用户密码
-func ForceResetPassword(username, passwd string) (err error) {
-	db := dbcore.GetDBInstance()
-	result := db.Model(&models.User{}).Where("username = ?", username).Update("passwd", hashPasswd(passwd))
-	if result.Error != nil {
-		return result.Error
+func ForceResetPassword(username, passwd string) error {
+	hash, err := password.Hash(passwd)
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("无法找到用户名")
-	}
-	return nil
-}
-
-// hashPasswd 对密码进行加盐哈希
-func hashPasswd(passwd string) string {
-	saltedPassword := passwd + constantSalt
-	hash := sha256.New()
-	hash.Write([]byte(saltedPassword))
-	hashedPassword := base64.StdEncoding.EncodeToString(hash.Sum(nil))
-	return hashedPassword
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	return db.Transaction(func(tx *gorm.DB) error {
+		var user models.User
+		if err := tx.Where("username = ?", username).First(&user).Error; err != nil {
+			return fmt.Errorf("cannot find user")
+		}
+		if err := tx.Model(&user).Update("passwd", hash).Error; err != nil {
+			return err
+		}
+		return tx.Where("uuid = ?", user.UUID).Delete(&models.Session{}).Error
+	})
 }
 
 func CreateAccount(username, passwd string) (user models.User, err error) {
@@ -69,7 +70,11 @@ func CreateAccount(username, passwd string) (user models.User, err error) {
 }
 
 func CreateAccountWithDB(db *gorm.DB, username, passwd string) (user models.User, err error) {
-	hashedPassword := hashPasswd(passwd)
+	db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	hashedPassword, err := password.Hash(passwd)
+	if err != nil {
+		return models.User{}, err
+	}
 	user = models.User{
 		UUID:     uuid.New().String(),
 		Username: username,
@@ -95,7 +100,7 @@ func DeleteAccountByUsernameWithDB(db *gorm.DB, username string) (err error) {
 }
 
 func GetUserByUUID(uuid string) (user models.User, err error) {
-	db := dbcore.GetDBInstance()
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	err = db.Where("uuid = ?", uuid).First(&user).Error
 	if err != nil {
 		return models.User{}, err
@@ -105,7 +110,7 @@ func GetUserByUUID(uuid string) (user models.User, err error) {
 
 // 通过 SSO 信息获取用户
 func GetUserBySSO(ssoID string) (user models.User, err error) {
-	db := dbcore.GetDBInstance()
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 
 	// 首先尝试查找已存在的用户
 	err = db.Where("sso_id = ?", ssoID).First(&user).Error
@@ -118,7 +123,7 @@ func GetUserBySSO(ssoID string) (user models.User, err error) {
 }
 
 func BindingExternalAccount(uuid string, sso_id string) error {
-	db := dbcore.GetDBInstance()
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	err := db.Model(&models.User{}).Where("uuid = ?", uuid).Update("sso_id", sso_id).Error
 	if err != nil {
 		return err
@@ -127,7 +132,7 @@ func BindingExternalAccount(uuid string, sso_id string) error {
 }
 
 func UnbindExternalAccount(uuid string) error {
-	db := dbcore.GetDBInstance()
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	err := db.Model(&models.User{}).Where("uuid = ?", uuid).Update("sso_id", "").Error
 	if err != nil {
 		return err
@@ -136,7 +141,7 @@ func UnbindExternalAccount(uuid string) error {
 }
 
 func UpdateUser(uuid string, name, password, sso_type *string) error {
-	db := dbcore.GetDBInstance()
+	db := dbcore.GetDBInstance().Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
 	// Check if user exists
 	var existingUser models.User
 	result := db.Where("uuid = ?", uuid).First(&existingUser)
@@ -148,18 +153,25 @@ func UpdateUser(uuid string, name, password, sso_type *string) error {
 		updates["username"] = *name
 	}
 	if password != nil {
-		updates["passwd"] = hashPasswd(*password)
+		hash, err := passwordHash(*password)
+		if err != nil {
+			return err
+		}
+		updates["passwd"] = hash
 	}
 	if sso_type != nil {
 		updates["sso_type"] = *sso_type
 	}
 	updates["updated_at"] = time.Now().UTC()
-	err := db.Model(&models.User{}).Where("uuid = ?", uuid).Updates(updates).Error
-	if err != nil {
-		return err
-	}
-	if password != nil {
-		DeleteAllSessions()
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.User{}).Where("uuid = ?", uuid).Updates(updates).Error; err != nil {
+			return err
+		}
+		if password != nil {
+			return tx.Where("uuid = ?", uuid).Delete(&models.Session{}).Error
+		}
+		return nil
+	})
 }
+
+func passwordHash(value string) (string, error) { return password.Hash(value) }

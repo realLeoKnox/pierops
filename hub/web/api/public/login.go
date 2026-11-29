@@ -2,8 +2,10 @@ package public
 
 import (
 	"encoding/json"
+	"github.com/komari-monitor/komari/internal/password"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/komari-monitor/komari/database/accounts"
 	"github.com/komari-monitor/komari/database/auditlog"
@@ -35,6 +37,21 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 }
 
 func Login(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	guard := currentLoginGuard()
+	release, ok := guard.begin(c.ClientIP(), time.Now())
+	if !ok {
+		c.Header("Retry-After", "10")
+		api.RespondError(c, 429, "Login temporarily unavailable; try again later")
+		return
+	}
+	defer release()
+	if c.ContentType() != "application/json" {
+		api.RespondError(c, 415, "JSON content type required")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+
 	DisablePasswordLogin, _ := config.GetAs[bool](config.DisablePasswordLoginKey, false)
 	if DisablePasswordLogin {
 		api.RespondError(c, http.StatusForbidden, "Password login is disabled")
@@ -43,13 +60,13 @@ func Login(c *gin.Context) {
 
 	bodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		api.RespondError(c, http.StatusBadRequest, "Invalid request body: "+err.Error())
+		api.RespondError(c, http.StatusBadRequest, "Invalid login request")
 		return
 	}
 	var data LoginRequest
 	err = json.Unmarshal(bodyBytes, &data)
 	if err != nil {
-		api.RespondError(c, http.StatusBadRequest, "Invalid request body: "+err.Error())
+		api.RespondError(c, http.StatusBadRequest, "Invalid login request")
 		return
 	}
 	if data.Username == "" || data.Password == "" {
@@ -57,6 +74,15 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	if len(data.Username) > 128 || len(data.Password) > password.MaxBytes {
+		api.RespondError(c, 400, "Invalid login request")
+		return
+	}
+	if !guard.account(data.Username, time.Now()) {
+		c.Header("Retry-After", "10")
+		api.RespondError(c, 429, "Login temporarily unavailable; try again later")
+		return
+	}
 	uuid, success := accounts.CheckPassword(data.Username, data.Password)
 	if !success {
 		api.RespondError(c, http.StatusUnauthorized, "Invalid credentials")
@@ -66,11 +92,11 @@ func Login(c *gin.Context) {
 	user, _ := accounts.GetUserByUUID(uuid)
 	if user.TwoFactor != "" { // 开启了2FA
 		if data.TwoFa == "" {
-			api.RespondError(c, http.StatusUnauthorized, "2FA code is required")
+			api.RespondError(c, http.StatusUnauthorized, "Invalid credentials")
 			return
 		}
 		if ok, err := accounts.Verify2Fa(uuid, data.TwoFa); err != nil || !ok {
-			api.RespondError(c, http.StatusUnauthorized, "Invalid 2FA code")
+			api.RespondError(c, http.StatusUnauthorized, "Invalid credentials")
 			return
 		}
 	}

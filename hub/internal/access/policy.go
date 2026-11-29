@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/internal/password"
 	"github.com/komari-monitor/komari/pkg/rpc"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -98,7 +98,7 @@ func (s *Service) CreateUser(meta *rpc.ContextMeta, name, password, role string,
 	if len(name) == 0 || len(name) > 50 || len(password) < 12 || len(password) > 72 {
 		return "", fmt.Errorf("username must be 1-50 bytes; password must be 12-72 bytes")
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := passwordHash(password)
 	if err != nil {
 		return "", err
 	}
@@ -107,7 +107,7 @@ func (s *Service) CreateUser(meta *rpc.ContextMeta, name, password, role string,
 		if err := validateGrants(tx, role, grants); err != nil {
 			return err
 		}
-		if err := tx.Create(&models.User{UUID: id, Username: name, Passwd: string(hash), AccessRole: role}).Error; err != nil {
+		if err := tx.Create(&models.User{UUID: id, Username: name, Passwd: hash, AccessRole: role}).Error; err != nil {
 			return fmt.Errorf("failed to create user")
 		}
 		return savePolicy(tx, meta, id, role, grants)
@@ -131,3 +131,5 @@ func (s *Service) GetPolicy(id string) (Policy, error) {
 	}
 	return policy, nil
 }
+
+func passwordHash(value string) (string, error) { return password.Hash(value) }

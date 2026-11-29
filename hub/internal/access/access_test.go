@@ -2,12 +2,13 @@ package access
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/komari-monitor/komari/database/models"
+	passwordhash "github.com/komari-monitor/komari/internal/password"
 	"github.com/komari-monitor/komari/pkg/rpc"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -132,8 +133,11 @@ func TestPolicyValidationAtomicityAndCredentialRedaction(t *testing.T) {
 	}
 	var user models.User
 	s.DB.Where("uuid = ?", id).First(&user)
-	if bcrypt.CompareHashAndPassword([]byte(user.Passwd), []byte(password)) != nil {
-		t.Fatal("Password was not bcrypt hashed")
+	if ok, upgrade := passwordhash.Verify(user.Passwd, password); !ok || upgrade || !strings.HasPrefix(user.Passwd, "$argon2id$") {
+		t.Fatal("new password is not current memory-hard format")
+	}
+	if ok, _ := passwordhash.Verify(user.Passwd, password+"wrong"); ok {
+		t.Fatal("incorrect password accepted")
 	}
 	var audit models.OperationAudit
 	s.DB.Order("id desc").First(&audit)
