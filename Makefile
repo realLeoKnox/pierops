@@ -40,7 +40,7 @@ test: stub-frontend
 
 test-race: stub-frontend
 	cd hub && GOWORK=off go test -race ./utils ./web/public ./web/api/admin ./pkg/rpc ./web/security ./web/rpc/jsonrpc ./internal/password ./internal/requestlimit ./database/accounts ./web/api/public ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
-	cd agent && GOWORK=off go test -race ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
+	cd agent && GOWORK=off go test -race ./cmd/flags ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
 
 vet: stub-frontend
 	cd hub && GOWORK=off go vet ./...
@@ -59,6 +59,8 @@ fmt-check:
 protocol-check:
 	cmp hub/protocol/v2/ticket.go agent/protocol/v2/ticket.go
 	cmp hub/protocol/v2/ticket_test.go agent/protocol/v2/ticket_test.go
+	cmp hub/protocol/v2/startup_redaction.go agent/protocol/v2/startup_redaction.go
+	cmp hub/protocol/v2/startup_redaction_test.go agent/protocol/v2/startup_redaction_test.go
 
 vuln: stub-frontend
 	cd hub && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...

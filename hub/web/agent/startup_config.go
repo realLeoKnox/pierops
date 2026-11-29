@@ -22,7 +22,7 @@ type startupConfigCall struct {
 	response chan v2.StartupConfigResult
 }
 
-// GetStartupConfig holds credentials only for the lifetime of this request.
+// GetStartupConfig returns a credential-redacted diagnostic projection.
 // The caller must require administrator access.
 func GetStartupConfig(ctx context.Context, uuid string) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -74,6 +74,7 @@ func ResolveStartupConfig(uuid string, result v2.StartupConfigResult) bool {
 		return false
 	}
 	delete(startupConfigPending, result.RequestID)
+	result.Config = v2.RedactStartupConfig(result.Config)
 	wait.response <- result
 	return true
 }

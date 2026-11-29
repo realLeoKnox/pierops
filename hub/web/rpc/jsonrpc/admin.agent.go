@@ -13,7 +13,7 @@ func init() {
 	RegisterWithGroupAndMeta("getAgentStartupConfig", rpc.RoleAdmin, adminGetAgentStartupConfig, &rpc.MethodMeta{
 		Name:        "admin:getAgentStartupConfig",
 		Summary:     "Get all effective agent startup settings as a flat object",
-		Description: "Includes credentials and default values without redaction. Requires an online updated agent.",
+		Description: "Credentials are redacted on Agent and Hub; retains non-secret defaults. Requires an online agent.",
 		Params:      []rpc.ParamMeta{{Name: "uuid", Type: "string", Description: "Agent UUID"}},
 		Returns:     "Flat startup configuration object",
 	})

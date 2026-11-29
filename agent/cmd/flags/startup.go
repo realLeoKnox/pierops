@@ -2,6 +2,7 @@ package flags_pkg
 
 import (
 	"encoding/json"
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 	"sync"
 )
 
@@ -11,7 +12,7 @@ var startupConfig struct {
 }
 
 // CaptureStartupConfig runs after all configuration sources and discovery have
-// been applied. No fields, credentials, false values or empty values are omitted.
+// been applied. Credentials are redacted before entering the snapshot.
 func CaptureStartupConfig(extra map[string]interface{}) error {
 	raw, err := json.Marshal(GlobalConfig)
 	if err != nil {
@@ -25,7 +26,7 @@ func CaptureStartupConfig(extra map[string]interface{}) error {
 		values[key] = value
 	}
 	startupConfig.Lock()
-	startupConfig.values = values
+	startupConfig.values = v2.RedactStartupConfig(values)
 	startupConfig.Unlock()
 	return nil
 }
@@ -40,5 +41,5 @@ func StartupConfig() map[string]interface{} {
 	for key, value := range startupConfig.values {
 		values[key] = value
 	}
-	return values
+	return v2.RedactStartupConfig(values)
 }

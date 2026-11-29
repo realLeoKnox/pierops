@@ -973,3 +973,12 @@
 - 验证：相关 router/security/RPC/public/utils/admin 包 race 通过，含 REST/HTTP RPC/WS 缺码/有效码/后续消息再次缺码、API Key 既有策略、上传拒绝时零正文读取、GET 无状态修改、跨站 POST 拒绝、可信/伪造代理 Scheme。原 Enrollment/Identity CSRF/媒体类型断言保持。完整前端 TypeScript 检查通过；真实 Chrome 合成服务验证单请求 OTP、主题 POST、批量不重放、OTP 不随跨域重定向发送。首次浏览器夹具把 favicon 当作业务请求，修正夹具后通过，没有改弱业务校验。
 - 未完成：启动配置双端脱敏、其余低风险加固/响应文档、完整回归/远端 CI；未操作正式 VPS。
 - 对应提交：本次提交。
+
+### 074 — 2026-11-29 — 审计收尾：启动配置双端脱敏（Codex）
+
+- 改动：Agent 生成诊断快照时即脱敏，运行时认证配置不变；Hub 接收旧 Agent 的启动配置回包后，在进入待响应通道前再次脱敏。去除 Token、自动发现密钥、密码、私钥/会话等命名字段，URL userinfo/query/fragment 不回显；保留经过格式校验的票据公钥、能力布尔值与非敏感默认值。递归诊断深度有界并深复制，不把新增嵌套凭证或共享引用带出。
+- 决定：不新增“显示原始全部凭证”的接口。现有独立旧 Token 管理入口保留明确 owner/二次验证边界；mTLS 身份私钥不进入配置回传，旧 Token 也不能替代 mTLS。旧 Agent 未升级时仍可能把原始配置发到 Hub，但 Hub 不再向浏览器转发原始值；彻底避免网络传输需升级 Agent。
+- 验证：Hub protocol/agent/RPC race 和 Agent flags/protocol/server race 通过；含嵌套凭证、URL 内凭证、错误公钥字段、非敏感零值保留、源配置不变、跨节点不能解决待请求、Hub 对旧 Agent 回包二次脱敏。两模块源文件与测试逐字复制，新增 protocol-check 比较；没有更改票据格式或放宽控制面授权。
+- 附加构建：本轮完整固定上游前端 TypeScript + Vite + PWA 构建及主题归档通过；仅有现有 chunk 大小/浏览器数据库版本提示，未为消除提示更换上游或依赖。
+- 未完成：其余已确认低风险加固/审计响应、全量检查和最新远端 CI；没有进入 P10.5。
+- 对应提交：本次提交。
