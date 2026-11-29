@@ -8,7 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -134,7 +133,11 @@ type persistedUploadSession struct {
 }
 
 func uploadSessionPath(id string) string {
-	return filepath.Join("data", ".uploading", ".komari-upload-"+id+".json")
+	name, err := sessionFileName(id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(uploadSessionDir, name)
 }
 
 func Upload(c *gin.Context) {
@@ -832,11 +835,16 @@ func acquireUploadSession(id, clientUUID, path string, size, offset int64) (*upl
 		uploadMu.Lock()
 		uploadSessions[session.ID] = session
 		uploadMu.Unlock()
-		ensureUploadSessionDirectory()
-		saveUploadSession(session)
+		if err := saveUploadSession(session); err != nil {
+			finishUploadSession(session)
+			return nil, false, err
+		}
 		return session, true, nil
 	}
 
+	if !validSessionID(id) {
+		return nil, false, ErrUnknownToken
+	}
 	uploadMu.Lock()
 	session := uploadSessions[id]
 	uploadMu.Unlock()
@@ -876,22 +884,7 @@ func acquireUploadSession(id, clientUUID, path string, size, offset int64) (*upl
 }
 
 func loadUploadSession(id string) (*persistedUploadSession, error) {
-	if id == "" {
-		return nil, ErrUnknownToken
-	}
-	data, err := os.ReadFile(uploadSessionPath(id))
-	if err != nil {
-		return nil, ErrUnknownToken
-	}
-	var restored persistedUploadSession
-	if err := json.Unmarshal(data, &restored); err != nil {
-		return nil, ErrUnknownToken
-	}
-	if time.Now().After(restored.ExpiresAt) {
-		removeUploadSessionState(id)
-		return nil, ErrUnknownToken
-	}
-	return &restored, nil
+	return loadUploadSessionFrom(uploadSessionDir, id)
 }
 
 func finishUploadSession(session *uploadSession) {
@@ -948,7 +941,7 @@ func releaseUploadSlotLocked(session *uploadSession) {
 	}
 }
 
-func saveUploadSession(session *uploadSession) {
+func saveUploadSession(session *uploadSession) error {
 	data, err := json.Marshal(persistedUploadSession{
 		Owner:      session.Owner,
 		ID:         session.ID,
@@ -960,21 +953,11 @@ func saveUploadSession(session *uploadSession) {
 		ExpiresAt:  session.ExpiresAt,
 	})
 	if err != nil {
-		return
+		return err
 	}
-	path := uploadSessionPath(session.ID)
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		return
-	}
-	_ = os.Chtimes(path, session.ExpiresAt, session.ExpiresAt)
+	return persistUploadSession(uploadSessionDir, session.ID, data)
 }
-
-func removeUploadSessionState(id string) {
-	if id == "" {
-		return
-	}
-	_ = os.Remove(uploadSessionPath(id))
-}
+func removeUploadSessionState(id string) { removeUploadSessionFrom(uploadSessionDir, id) }
 
 func startUploadCleanup() {
 	go func() {
@@ -997,7 +980,10 @@ func startUploadCleanup() {
 }
 
 func ensureUploadSessionDirectory() {
-	_ = os.MkdirAll(filepath.Dir(uploadSessionPath("x")), 0755)
+	root, err := openUploadRoot(uploadSessionDir, true)
+	if err == nil {
+		_ = root.Close()
+	}
 }
 
 func restoreUploadSession(id string) *uploadSession {
