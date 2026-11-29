@@ -219,6 +219,10 @@ func handleDockerWrite(c *gin.Context, op string) {
 	if !api.AuthorizeOperation(c, access.DockerWrite, uuid) {
 		return
 	}
+	if err := api.VerifySensitive2FA(c); err != nil {
+		api.RespondError(c, 401, "sensitive operation verification required")
+		return
+	}
 	var req struct {
 		Confirm string `json:"confirm"`
 		Timeout int    `json:"timeout"`

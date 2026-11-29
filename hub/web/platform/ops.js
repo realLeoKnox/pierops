@@ -46,11 +46,13 @@
     const resp = await fetch("/api/rpc2", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
       body: JSON.stringify({ jsonrpc: "2.0", id: String(Date.now()), method, params }),
     });
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error((body.error && body.error.message) || "HTTP " + resp.status);
+ document.getElementById("sensitiveCode").value="";
     return body.result;
   }
 
@@ -201,7 +203,7 @@
     try {
       const created = await apiFetch("/api/admin/task/exec", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
         body: JSON.stringify({ command, clients: [uuid] }),
       });
       const taskId = created && (created.task_id || created.id);

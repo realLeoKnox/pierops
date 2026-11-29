@@ -19,3 +19,17 @@ for (const relativePath of ["index.html", "vite.config.ts"]) {
   fs.writeFileSync(filePath, source);
 }
 
+
+// Security compatibility layer is maintained locally, not in fetched upstream.
+const securityPath = path.join(frontendDir, "src/pierops-security.ts");
+fs.copyFileSync(path.join(projectDir, "scripts/frontend-security.ts"), securityPath);
+const entryPath = path.join(frontendDir, "src/main.tsx");
+let entrySource = fs.readFileSync(entryPath, "utf8");
+if (!entrySource.includes('import "./pierops-security";')) {
+  fs.writeFileSync(entryPath, 'import "./pierops-security";\n' + entrySource);
+}
+const panelPath = path.join(frontendDir, "src/components/admin/AdminPanelBar.tsx");
+let panelSource = fs.readFileSync(panelPath, "utf8");
+panelSource = panelSource.replace('window.open("/api/logout", "_self");',
+  'void fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }).then((response) => { if (response.ok) window.location.assign("/"); else window.alert("Logout failed"); });');
+fs.writeFileSync(panelPath, panelSource);

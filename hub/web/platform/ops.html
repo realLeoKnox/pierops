@@ -47,6 +47,7 @@
     </nav>
   </header>
   <main>
+ <div class="card"><label>二次验证码（敏感操作，若已启用） <input id="sensitiveCode" type="password" autocomplete="one-time-code" inputmode="numeric" placeholder="二次验证码（敏感操作）"></label></div>
     <div id="statusBox" class="card muted">正在加载账户权限与节点列表...</div>
     <section id="nodeCard" class="card" hidden>
       <div class="row" style="justify-content:space-between;margin-bottom:10px">
@@ -96,7 +97,8 @@
     <section id="execCard" class="card" hidden>
       <h2>远程命令执行（command.exec · Ed25519 票据 · 非 root 执行身份）</h2>
       <div class="row" style="margin-bottom:10px">
-        <input id="cmdInput" placeholder="例如：id; uname -a" style="flex:1;min-width:260px">
+
+ <input id="cmdInput" placeholder="例如：id; uname -a" style="flex:1;min-width:260px">
         <button id="runCmdBtn" type="button">执行命令</button>
       </div>
       <pre id="cmdOutput" class="muted">等待执行...</pre>

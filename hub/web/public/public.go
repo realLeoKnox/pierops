@@ -2,6 +2,7 @@ package public
 
 import (
 	"embed"
+	"github.com/komari-monitor/komari/utils"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -323,14 +324,15 @@ func static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc), force
 			}
 			expireSeconds := int(tempKeyExpireTime - now)
 			if expireSeconds > 0 {
+				c.SetSameSite(http.SameSiteLaxMode)
 				c.SetCookie(
-					"temp_key",    // key
-					tempKey,       // value
-					expireSeconds, // maxAge（秒）
-					"/",           // path
-					"",            // domain
-					false,         // secure
-					false,         // httpOnly
+					"temp_key",                    // key
+					tempKey,                       // value
+					expireSeconds,                 // maxAge（秒）
+					"/",                           // path
+					"",                            // domain
+					utils.GetScheme(c) == "https", // secure
+					true,                          // httpOnly
 				)
 			}
 		}()

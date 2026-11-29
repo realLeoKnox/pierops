@@ -170,6 +170,7 @@
     writeBox.hidden = !writable;
     modeBadge.textContent = writable ? "只读 + 受控启停（docker.write · 二次确认）" : "仅只读（docker.read · Ed25519 票据）";
     confirmIdInput.value = "";
+ document.getElementById("sensitiveCode").value="";
     writeStatus.textContent = "";
     detailCard.hidden = false;
     await loadContainerDetail();
@@ -192,7 +193,8 @@
         {
           method: "POST",
           credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
+          redirect: "error",
+          headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
           body: JSON.stringify({ confirm: confirmVal, timeout: 10, reason: writeReasonInput.value.trim() }),
         }
       );
@@ -204,6 +206,7 @@
       writeStatus.className = "muted";
       writeStatus.textContent = "执行完成：" + action + " (" + (data.status || "ok") + ")";
       confirmIdInput.value = "";
+ document.getElementById("sensitiveCode").value="";
       await loadDocker();
     } catch (err) {
       writeStatus.className = "err";

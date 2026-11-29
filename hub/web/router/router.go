@@ -16,6 +16,7 @@ import (
 	"github.com/komari-monitor/komari/web/platform"
 	"github.com/komari-monitor/komari/web/public"
 	jsonRpc "github.com/komari-monitor/komari/web/rpc/jsonrpc"
+	"github.com/komari-monitor/komari/web/security"
 )
 
 // Register binds all HTTP, WebSocket, JSON-RPC and static frontend routes.
@@ -43,7 +44,7 @@ func Register(r *gin.Engine) {
 func registerPublicRoutes(r *gin.Engine) {
 	// 非 JSON / 特殊流程，保留 REST handler。
 	r.POST("/api/login", public_api.Login)
-	r.GET("/api/logout", public_api.Logout)
+	r.POST("/api/logout", security.RequireBrowserMutation(), public_api.Logout)
 	registerPublicOAuthRoutes(r)
 	registerPublicPluginRoutes(r)
 	// 短期文件预览令牌公开下载入口，供 Office 在线预览等服务端抓取。
@@ -98,7 +99,7 @@ func registerAgentRoutes(r *gin.Engine) {
 
 // registerAdminRoutes 管理员路由。除二进制/流类外全部经 Bind 绑定到 admin: 命名空间方法。
 func registerAdminRoutes(r *gin.Engine) {
-	g := r.Group("/api/admin", api.RequireRole(api.RoleAdmin), api.RequirePlatformAccess())
+	g := r.Group("/api/admin", api.RequireRole(api.RoleAdmin), api.RequirePlatformAccess(), security.RequireAdminMutation())
 	g.GET("/access/ui", platform.AccessPage)
 	g.GET("/access/ui.js", platform.AccessScript)
 	g.GET("/access/signing-key", platform.SigningKeyInfo)
@@ -175,7 +176,7 @@ func registerAdminRoutes(r *gin.Engine) {
 	{
 		theme.GET("/list", admin.ListThemes)
 		theme.POST("/delete", admin.DeleteTheme)
-		theme.GET("/set", admin.SetTheme)
+		theme.POST("/set", security.RequireBrowserMutation(), api.RequireSensitive2FA(), admin.SetTheme)
 		theme.POST("/update", admin.UpdateTheme)
 		theme.POST("/import", admin.ImportTheme)
 		theme.POST("/settings", admin.UpdateThemeSettings)

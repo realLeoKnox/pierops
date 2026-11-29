@@ -964,3 +964,12 @@
 - 验证：`go test -race ./web/filemanager` 通过。新增非法/超长/路径 ID、旁路 JSON 保留、链接目标保留、符号链接根拒绝、{} / null / 非会话 JSON 不删除、ID 不匹配、合法恢复和真正过期清理回归。保留实际 mTLS 跨节点流测试与原上传并发/归属断言。
 - 未完成：高危动作二次验证、浏览器副作用和配置脱敏、完整 CI；未在真实 Hub 状态目录执行迁移/删除。
 - 对应提交：本次提交。
+
+### 073 — 2026-11-29 — 审计收尾：敏感操作矩阵、浏览器写边界与 Cookie（Codex）
+
+- 改动：统一登记数据库读写、凭证/会话/设置读取、节点管理、文件写及配置修改等敏感 RPC，REST 桥/HTTP RPC/每条 WS 消息共用二次验证；Docker 写和文件上传在节点授权后补验证。保留既有 owner/API Key/未启用 2FA 的明确策略，二次验证不替代 RBAC。验证码只在确有必要时提取，文件二进制/分块正文不用于取码；JSON 兜底有 64KiB 上限。
+- 浏览器：主题切换与登出改 POST，GET 不产生副作用；管理写与已认证用户 RPC 的跨站检查独立于可选 CORS。分享 Cookie 改 HttpOnly/Secure/SameSite=Lax，OAuth/2FA 临时 Cookie 随可信 HTTPS 设置 Secure；GetScheme 只接受实际 TLS 或显式可信代理来源的单个 X-Forwarded-Proto，不接受任意伪造代理头。
+- UI：自研 Docker/运维页增加验证码输入；固定上游前端在构建时注入兼容层，按服务端明确要求仅重试单请求一次，不缓存 OTP、不重放 RPC 批量、不跟随携码请求重定向；主题/登出操作适配 POST。源码仍固定版本外部构建，不将上游前端整库加入 Git。
+- 验证：相关 router/security/RPC/public/utils/admin 包 race 通过，含 REST/HTTP RPC/WS 缺码/有效码/后续消息再次缺码、API Key 既有策略、上传拒绝时零正文读取、GET 无状态修改、跨站 POST 拒绝、可信/伪造代理 Scheme。原 Enrollment/Identity CSRF/媒体类型断言保持。完整前端 TypeScript 检查通过；真实 Chrome 合成服务验证单请求 OTP、主题 POST、批量不重放、OTP 不随跨域重定向发送。首次浏览器夹具把 favicon 当作业务请求，修正夹具后通过，没有改弱业务校验。
+- 未完成：启动配置双端脱敏、其余低风险加固/响应文档、完整回归/远端 CI；未操作正式 VPS。
+- 对应提交：本次提交。

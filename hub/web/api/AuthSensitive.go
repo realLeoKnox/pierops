@@ -56,9 +56,23 @@ func VerifySensitive2FACore(userUUID, code string, isAPIKey bool) error {
 // VerifySensitive2FA gin 适配层:从 gin.Context 提取参数后委托核心校验。
 func VerifySensitive2FA(c *gin.Context) error {
 	_, isAPIKey := c.Get("api_key")
+
+	if isAPIKey {
+		return nil
+	}
 	uuidRaw, _ := c.Get("uuid")
 	uuid, _ := uuidRaw.(string)
-	return VerifySensitive2FACore(uuid, get2FACode(c), isAPIKey)
+	if uuid == "" {
+		return err2FARequired()
+	}
+	user, err := accounts.GetUserByUUID(uuid)
+	if err != nil {
+		return err
+	}
+	if user.TwoFactor == "" {
+		return nil
+	}
+	return VerifySensitive2FACore(uuid, get2FACode(c), false)
 }
 
 func get2FACode(c *gin.Context) string {
@@ -78,9 +92,10 @@ func get2FACode(c *gin.Context) string {
 			return code
 		}
 	}
-	if c.Request.Body == nil || c.Request.Method == http.MethodGet {
+	if c.Request.Body == nil || c.Request.Method == http.MethodGet || c.ContentType() != "application/json" {
 		return ""
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
 	bodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		return ""

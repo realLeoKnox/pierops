@@ -171,6 +171,11 @@ func servePost(c *gin.Context) {
 		return
 	}
 	meta := buildContextMeta(c)
+	if meta.Principal != nil && meta.Principal.Type == rpc.PrincipalUser {
+		if !security.CheckBrowserMutation(c) {
+			return
+		}
+	}
 	if !chargeRPC(c, meta, len(requests)) {
 		c.Header("Retry-After", "1")
 		c.JSON(429, rpc.ErrorResponse(nil, rpc.Unavailable, "RPC budget exceeded", nil))

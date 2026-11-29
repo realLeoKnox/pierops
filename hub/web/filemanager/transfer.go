@@ -144,6 +144,10 @@ func Upload(c *gin.Context) {
 	if !api.AuthorizeOperation(c, access.FileWrite, c.Param("uuid")) {
 		return
 	}
+	if err := api.VerifySensitive2FA(c); err != nil {
+		api.RespondError(c, 401, "sensitive operation verification required")
+		return
+	}
 	cleanupOnce.Do(startUploadCleanup)
 
 	clientUUID := c.Param("uuid")

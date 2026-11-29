@@ -2,6 +2,7 @@ package public
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 
 	"github.com/gin-gonic/gin"
@@ -22,7 +23,8 @@ func OAuth(c *gin.Context) {
 
 	authURL, state := oauth.CurrentProvider().GetAuthorizationURL(utils.GetCallbackURL(c))
 
-	c.SetCookie("oauth_state", state, 3600, "/", "", false, true)
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("oauth_state", state, 3600, "/", "", utils.GetScheme(c) == "https", true)
 
 	c.Redirect(302, authURL)
 }
@@ -32,7 +34,7 @@ func OAuthCallback(c *gin.Context) {
 
 	// 验证state防止CSRF攻击
 	state, _ := c.Cookie("oauth_state")
-	c.SetCookie("oauth_state", "", -1, "/", "", false, true)
+	c.SetCookie("oauth_state", "", -1, "/", "", utils.GetScheme(c) == "https", true)
 
 	// 获取当前OAuth提供商名称
 	providerName := oauth.CurrentProvider().GetName()

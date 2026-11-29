@@ -82,7 +82,8 @@
         </div>
         <div class="controls">
           <input id="confirmIdInput" placeholder="输入当前容器短 ID 以确认" style="min-width:210px">
-          <input id="writeReasonInput" placeholder="操作原因（可选，记入审计）" style="min-width:200px">
+          <input id="sensitiveCode" type="password" autocomplete="one-time-code" inputmode="numeric" placeholder="二次验证码（若已启用）">
+ <input id="writeReasonInput" placeholder="操作原因（可选，记入审计）" style="min-width:200px">
           <button id="startBtn" type="button">启动</button>
           <button id="restartBtn" type="button">重启</button>
           <button id="stopBtn" type="button" style="border-color:var(--err);color:var(--err)">停止</button>
