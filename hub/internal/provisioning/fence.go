@@ -296,17 +296,12 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 		if e != nil || len(raw) > maxStateBytes {
 			return nil, ErrFenceIntegrity
 		}
-		if json.Unmarshal(raw, &f.ledger) != nil {
-			return nil, ErrFenceIntegrity
+		l, e := decodeFenceLedger(raw, options, keyID)
+		if e != nil {
+			return nil, e
 		}
-		canonical, _ := json.Marshal(f.ledger)
-		l := f.ledger
-		if !bytes.Equal(raw, canonical) || l.Version != 1 || l.InstanceID != options.InstanceID || l.KeyID != keyID || l.Committed.Sequence > math.MaxInt64 || !lowerHex(l.Committed.Digest, 64) {
-			return nil, ErrFenceIntegrity
-		}
-		if l.Pending != nil && (l.Committed.Sequence == math.MaxInt64 || l.Pending.Sequence != l.Committed.Sequence+1 || !lowerHex(l.Pending.Digest, 64) || l.Pending.Digest == l.Committed.Digest) {
-			return nil, ErrFenceIntegrity
-		}
+		f.ledger = l
+
 		err = db.Transaction(func(tx *gorm.DB) error {
 			if err := checkFenceDurability(tx); err != nil {
 				return err

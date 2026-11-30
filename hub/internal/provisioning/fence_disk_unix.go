@@ -20,8 +20,12 @@ func checkOwner(info os.FileInfo) error {
 	}
 	return nil
 }
-func lockStore(root *os.Root) (func(), error) {
-	f, err := root.OpenFile(".fence.lock", os.O_CREATE|os.O_RDWR|noFollow, 0600)
+func lockStore(root *os.Root, create bool) (func(), error) {
+	flags := os.O_RDONLY | noFollow
+	if create {
+		flags = os.O_CREATE | os.O_RDWR | noFollow
+	}
+	f, err := root.OpenFile(".fence.lock", flags, 0600)
 	if err != nil {
 		return nil, err
 	}

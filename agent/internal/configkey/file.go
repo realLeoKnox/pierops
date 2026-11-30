@@ -19,6 +19,10 @@ const maxKeyBytes = 4096
 var ErrKeyFile = errors.New("configuration key file unavailable or unsafe")
 var keyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
+// Document reads a small protected deployment manifest without interpreting it.
+// It uses the same owner-only and no-link boundary as private key material.
+func Document(dir, name string) ([]byte, error) { return read(dir, name, true) }
+
 // Private requires a single canonical, unencrypted PKCS#8 Ed25519 PEM block.
 func Private(dir, name string) (ed25519.PrivateKey, error) {
 	b, err := read(dir, name, true)

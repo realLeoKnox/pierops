@@ -2,7 +2,7 @@
 
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
-后续框架从 [P10.5 期望配置](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前已有签名配置、事务存储、mTLS 候选接收/补版/回执闭环、只读面板，以及显式密钥装载和外部水位框架。配置服务仍默认不接入启动，Agent 不自动拉取或应用；P10.6 仅提供 `plan-install` 计划预演，尚无自动安装。
+后续框架从 [P10.5 期望配置](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前已有签名配置、事务存储、mTLS 候选接收/补版/回执闭环、只读面板，以及显式密钥装载、外部水位框架和 [离线配置工具](docs/CONFIG-TOOL.md)。配置服务仍默认不接入启动，Agent 不自动拉取或应用；P10.6 仅提供 `plan-install` 计划预演，尚无自动安装。
 
 ## 目录
 

@@ -121,3 +121,8 @@ Hub LoadSigner 与 Agent LoadVerifier 只读取独立预置的受限目录文件
 ## 2026-11-30 P10.5-E6 数据库不是唯一回滚边界
 
 受保护 Store 把配置 head/版本/回执和对应审计的全历史摘要，与独立目录 fence 文件及 SQLite marker 绑定。发布与 ACK 在外层 SQLite 事务内执行；外部先落 pending，数据库提交后外部再确认，最后返回。所有配置读取同样经过比对。崩溃后只在数据库匹配 pending 时向前确认；数据库旧状态不能自动清 pending。实际独立备份、防 root/同权限主体协调回滚和规模性能不由文件路径或 SHA-256 自动保证。原 PKI 外部撤销账本不受改动，配置框架仍未接 bootstrap。
+
+
+## 2026-11-30 P10.5-E7 显式离线管理与隔离接线
+
+受保护部署清单只从本地受限文件读取，装载独立 signer/用途公钥并打开现有文件数据库；pierops-config 提供带实例确认的 init/recover 与逻辑只读 check。check 使用 mode=ro 和已有锁，只报告而不确认 pending；SQLite WAL 辅助文件行为单独说明。隔离用例将该工厂与既有 owner/OTP、真实机器 TLS、配置发布/ACK 和外部水位连接，不新增公开初始化入口或 Hub 启动开关。Root 私钥不作为输入，容器工具不含端口或 Dashboard。

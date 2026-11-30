@@ -448,6 +448,7 @@ func TestMTLSTransportSecurityAndLifecycle(t *testing.T) {
 		}
 	})
 	t.Run("configuration-admin-and-pull", f.configurationAdminAndPull)
+	t.Run("protected-configuration-deployment", f.protectedConfigurationDeployment)
 	t.Run("ca-revocation-disconnects-wss", func(t *testing.T) {
 		n := f.node(t, true)
 		conn := f.socket(t, n)

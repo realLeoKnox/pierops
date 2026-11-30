@@ -2,6 +2,8 @@
 .local
 frontend
 bin
+data
+cache
 hub/data
 hub/cache
 hub/web/public/defaultTheme

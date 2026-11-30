@@ -1136,3 +1136,14 @@
 - 测试：同步合成回执 fixture 为真实格式，新增裸摘要/大写摘要/错误域/短值拒绝断言。先执行配置 TLS 子用例定位，再执行 provisioning 与完整 web/machine race，全部通过；未跳过、删除或降低断言。该真实配置用例现实际覆盖 owner/OTP、发布/读取、mTLS 补版、ACK 幂等与审计、节点隔离、pending/冻结拒绝及 owner 回执读取。
 - 记录：调试仅使用隔离测试数据，临时探针已全部移除，无真实密钥/节点配置读取；该修复与尚在开发的离线工具分开提交。提交前扫描公开内容，远端 CI 以本次提交重新核验。后续 092 再继续初始化/诊断工具与受保护链路集成。
 - 对应提交：本次提交。
+
+### 092 — 2026-11-30 — P10.5-E7 离线工具、只读诊断与受保护部署链路（Codex）
+
+- 基线：`5a9366e` 的指纹/覆盖修复已独立通过 CI #58（46418822100）三项全部检查。继续原定初始化/恢复诊断与隔离接线；普通 Hub 启动及 compose 未激活配置服务，不接 VPS。
+- 工具：新增 pierops-config init/check/recover 和受保护 Deployment 清单。清单 4 KiB、严格唯一小写字段/未知拒绝、绝对路径、用途清单完整声明；只读取 Ed25519 配置私钥及各用途公钥，不需要 Root 私钥。init/recover 要求精确实例确认；只打开现有 Hub DB，不创建缺失文件。数据库 URI 正确转义空格/?/# 等字符，owner/目录/文件/链接检查，单连接 FULL；check 使用 mode=ro，WAL 不被 immutable 忽略。
+- 诊断：复用外部账本规范解析，增加逻辑只读 InspectFence，使用已有锁的只读 fd，不初始化、不更新 SQL、不确认 pending、不创建缺失锁。报告 ready/可向前恢复/旧数据库阻止/不匹配/不可用，未知序列为 null，无密钥/路径/正文输出。SQLite 可能维护 WAL/SHM 辅助文件，未宣称所有文件系统元数据零变化。
+- 接线：新增并显式注册 protected-configuration-deployment 生命周期用例，实际使用受保护清单、文件 signer 与 CA/票据公钥、外部 Store、owner/OTP 发布、真实 TLS 拉取和 ACK，最后诊断确认外部序列推进两次。配置使用独立临时 DB，通过不可变已验证 UUID 绑定既有 PKI fixture，避免全局 dbcore 关闭/重置，不删除前面用例状态。原配置 TLS 漏接及实际指纹 bug 已由 091 单独纠正，本片不拿旧 CI 代替新用例验证。
+- Docker/产物：make config-tool 已生成本机 Darwin arm64 二进制并 smoke --help；新增独立 Dockerfile.config-tool，无 Dashboard、端口或 Hub 入口，非 root。根 data/cache 加入 Docker 上下文排除。新增 CI 容器构建与无网络/只读根/drop-all/no-new-privileges 启动检查；本机 docker info 确认引擎不可用，未声称本机容器通过。远端镜像 smoke 不等于真实挂载卷端到端验收。
+- 实测：工具/provisioning/完整 web machine/router/provisioning race 通过，工具测试覆盖确认缺失/错误、只读连接拒绝 DDL、格式/别名/公开清单拒绝、缺失 DB 不生成、特殊路径、check 不自动确认 pending、显式恢复成功及旧 DB 拒绝抹意图；make config-tool/vet（含 Windows Agent）/fmt/protocol/ui-check 和 diff 通过。提交前扫描公开内容与可达历史。最终 Linux/漏洞/三节点/容器以本次 CI 为准。
+- 文档与限制：新增 CONFIG-TOOL 操作说明并同步 README/PROVISIONING/ROADMAP/OPERATIONS/ARCHITECTURE。inventory_complete 是调用方声明，不能证明完整；人工信任重建、历史导入、生产启动、活动应用、换钥及规模验收仍未完成。不开始 Executor/P11/P12。
+- 对应提交：本次提交。

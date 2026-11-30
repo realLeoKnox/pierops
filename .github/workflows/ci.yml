@@ -91,3 +91,25 @@ jobs:
             agent/go.sum
       - name: govulncheck
         run: make vuln
+
+
+  config-tool-container:
+    name: Offline configuration tool container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build isolated non-root tool image
+        run: docker build -f Dockerfile.config-tool -t pierops-config:test .
+      - name: Smoke test with no network and read-only root
+        run: |
+          test "$(docker image inspect pierops-config:test --format '{{.Config.User}}')" = pierops
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges pierops-config:test --help
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh pierops-config:test -c 'test "$(id -u)" -ne 0'
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges pierops-config:test check --manifest /absent/deployment.json
+          result=$?
+          set -e
+          test "$result" -eq 1

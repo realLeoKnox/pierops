@@ -23,7 +23,8 @@ func randomName() (string, error) {
 	_, err := rand.Read(b[:])
 	return hex.EncodeToString(b[:]), err
 }
-func openFenceDisk(path string) (*fenceDisk, error) {
+func openFenceDisk(path string) (*fenceDisk, error) { return openFenceDiskMode(path, true) }
+func openFenceDiskMode(path string, createLock bool) (*fenceDisk, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -107,7 +108,7 @@ func openFenceDisk(path string) (*fenceDisk, error) {
 		root.Close()
 		return nil, err
 	}
-	release, err := lockStore(root)
+	release, err := lockStore(root, createLock)
 	if err != nil {
 		root.Close()
 		return nil, err

@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.7
+# Offline tool only: no Dashboard build, HTTP listener or embedded credentials.
+FROM golang:1.26-alpine AS build
+RUN apk add --no-cache build-base
+WORKDIR /src/hub
+COPY hub/go.mod hub/go.sum ./
+RUN go mod download
+COPY hub/ ./
+RUN CGO_ENABLED=1 GOWORK=off go build -trimpath -o /out/pierops-config ./cmd/pierops-config
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -S pierops && adduser -S -G pierops -h /app pierops && \
+    mkdir -p /app/data /fence && chown -R pierops:pierops /app /fence
+WORKDIR /app
+COPY --from=build --chown=pierops:pierops /out/pierops-config /app/pierops-config
+USER pierops
+ENTRYPOINT ["/app/pierops-config"]
+CMD ["--help"]

@@ -1,8 +1,8 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub pki-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
+.PHONY: all frontend hub pki-tool config-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
 
-all: frontend hub pki-tool agent net-helper
+all: frontend hub pki-tool config-tool agent net-helper
 
 frontend:
 	./scripts/build-frontend.sh
@@ -14,6 +14,10 @@ hub: frontend
 pki-tool:
 	mkdir -p bin
 	cd hub && GOWORK=off go build -o ../bin/pierops-pki ./cmd/pierops-pki
+
+config-tool:
+	mkdir -p bin
+	cd hub && GOWORK=off go build -o ../bin/pierops-config ./cmd/pierops-config
 
 agent:
 	mkdir -p bin
@@ -39,7 +43,7 @@ test: stub-frontend
 	cd agent && GOWORK=off go test ./...
 
 test-race: stub-frontend
-	cd hub && GOWORK=off go test -race ./utils ./web/public ./web/api/admin ./pkg/rpc ./web/security ./web/rpc/jsonrpc ./web/provisioning ./internal/provisioning ./internal/configkey ./internal/password ./internal/requestlimit ./database/accounts ./web/api/public ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
+	cd hub && GOWORK=off go test -race ./utils ./web/public ./web/api/admin ./pkg/rpc ./web/security ./web/rpc/jsonrpc ./web/provisioning ./internal/provisioning ./cmd/pierops-config ./internal/configkey ./internal/password ./internal/requestlimit ./database/accounts ./web/api/public ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
 	cd agent && GOWORK=off go test -race ./cmd/flags ./internal/provisioning ./internal/configkey ./internal/delivery ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
 
 vet: stub-frontend
@@ -49,7 +53,7 @@ vet: stub-frontend
 
 # Upstream files are left as imported to keep future syncs reviewable; only
 # PierOps-owned packages are held to gofmt here.
-PIEROPS_GO_DIRS := hub/web/router/provisioning_test.go hub/web/provisioning hub/internal/provisioning hub/internal/configkey agent/cmd/plan_install.go agent/cmd/plan_install_test.go hub/utils/secret.go hub/utils/secret_test.go hub/web/api/client/autoDiscovery.go hub/web/api/client/discovery_name_test.go hub/web/api/admin/backup_whitelist.go hub/web/api/admin/download.go hub/web/api/admin/theme.go hub/web/api/admin/archive_boundaries_test.go hub/utils/gin.go hub/utils/gin_test.go hub/web/api/admin/2fa.go hub/web/api/public/oauth.go hub/pkg/rpc/parse.go hub/pkg/rpc/batch_limit_test.go hub/web/security hub/web/rpc/jsonrpc/budget_test.go hub/web/rpc/jsonrpc/admin.sensitive.go hub/internal/password hub/internal/requestlimit hub/database/accounts hub/web/api/public/login.go hub/web/api/public/login_limit.go hub/web/api/public/login_security_test.go hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/enrollment hub/internal/machine hub/internal/mtlstransport hub/web/machine hub/web/api/AuthSensitive.go hub/web/api/Auth.go hub/web/api/WebSocket.go hub/web/api/principal.go hub/web/api/client/report_v2.go hub/web/api/terminal/terminal.go hub/web/connection hub/web/rpc/jsonrpc/transport.go hub/web/rpc/jsonrpc/common.go hub/database/clients/report.go hub/database/tasks/tasks.go hub/database/tasks/tasks_test.go hub/internal/server/app.go hub/internal/server/bootstrap.go hub/internal/server/runtime.go hub/internal/server/proxies.go hub/internal/server/proxies_test.go hub/internal/server/listener.go hub/internal/server/listener_test.go hub/internal/stubfrontend hub/cmd/pierops-pki hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/enrollment hub/web/platform agent/internal agent/protocol agent/cmd/net-helper agent/cmd/enroll.go agent/cmd/root.go agent/cmd/flags/flag.go agent/server/transport.go agent/server/transport_test.go agent/server/websocket.go agent/server/basicInfo.go agent/server/files.go agent/server/task.go agent/server/docker.go agent/server/fabric.go agent/server/file_stream.go
+PIEROPS_GO_DIRS := hub/web/router/provisioning_test.go hub/web/provisioning hub/internal/provisioning hub/internal/configkey agent/cmd/plan_install.go agent/cmd/plan_install_test.go hub/utils/secret.go hub/utils/secret_test.go hub/web/api/client/autoDiscovery.go hub/web/api/client/discovery_name_test.go hub/web/api/admin/backup_whitelist.go hub/web/api/admin/download.go hub/web/api/admin/theme.go hub/web/api/admin/archive_boundaries_test.go hub/utils/gin.go hub/utils/gin_test.go hub/web/api/admin/2fa.go hub/web/api/public/oauth.go hub/pkg/rpc/parse.go hub/pkg/rpc/batch_limit_test.go hub/web/security hub/web/rpc/jsonrpc/budget_test.go hub/web/rpc/jsonrpc/admin.sensitive.go hub/internal/password hub/internal/requestlimit hub/database/accounts hub/web/api/public/login.go hub/web/api/public/login_limit.go hub/web/api/public/login_security_test.go hub/internal/access hub/internal/audit hub/internal/fabric hub/internal/pki hub/internal/enrollment hub/internal/machine hub/internal/mtlstransport hub/web/machine hub/web/api/AuthSensitive.go hub/web/api/Auth.go hub/web/api/WebSocket.go hub/web/api/principal.go hub/web/api/client/report_v2.go hub/web/api/terminal/terminal.go hub/web/connection hub/web/rpc/jsonrpc/transport.go hub/web/rpc/jsonrpc/common.go hub/database/clients/report.go hub/database/tasks/tasks.go hub/database/tasks/tasks_test.go hub/internal/server/app.go hub/internal/server/bootstrap.go hub/internal/server/runtime.go hub/internal/server/proxies.go hub/internal/server/proxies_test.go hub/internal/server/listener.go hub/internal/server/listener_test.go hub/internal/stubfrontend hub/cmd/pierops-pki hub/cmd/pierops-config hub/protocol hub/web/agent hub/web/docker hub/web/fabric hub/web/enrollment hub/web/platform agent/internal agent/protocol agent/cmd/net-helper agent/cmd/enroll.go agent/cmd/root.go agent/cmd/flags/flag.go agent/server/transport.go agent/server/transport_test.go agent/server/websocket.go agent/server/basicInfo.go agent/server/files.go agent/server/task.go agent/server/docker.go agent/server/fabric.go agent/server/file_stream.go
 
 fmt-check:
 	@unformatted=$$(gofmt -l $(PIEROPS_GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi

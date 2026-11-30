@@ -93,3 +93,8 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 配置受保护 Store 要求预置独立 0700 目录、受保护 InstanceID、当前配置 signer 和文件 SQLite WAL/FULL。只能在空配置历史上显式初始化，不迁移已有配置历史；打开缺失/损坏水位时不自动重置。水位目录必须在数据库目录外，并由运维从同一次数据库/卷快照回滚中分离；目录不同本身不能保证独立性。当前没有可直接启用的环境开关或 Docker Compose 配置项。
 
 发生 pending 与旧数据库不一致时不要删除 pending、降低 sequence 或重新生成水位：这可能是在掩盖数据库回滚。当前只支持数据库匹配 pending 时自动向前确认，其他情形停止服务，人工可信恢复/迁移工具仍待开发。watermark 不包含完整配置，不能拿它重建丢失的配置和审计。单目录只允许一个活动 owner，不支持 HA。全历史哈希扫描的规模成本和真实断电恢复未验收；详见 PROVISIONING E6。
+
+
+## 2026-11-30 配置离线工具
+
+`make config-tool` 生成独立 pierops-config；init/recover 要求受保护部署清单和精确实例确认，check 使用只读数据库连接且不会确认 pending 或创建缺失锁。它不读取 Root CA 私钥、不生成密钥、不重置水位，也不启用 Hub 配置服务。Docker 工具使用独立 Dockerfile，运行时密钥只读挂载、数据/水位独立挂载，支持非 root/无网络/只读根目录 smoke。实际操作前停止相同水位 owner，确保独立备份边界，详见 [CONFIG-TOOL](CONFIG-TOOL.md)。
