@@ -15,8 +15,8 @@ import (
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
 
-// Receiver persists accepted candidates only. It never applies configuration,
-// advertises capabilities, acknowledges application, or starts a polling loop.
+// Receiver persists accepted candidates. Only explicitly fenced active mode
+// exposes a verified monitoring overlay; capabilities always stay advisory.
 // A dedicated private directory and an independently pinned key are mandatory.
 type Receiver struct {
 	mu       sync.Mutex
@@ -25,9 +25,12 @@ type Receiver struct {
 	node     string
 	state    acceptedState
 	closed   bool
+	fence    *agentFence
+	active   *activeState
 }
 
 type acceptedState struct {
+	Guarded    bool            `json:"guarded,omitempty"`
 	Version    int             `json:"version"`
 	Node       string          `json:"node"`
 	KeyID      string          `json:"key_id"`
@@ -39,14 +42,14 @@ type acceptedState struct {
 // OpenReceiver never initializes missing state. InitializeReceiver is a separate,
 // explicit bootstrap operation; normal restarts must fail on missing state.
 func OpenReceiver(dir, node string, verifier *Verifier, now time.Time) (*Receiver, error) {
-	return openReceiver(dir, node, verifier, now, false)
+	return openReceiver(dir, node, verifier, now, false, false)
 }
 
 func InitializeReceiver(dir, node string, verifier *Verifier, now time.Time) (*Receiver, error) {
-	return openReceiver(dir, node, verifier, now, true)
+	return openReceiver(dir, node, verifier, now, true, false)
 }
 
-func openReceiver(dir, node string, verifier *Verifier, now time.Time, initialize bool) (*Receiver, error) {
+func openReceiver(dir, node string, verifier *Verifier, now time.Time, initialize, guarded bool) (*Receiver, error) {
 	// Reuse protocol validation without trusting any remote UUID.
 	p := v2.ConfigProposal{SchemaVersion: 1, NodeUUID: node, Revision: 1, IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(), Monitoring: v2.MonitoringConfig{ReportIntervalSeconds: 1, BasicInfoMinutes: 1}}
 	if verifier == nil {
@@ -86,7 +89,7 @@ func openReceiver(dir, node string, verifier *Verifier, now time.Time, initializ
 				return nil, errors.New("configuration directory is not empty")
 			}
 		}
-		r.state = acceptedState{Version: 1, Node: node, KeyID: v2.ConfigSigningKeyID(verifier.pinned)}
+		r.state = acceptedState{Guarded: guarded, Version: 1, Node: node, KeyID: v2.ConfigSigningKeyID(verifier.pinned)}
 		raw, err = json.Marshal(r.state)
 		if err == nil {
 			err = d.write("accepted.json", raw)
@@ -102,6 +105,9 @@ func openReceiver(dir, node string, verifier *Verifier, now time.Time, initializ
 	}
 	if err != nil {
 		return nil, err
+	}
+	if r.state.Guarded != guarded {
+		return nil, errors.New("configuration external fence required")
 	}
 	if err = r.validateStored(now); err != nil {
 		return nil, err
@@ -135,10 +141,7 @@ func (r *Receiver) validateStored(now time.Time) error {
 func (r *Receiver) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.closed {
-		r.closed = true
-		r.disk.close()
-	}
+	r.poison()
 }
 
 // Accept verifies against the durable watermark and computes a fresh local
@@ -147,8 +150,8 @@ func (r *Receiver) Close() {
 func (r *Receiver) Accept(raw io.Reader, local, supported []string, now time.Time) (Preview, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
-		return Preview{}, errors.New("configuration receiver closed")
+	if err := r.checkProtection(); err != nil {
+		return Preview{}, err
 	}
 	b, err := io.ReadAll(io.LimitReader(raw, v2.MaxSignedConfigBytes+1))
 	if err != nil {
@@ -166,14 +169,13 @@ func (r *Receiver) Accept(raw io.Reader, local, supported []string, now time.Tim
 
 // commitCandidate requires r.mu held; no caller observes success before fsync.
 func (r *Receiver) commitCandidate(b []byte, preview Preview, now time.Time) (Preview, error) {
-	next := acceptedState{Version: 1, Node: r.node, KeyID: r.state.KeyID, Revision: preview.Revision, AcceptedAt: now.Unix(), Envelope: b}
+	next := acceptedState{Guarded: r.state.Guarded, Version: 1, Node: r.node, KeyID: r.state.KeyID, Revision: preview.Revision, AcceptedAt: now.Unix(), Envelope: b}
 	encoded, err := json.Marshal(next)
 	if err == nil {
-		err = r.disk.write("accepted.json", encoded)
+		err = r.writeProtected("accepted.json", encoded)
 	}
 	if err != nil {
-		r.closed = true
-		r.disk.close()
+		r.poison()
 		return Preview{}, err
 	}
 	r.state = next
@@ -186,7 +188,10 @@ func (r *Receiver) commitCandidate(b []byte, preview Preview, now time.Time) (Pr
 func (r *Receiver) Current(local, supported []string, now time.Time) (Preview, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.state.Revision == 0 {
+	if err := r.checkProtection(); err != nil {
+		return Preview{}, err
+	}
+	if r.state.Revision == 0 {
 		return Preview{}, errors.New("no accepted configuration")
 	}
 	if now.Unix() < r.state.AcceptedAt {

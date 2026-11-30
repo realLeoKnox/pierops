@@ -98,3 +98,9 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 ## 2026-11-30 配置离线工具
 
 `make config-tool` 生成独立 pierops-config；init/recover 要求受保护部署清单和精确实例确认，check 使用只读数据库连接且不会确认 pending 或创建缺失锁。它不读取 Root CA 私钥、不生成密钥、不重置水位，也不启用 Hub 配置服务。Docker 工具使用独立 Dockerfile，运行时密钥只读挂载、数据/水位独立挂载，支持非 root/无网络/只读根目录 smoke。实际操作前停止相同水位 owner，确保独立备份边界，详见 [CONFIG-TOOL](CONFIG-TOOL.md)。
+
+### E8/E9 可选配置运行时
+
+Hub 通过本地 PIEROPS_PROVISIONING_MANIFEST 显式启用已初始化的受保护清单；未设置默认关闭，设置错误启动失败。正式接线要求 managed PKI、专用 mTLS、显式 ServerAuth 根，实际收集历史 CA/票据/ServerAuth 公钥核查配置用途隔离；不生成钥匙、创建 Fence 或导入历史。
+
+Linux Agent 使用 --provisioning-manifest（或 AGENT_PROVISIONING_MANIFEST）与已确认 mTLS。清单/固定公钥/状态分别私有，活动模式另需独立外部水位，全部不得落在远程文件根内。先显式 config-init，再正常启动。配置循环串行、带抖动、有界退避，复用自动续期客户端；关闭时取消并释放锁。过期活动监控覆盖回到本次启动的本地间隔，接受水位保留；本地可信状态损坏不得删文件重试。详见 PROVISIONING 与 CONFIG-TOOL。

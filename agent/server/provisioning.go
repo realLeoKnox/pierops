@@ -3,16 +3,45 @@ package server
 import (
 	"context"
 	"errors"
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 	"log"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/komari-monitor/komari-agent/internal/provisioning"
 )
 
+type monitoringSource struct {
+	receiver      *provisioning.Receiver
+	base          v2.MonitoringConfig
+	report, basic time.Duration
+}
+
+var activeMonitoring atomic.Pointer[monitoringSource]
+
+func monitoringPeriods() (time.Duration, time.Duration) {
+	report, basic := time.Duration(flags.Interval*float64(time.Second)), time.Duration(flags.InfoReportInterval)*time.Minute
+	if source := activeMonitoring.Load(); source != nil {
+		caps := flags.ProvisioningCapabilities()
+		report, basic = source.report, source.basic
+		effective, status := source.receiver.Effective(source.base, caps, caps, time.Now().UTC())
+		if status == "active" {
+			report = time.Duration(effective.ReportIntervalSeconds) * time.Second
+			basic = time.Duration(effective.BasicInfoMinutes) * time.Minute
+		}
+	}
+	if report < time.Second {
+		report = time.Second
+	}
+	if basic < time.Minute {
+		basic = time.Minute
+	}
+	return report, basic
+}
 func StartProvisioning(ctx context.Context) (func(), error) {
 	if flags.ProvisioningManifest == "" {
 		return func() {}, nil
@@ -25,6 +54,9 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	protected := []string{m.StateDirectory, m.KeyDirectory, flags.IdentityDir}
+	if m.ApplyMonitoring {
+		protected = append(protected, m.FenceDirectory)
+	}
 	for i, path := range protected {
 		for _, other := range protected[i+1:] {
 			if pathOverlap(path, other) {
@@ -44,14 +76,42 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	var apply func()
+	if m.ApplyMonitoring {
+		caps := flags.ProvisioningCapabilities()
+		// Restore and recheck durable active state before monitoring starts. A
+		// candidate may be expired; base monitoring still runs with its watermark.
+		if applyErr := receiver.Activate(caps, caps, time.Now().UTC()); applyErr != nil {
+			if _, stateErr := receiver.Status(); stateErr != nil {
+				receiver.Close()
+				return nil, applyErr
+			}
+		}
+		source := &monitoringSource{receiver: receiver, report: time.Duration(flags.Interval * float64(time.Second)), basic: time.Duration(flags.InfoReportInterval) * time.Minute, base: v2.MonitoringConfig{ReportIntervalSeconds: int(flags.Interval), BasicInfoMinutes: flags.InfoReportInterval}}
+		if source.base.ReportIntervalSeconds < 1 {
+			source.base.ReportIntervalSeconds = 1
+		}
+		if source.base.BasicInfoMinutes < 1 {
+			source.base.BasicInfoMinutes = 1
+		}
+		activeMonitoring.Store(source)
+		apply = func() {
+			caps := flags.ProvisioningCapabilities()
+			if err := receiver.Activate(caps, caps, time.Now().UTC()); err != nil {
+				log.Print("secure monitoring configuration not activated")
+			}
+		}
+	}
 	task, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		receiver.RunSync(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.ProvisioningCapabilities(); return caps, caps }, nil, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) })
+
+		receiver.RunSync(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.ProvisioningCapabilities(); return caps, caps }, apply, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) })
+
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { cancel(); <-done; receiver.Close() }) }, nil
+	return func() { once.Do(func() { cancel(); <-done; activeMonitoring.Store(nil); receiver.Close() }) }, nil
 }
 func pathOverlap(a, b string) bool {
 	a, e := filepath.EvalSymlinks(a)

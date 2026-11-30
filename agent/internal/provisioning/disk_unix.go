@@ -15,6 +15,9 @@ func checkOwner(info os.FileInfo) error {
 	if !ok || (int(st.Uid) != os.Geteuid() && st.Uid != 0) {
 		return errors.New("configuration path has untrusted owner")
 	}
+	if info.Mode().IsRegular() && st.Nlink != 1 {
+		return errors.New("linked configuration file")
+	}
 	return nil
 }
 func lockStore(root *os.Root) (func(), error) {

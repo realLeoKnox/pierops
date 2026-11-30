@@ -92,3 +92,7 @@ docker run --rm --network none --read-only --cap-drop ALL \
 本机已验证工具命令、真实文件权限、只读 SQL 拒绝写入、确认门禁、特殊路径字符、pending 诊断不修复、向前恢复和旧数据库拒绝。另有隔离测试把受保护清单装载、Store、管理发布与真实 mTLS 拉取/ACK 串通，保留原身份/票据边界；配置数据库与既有 PKI fixture 隔离，测试不清理此前身份库记录。
 
 本机 Docker 引擎不可用，容器构建及非 root、无网络、只读 root、drop-all 能力的启动 smoke 交给本次远端 CI。该 smoke 不等同真实挂载数据卷或生产 Docker 验收；结果以对应 CI 为准。跨密钥升级、人工信任重建、历史导入、实际应用和自动调度仍未实现。
+
+### Agent 活动模式初始化（E9）
+
+Hub 的 pierops-config 不操作 Agent 文件。Agent 受保护清单可显式设置 apply_monitoring=true 与 fence_directory；使用 Agent config-init，同时初始化空候选状态和独立空水位目录。两个目录均预创建0700，公钥单独固定；必须确认已注册 UUID。正常启动不做任何初始化、导入或水位重置。旧候选状态不能静默升级；pending+旧文件不能自动消除。不要将 Agent 外部水位和候选目录放入同一常规快照恢复集合。独立水位不能检测 root 协调恢复全部状态。

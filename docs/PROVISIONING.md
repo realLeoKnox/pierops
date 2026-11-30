@@ -265,3 +265,19 @@ Hub 通过本地 `PIEROPS_PROVISIONING_MANIFEST` 显式启用；缺省保留默�
 Linux Agent 使用 `--provisioning-manifest`（或 AGENT_PROVISIONING_MANIFEST），清单固定独立配置公钥及完整 KeyID、私有候选目录和 2–300 秒同步周期。清单为固定字段顺序 JSON，可有格式空白，不接受未知/重复字段。候选目录只能由显式 `config-init --manifest ... --identity-dir ... --confirm-node ...` 在已有身份下初始化；正常启动只打开并核验，缺失/损坏不重置。mTLS 确认成功后启动一个串行任务，首次立即拉取，后续 ±20% 抖动，失败指数退避且最多五分钟；每次最多30秒，使用同一可自动换证的 mTLS Client。相同 revision 不重复落盘，ACK 失败不删除候选。退出取消任务、等待结束并释放候选锁。状态/公钥/身份和清单路径不得进入远程文件可访问范围；不支持此机制的平台拒绝该可选能力，不影响默认 Agent。
 
 E8 尚不应用参数或改变任何运维能力。正式进程测试入口为 TestFormalHubAgentProvisioning，构建真实 Hub/Agent（含 race），临时 PKI/主库/Fence/目录，Hub 实际 CLI、管理 HTTPS 转发和端到端机器 TLS。Linux CI 执行；macOS 仅执行模块检查并明确跳过该可选 Linux 功能进程用例。进程用例包括默认关闭、启用拒绝、候选自动拉取/ACK、40小时龄临时证书自动换证、重启/断线和冻结，不把测试证书当生产续期证据。后续 E9/E10 在同一入口验证活动应用及回报。
+
+## P10.5-E9 · 最小活动监控覆盖层
+
+Agent 清单末尾可追加 `apply_monitoring:true` 与独立绝对路径 `fence_directory`。两者必须同时配置；省略时仍为候选模式。必须预先创建独立 0700 空目录，运行既有显式 `config-init` 并确认既有 UUID；正常启动只打开，不初始化。E8 候选目录不能直接原地转换为活动模式，首版不提供历史导入或自动信任重建。
+
+活动模式只应用 `monitoring.report_interval_seconds`（1–3600秒）、`monitoring.basic_info_minutes`（1–1440分钟）。requested_capabilities 继续只作本地策略交集预演，绝不改变终端、文件、Docker、Fabric、执行身份、文件根或可信密钥。签名有效仅是必要条件。
+
+生命周期：验签/连续版本 → accepted.json 候选持久化 → 当前参数与策略复核 → active.json 持久化 → 运行时读取完整活动快照。候选 ACK 仍为 accepted_candidate_only。应用错误保留候选水位和原有效活动状态；已过期候选不能激活。活动状态独立保存确切签名信封及激活时间，重启验证节点/密钥/版本/签名，恢复后每次调度仍检查当前有效性与本地策略。
+
+本机基础参数来自本次启动的明确本地 flags/config，原文件不变；覆盖层过期或运行中本地可信状态失效时使用基础监控间隔，保留历史接受水位。Hub 不可达但活动配置仍有效时继续使用。基础 report 的小数秒值也保留，不从候选取回退值。两个参数在同一锁内作为完整快照读取；已有每个上报循环只有一个轮询 timer，不在配置切换时新增 goroutine/timer，不补发过往周期。
+
+Agent 外部 fence.json 绑定 UUID/配置 key ID、操作序列以及候选和活动文件的联合摘要。每次接受/应用先持久化 pending，原子写入目标文件，再持久化 committed；未完成不能返回成功。崩溃后仅允许联合摘要匹配 pending 的向前确认；pending 对应旧文件、旧快照、缺失/替换目录、缺失文件、外部水位回退或损坏均需受控恢复，不自动取消意图或降低水位。普通 Receiver 拒绝 guarded 标记，不能通过旧路径旁路。活跃时持续检查文件及目录绑定；失败关闭配置接收与 ACK，基础监控继续。
+
+候选目录与外部水位必须独立保留、从一般候选备份/恢复集合分离；初始化一半失败也不得删除文件重新开始。首版未提供人工信任重建命令，需要独立审查恢复流程。同 UID/root 协调恢复所有可信状态仍不可检测；目录分离不等于独立备份或远程不可变证明。
+
+Linux 正式进程验收入口继续为 TestFormalHubAgentProvisioning；新增实际 Hub 接收时间间隔、基础信息数据库更新时间、重启以及过期回退断言。macOS 模块测试不能替代这组 Linux 证据，实际验收结果见对应 DEVLOG/CI。

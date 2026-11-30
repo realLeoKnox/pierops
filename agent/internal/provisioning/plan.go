@@ -1,5 +1,5 @@
-// Package provisioning verifies, previews and explicitly persists P10.5
-// candidates. No runtime configuration applier uses this package.
+// Package provisioning verifies and persists P10.5 candidates. Explicit
+// protected active mode applies only monitoring; capability plans stay advisory.
 package provisioning
 
 import (

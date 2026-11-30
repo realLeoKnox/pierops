@@ -27,8 +27,8 @@ type CandidateStatus struct {
 func (r *Receiver) Status() (CandidateStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
-		return CandidateStatus{}, errors.New("configuration receiver closed")
+	if err := r.checkProtection(); err != nil {
+		return CandidateStatus{}, err
 	}
 	status := CandidateStatus{Mode: "no_candidate", Revision: r.state.Revision}
 	if r.state.Revision > 0 {
@@ -45,8 +45,8 @@ func (r *Receiver) Status() (CandidateStatus, error) {
 func (r *Receiver) AcceptSync(raw io.Reader, local, supported []string, now time.Time) (Preview, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
-		return Preview{}, errors.New("configuration receiver closed")
+	if err := r.checkProtection(); err != nil {
+		return Preview{}, err
 	}
 	if now.Unix() < r.state.AcceptedAt {
 		return Preview{}, errors.New("configuration clock rollback")

@@ -18,8 +18,14 @@ import (
 var flags = pkg_flags.GlobalConfig
 
 func DoUploadBasicInfoWorks() {
-	ticker := time.NewTicker(time.Duration(flags.InfoReportInterval) * time.Minute)
-	for range ticker.C {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var schedule monitoringSchedule
+	for now := range ticker.C {
+		_, period := monitoringPeriods()
+		if !schedule.due(now, period, false) {
+			continue
+		}
 		err := uploadBasicInfo()
 		if err != nil {
 			log.Println("Error uploading basic info:", err)

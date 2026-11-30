@@ -14,12 +14,14 @@ import (
 )
 
 type RuntimeManifest struct {
-	Version        int    `json:"version"`
-	KeyDirectory   string `json:"key_directory"`
-	PublicKeyFile  string `json:"public_key_file"`
-	ExpectedKeyID  string `json:"expected_key_id"`
-	StateDirectory string `json:"state_directory"`
-	PollSeconds    int    `json:"poll_seconds"`
+	Version         int    `json:"version"`
+	KeyDirectory    string `json:"key_directory"`
+	PublicKeyFile   string `json:"public_key_file"`
+	ExpectedKeyID   string `json:"expected_key_id"`
+	StateDirectory  string `json:"state_directory"`
+	PollSeconds     int    `json:"poll_seconds"`
+	ApplyMonitoring bool   `json:"apply_monitoring,omitempty"`
+	FenceDirectory  string `json:"fence_directory,omitempty"`
 }
 
 func LoadRuntimeManifest(path string) (RuntimeManifest, error) {
@@ -37,7 +39,7 @@ func LoadRuntimeManifest(path string) (RuntimeManifest, error) {
 	}
 	canonical, _ := json.Marshal(m)
 	var compact bytes.Buffer
-	if json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), canonical) || m.Version != 1 || !filepath.IsAbs(m.KeyDirectory) || !filepath.IsAbs(m.StateDirectory) || m.PollSeconds < 2 || m.PollSeconds > 300 {
+	if json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), canonical) || m.Version != 1 || !filepath.IsAbs(m.KeyDirectory) || !filepath.IsAbs(m.StateDirectory) || m.PollSeconds < 2 || m.PollSeconds > 300 || m.ApplyMonitoring != (m.FenceDirectory != "") || m.ApplyMonitoring && !filepath.IsAbs(m.FenceDirectory) {
 		return m, errors.New("invalid provisioning manifest")
 	}
 	return m, nil
@@ -47,12 +49,18 @@ func (m RuntimeManifest) Open(node string) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.ApplyMonitoring {
+		return OpenProtectedReceiver(m.StateDirectory, m.FenceDirectory, node, v, time.Now().UTC(), false)
+	}
 	return OpenReceiver(m.StateDirectory, node, v, time.Now().UTC())
 }
 func (m RuntimeManifest) Initialize(node string) (*Receiver, error) {
 	v, err := LoadVerifier(m.KeyDirectory, m.PublicKeyFile, m.ExpectedKeyID)
 	if err != nil {
 		return nil, err
+	}
+	if m.ApplyMonitoring {
+		return OpenProtectedReceiver(m.StateDirectory, m.FenceDirectory, node, v, time.Now().UTC(), true)
 	}
 	return InitializeReceiver(m.StateDirectory, node, v, time.Now().UTC())
 }

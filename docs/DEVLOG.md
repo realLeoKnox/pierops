@@ -1172,3 +1172,13 @@
 - 增加 ProvisioningCapabilities，仅从现有 Allows 函数投影九类明确能力；保留原 Capabilities 公告和严格协议拒绝逻辑，不通过放宽未知值校验绕过问题。默认无远程能力，DisableWebSsh 继续优先拒绝。
 - 本地 flags/server/provisioning race通过，新增默认/显式开启/全局禁用回归测试。首次新增测试文件遗漏 package 声明已修正，未改安全断言。前一轮全套 macOS 测试暴露既有 jsruntime 的 Darwin process 不支持/系统路径别名问题及一次 machine 临时目录清理竞争，另行记录，不计全套通过；相关 E9模块 race及 vet/fmt/protocol/ui通过。Linux E8仍以本次CI为准。
 - 对应提交：本次提交。
+
+### 096 — 2026-11-30 — P10.5-E9 最小活动监控覆盖与 Agent 独立水位（Codex）
+
+- 前置：E8 最终 31382f2，CI #62（46430200188）四项全部通过，正式 Hub/Agent 启动/自动同步/换证/重启/冻结用例实际执行。保留 #60/#61 失败及修复记录。
+- Agent：显式 apply_monitoring/fence_directory 成对启用，默认候选语义不变；活动模式只能显式初始化空候选和独立空外部目录，旧候选不自动导入。guarded 标记阻止普通 Receiver 旁路。候选/活动联合摘要、UUID/key绑定、pending→文件原子写→committed，崩溃仅向前恢复；启动及运行中检查缺失/替换目录、权限、链接和水位，错误不抹状态。宿主协调全状态回滚仍不检测。
+- 应用：active.json 与 accepted.json 分开，保留确切签名信封与激活时间；先耐久提交再在同一锁内提供完整监控快照。只应用上报秒数和基础信息分钟数，能力仍用本地 Allows 的明确九类投影预演；原本地文件不改、票据/Helper/RBAC边界不变。过期/运行时保护损坏回到启动时本地基础间隔（小数秒也保留），不降低接受水位；新候选失败保留原有效覆盖。每个原有上报循环只有一个 timer，无追赶补发或新增并发同步。
+- 测试：本地 flags/provisioning/server race通过；含旧候选/整份旧快照/删除/缺水位、普通路径旁路、过期、策略复核、失败保留候选及LKG、候选/活动/外部 pending和commit各rename故障向前恢复、重复不写及调度无突发。vet（含Windows）/fmt/protocol/ui检查通过。新增正式进程实际观测7秒本地→2秒签名→重启→4秒后继→过期7秒及1分钟基础信息刷新，macOS明确跳过，仅Linux CI计验收。
+- 本地全套限制：make test实际失败于既有jsruntime Darwin进程指标/路径别名及一次machine临时目录清理；make test-race一次在并行负载下原正式Agent能力等待超时，单独重跑完整machine生命周期race通过（13.125s）。未删测/放宽断言，不宣称macOS全套绿。提交后仍需本次Linux完整CI；正式周期断言若失败继续修复。
+- 文档：更新启用/状态/失败/备份语义；没有人工信任重建工具，不操作真实VPS/CA，不推进下一阶段。E10独立活动回报/展示与测量尚未完成。
+- 对应提交：本次提交。

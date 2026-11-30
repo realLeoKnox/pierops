@@ -51,8 +51,7 @@ func EstablishWebSocketConnection(onRestartRequired func()) {
 	// interval. Poll the connection frequently and gate reports separately.
 	dataTicker := time.NewTicker(time.Second)
 	defer dataTicker.Stop()
-	reportInterval := time.Duration(interval * float64(time.Second))
-	nextReportAt := time.Now()
+	var reportSchedule monitoringSchedule
 
 	heartbeatTicker := time.NewTicker(30 * time.Second)
 	defer heartbeatTicker.Stop()
@@ -97,10 +96,10 @@ func EstablishWebSocketConnection(onRestartRequired func()) {
 					go handleWebSocketMessages(conn, done, onRestartRequired)
 				}
 			}
-			if conn == nil || time.Now().Before(nextReportAt) {
+			period, _ := monitoringPeriods()
+			if conn == nil || !reportSchedule.due(time.Now(), period, true) {
 				continue
 			}
-			nextReportAt = time.Now().Add(reportInterval)
 
 			data := v2.BuildReportPayload(localReport())
 			err = conn.WriteMessage(websocket.TextMessage, data)
@@ -149,14 +148,19 @@ func runPostFallback(websocketEndpoint string, interval float64, onRestartRequir
 	defer cancel()
 	go runV2PullLoop(ctx, onRestartRequired)
 
-	reportTicker := time.NewTicker(time.Duration(interval * float64(time.Second)))
+	reportTicker := time.NewTicker(time.Second)
+	var schedule monitoringSchedule
 	defer reportTicker.Stop()
 	reconnectTicker := time.NewTicker(time.Duration(flags.ReconnectInterval) * time.Second)
 	defer reconnectTicker.Stop()
 
 	for {
 		select {
-		case <-reportTicker.C:
+		case now := <-reportTicker.C:
+			period, _ := monitoringPeriods()
+			if !schedule.due(now, period, false) {
+				continue
+			}
 			reportID := fmt.Sprintf("report-%d", time.Now().UnixNano())
 			ackIDs := snapshotV2AckEventIDs()
 			resp, err := postV2Request(v2.BuildReportRequest(reportID, localReport(), ackIDs))

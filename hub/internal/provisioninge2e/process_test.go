@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -57,7 +58,8 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	identity := filepath.Join(dir, "identity")
 	candidate := filepath.Join(dir, "candidate")
 	agentKeys := filepath.Join(dir, "agent-keys")
-	for _, p := range []string{keys, fence, data, candidate, agentKeys} {
+	agentFence := filepath.Join(dir, "agent-fence")
+	for _, p := range []string{keys, fence, data, candidate, agentKeys, agentFence} {
 		if err := os.MkdirAll(p, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -351,7 +353,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		r, _ := http.NewRequest(method, baseURL+path, bytes.NewReader(raw))
 		r.AddCookie(&http.Cookie{Name: "session_token", Value: "isolated-runtime-session"})
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Idempotency-Key", "runtime-publication-1")
+		r.Header.Set("Idempotency-Key", fmt.Sprintf("runtime-publication-%d", time.Now().UnixNano()))
 		resp, e := client.Do(r)
 		if e != nil {
 			t.Fatal(e)
@@ -485,18 +487,20 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	write(filepath.Join(agentKeys, "configuration-public.pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}))
 	agentManifest := filepath.Join(agentKeys, "provisioning.json")
 	raw, _ = json.Marshal(struct {
-		Version        int    `json:"version"`
-		KeyDirectory   string `json:"key_directory"`
-		PublicKeyFile  string `json:"public_key_file"`
-		ExpectedKeyID  string `json:"expected_key_id"`
-		StateDirectory string `json:"state_directory"`
-		PollSeconds    int    `json:"poll_seconds"`
-	}{1, agentKeys, "configuration-public.pem", deployment.ExpectedKeyID, candidate, 2})
+		Version         int    `json:"version"`
+		KeyDirectory    string `json:"key_directory"`
+		PublicKeyFile   string `json:"public_key_file"`
+		ExpectedKeyID   string `json:"expected_key_id"`
+		StateDirectory  string `json:"state_directory"`
+		PollSeconds     int    `json:"poll_seconds"`
+		ApplyMonitoring bool   `json:"apply_monitoring"`
+		FenceDirectory  string `json:"fence_directory"`
+	}{1, agentKeys, "configuration-public.pem", deployment.ExpectedKeyID, candidate, 2, true, agentFence})
 	write(agentManifest, raw)
 	runAgent("config-init", "--manifest", agentManifest, "--identity-dir", identity, "--confirm-node", enrolled.NodeUUID)
 	agentLog, _ := os.Create(filepath.Join(dir, "agent.log"))
 	defer agentLog.Close()
-	process := exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
+	process := exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--interval", "7", "--info-report-interval", "3", "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
 	process.Dir = dir
 	process.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
 	process.Stdout = agentLog
@@ -515,6 +519,43 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		configDB.Where("node_uuid = ?", enrolled.NodeUUID).First(&mode)
 		return mode.LastRenewedAt != nil
 	})
+	// These samples are real Hub receive times, returned by its existing
+	// recent-report API, not the overlay fields or synthetic timer callbacks.
+	samplePeriod := func(label string, seconds int) {
+		t.Helper()
+		since := time.Now().UTC()
+		wait(label, func() bool {
+			result := owner("GET", "/api/recent/"+enrolled.NodeUUID, nil)
+			var reports []v2.Report
+			raw := result["data"]
+			if len(raw) == 0 {
+				raw = result["result"]
+			}
+			if json.Unmarshal(raw, &reports) != nil {
+				return false
+			}
+			times := []time.Time{}
+			for _, r := range reports {
+				if r.UpdatedAt.After(since) {
+					times = append(times, r.UpdatedAt)
+				}
+			}
+			if len(times) < 4 {
+				return false
+			}
+			for i := 1; i < len(times); i++ {
+				gap := times[i].Sub(times[i-1])
+				if gap < time.Duration(seconds)*time.Second-400*time.Millisecond || gap > time.Duration(seconds+2)*time.Second {
+					t.Fatalf("%s actual receive gap %s, expected %ds", label, gap, seconds)
+				}
+			}
+			t.Logf("%s: %d actual reports, receive window=%s", label, len(times), times[len(times)-1].Sub(times[0]))
+			return true
+		})
+	}
+	samplePeriod("local base seven-second cadence", 7)
+	var initialBasic models.Client
+	db.Where("uuid = ?", enrolled.NodeUUID).First(&initialBasic)
 	proposal := v2.ConfigProposal{SchemaVersion: 1, NodeUUID: enrolled.NodeUUID, Revision: 1, IssuedAt: time.Now().Add(-time.Second).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(), Monitoring: v2.MonitoringConfig{ReportIntervalSeconds: 2, BasicInfoMinutes: 1}}
 	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
 	// Inspect the real dedicated route with the currently persisted (possibly
@@ -549,6 +590,32 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		configDB.Table("provisioning_config_receipts").Where("node_uuid = ?", enrolled.NodeUUID).First(&result)
 		return result.Revision == 1
 	})
+	wait("durable active overlay", func() bool {
+		raw, e := os.ReadFile(filepath.Join(candidate, "active.json"))
+		if e != nil {
+			return false
+		}
+		var a struct{ Revision uint64 }
+		return json.Unmarshal(raw, &a) == nil && a.Revision == 1
+	})
+	samplePeriod("signed two-second cadence", 2)
+	// Basic info is independently observed in the primary database. Base is
+	// three minutes; the signed one-minute overlay must refresh it earlier.
+	basicDeadline := time.Now().Add(75 * time.Second)
+	for time.Now().Before(basicDeadline) {
+		var c models.Client
+		db.Where("uuid = ?", enrolled.NodeUUID).First(&c)
+		if c.UpdatedAt.After(initialBasic.UpdatedAt.Add(40 * time.Second)) {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	var refreshed models.Client
+	db.Where("uuid = ?", enrolled.NodeUUID).First(&refreshed)
+	if !refreshed.UpdatedAt.After(initialBasic.UpdatedAt.Add(40*time.Second)) || refreshed.UpdatedAt.Sub(initialBasic.UpdatedAt) > 90*time.Second {
+		t.Fatal("actual one-minute basic-info overlay not observed")
+	}
+	t.Logf("actual basic-info refresh gap=%s", refreshed.UpdatedAt.Sub(initialBasic.UpdatedAt))
 	// Loss of Hub connectivity preserves the durable candidate. The same live
 	// Agent resumes its bounded polling after the real Hub process restarts.
 	candidateBefore, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
@@ -585,7 +652,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e := process.Wait(); e != nil {
 		t.Fatal("Agent did not shut down cleanly", e)
 	}
-	process = exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
+	process = exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--interval", "7", "--info-report-interval", "3", "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
 	process.Dir = dir
 	process.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
 	process.Stdout = agentLog
@@ -597,6 +664,35 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	candidateAfter, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
 	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
 		t.Fatal("same revision was rewritten on restart")
+	}
+	samplePeriod("restart restores active two-second cadence", 2)
+	// A subsequent live revision changes the real schedule, then expires.
+	proposal.BaseRevision = 1
+	proposal.Revision = 2
+	proposal.IssuedAt = time.Now().Add(-time.Second).Unix()
+	proposal.ExpiresAt = time.Now().Add(30 * time.Second).Unix()
+	proposal.Monitoring.ReportIntervalSeconds = 4
+	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
+	wait("second active revision", func() bool {
+		raw, e := os.ReadFile(filepath.Join(candidate, "active.json"))
+		if e != nil {
+			return false
+		}
+		var a struct{ Revision uint64 }
+		return json.Unmarshal(raw, &a) == nil && a.Revision == 2
+	})
+	samplePeriod("second signed four-second cadence", 4)
+	for time.Now().Unix() <= proposal.ExpiresAt+1 {
+		time.Sleep(time.Second)
+	}
+	samplePeriod("expiration restores seven-second local base", 7)
+	candidateBefore, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var retained struct{ Revision uint64 }
+	if json.Unmarshal(candidateBefore, &retained) != nil || retained.Revision != 2 {
+		t.Fatal("expiration erased acceptance watermark")
 	}
 	// Identity revocation/freeze remains authoritative for configuration routes.
 	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "freeze", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated process acceptance"})

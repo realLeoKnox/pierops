@@ -97,3 +97,5 @@ make agent-linux
 ### 2026-11-29 安全审计修复
 
 密码新写统一 Argon2id、旧密码正确登录后迁移；登录/RPC 增加有界配额，上传状态限制固定根，敏感操作补齐二次验证，浏览器写操作与诊断脱敏同步加固。升级/回滚及内存预算见 [运维说明](docs/OPERATIONS.md)，逐项状态与未关闭事项见 [审计响应](docs/audit/2026-11-29-security-audit-response.md)。Fabric 平台管理保持 owner 门禁，三节点 CI 保留；后续 P10.5 框架进度见上方说明，正式 VPS 验收仍未完成。
+
+P10.5 运行时进展：E8 可选正式接线已通过 CI #62。Hub/Agent 默认关闭 provisioning，显式清单启用；E9 活动模式仅覆盖两项监控间隔，另需预初始化 Agent 独立水位。详见 [配置安全边界](docs/PROVISIONING.md) 与 [部署工具](docs/CONFIG-TOOL.md)。候选 ACK 不能作为已应用证明，后续密钥轮换及生产部署验收未完成。
