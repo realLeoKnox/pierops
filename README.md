@@ -100,4 +100,4 @@ make agent-linux
 
 P10.5 运行时进展：E8 可选正式接线已通过 CI #62。Hub/Agent 默认关闭 provisioning，显式清单启用；E9 活动模式仅覆盖两项监控间隔，另需预初始化 Agent 独立水位。详见 [配置安全边界](docs/PROVISIONING.md) 与 [部署工具](docs/CONFIG-TOOL.md)。候选 ACK 不能作为已应用证明，后续密钥轮换及生产部署验收未完成。
 
-E9 已通过 [CI #63](https://github.com/realLeoKnox/pierops/actions/runs/46431318936)。E10 新增独立活动报告与 Identity Center 状态卡片，始终按节点自报展示；未知/陈旧/过期不能当成当前成功。合成性能数据见 [测量报告](docs/PROVISIONING-PERFORMANCE-2026-11-30.md)，50节点长历史建议先用60秒以上同步周期。E10最终 Linux 结果按本次提交核验，仍需独立审查与真实部署验收。
+E9 已通过 [CI #63](https://github.com/realLeoKnox/pierops/actions/runs/46431318936)。E10 新增独立活动报告与 Identity Center 状态卡片，始终按节点自报展示；未知/陈旧/过期不能当成当前成功。合成性能数据见 [测量报告](docs/PROVISIONING-PERFORMANCE-2026-11-30.md)，50节点长历史建议先用60秒以上同步周期。E10 d812562 已通过 [CI #65](https://github.com/realLeoKnox/pierops/actions/runs/46436663794)，正式程序执行249.13秒。见 [阶段交接](docs/HANDOFF-P10.5-E8-E10-2026-11-30.md)；目前停止推进，等待独立审查，真实部署验收仍未完成。

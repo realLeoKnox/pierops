@@ -1,6 +1,6 @@
 # P10.5-E10 隔离合成测量 · 2026-11-30
 
-本报告是本机合成数据，不能作为生产容量或真实 VPS 性能承诺。原始字段见 [测量记录](measurements/provisioning-2026-11-30.txt)。真实 Agent 的 CPU/RSS 由正式 Linux 进程测试另行记录在对应 CI 的 `AGENT_IDLE` 行，包含普通监控与 race 开销，不能全部归因于配置同步。
+本报告是单次本机合成数据（1×1仅有一个发布样本，各分位不代表统计置信区间），不能作为生产容量或真实 VPS 性能承诺。原始字段见 [测量记录](measurements/provisioning-2026-11-30.txt)。真实 Agent 的 CPU/RSS 由正式 Linux 进程测试另行记录在对应 CI 的 `AGENT_IDLE` 行，包含普通监控与 race 开销，不能全部归因于配置同步。
 
 环境：Apple M3、macOS 27.2、Go 1.26.11，无 race。临时 SQLite WAL/FULL、独立配置 signer 和外部 Fence；无网络/HTTP/mTLS 成本。每个节点每个版本依次执行发布、Current、候选 ACK、活动报告；全历史摘要、签名、事务审计与耐久写均保留。每场景随后执行五轮同 head Sync + 幂等 ACK + 相同活动报告，连续执行，不含计时器 sleep。实际 Agent 会缓存已成功 ACK、相同活动心跳至少间隔15秒，因此该五轮是保留所有 API 校验的合成工作量，不是实际部署周期模拟。
 
@@ -33,3 +33,7 @@ PIEROPS_PERF=1 GOWORK=off go test ./internal/provisioning \
 ```
 
 该测量入口是显式注册的 `TestProvisioningSyntheticProfile`，普通功能测试默认不运行昂贵的手动测量；本轮已实际运行全部四场景。首次多节点 fixture 因原有监控节点 token 唯一约束失败，已为临时节点分配明确合成、禁用用途标识后重新测量；失败结果未混入以上数据。
+
+## Linux正式Agent的空闲观测
+
+[d812562 / CI #65](https://github.com/realLeoKnox/pierops/actions/runs/46436663794) 的正式进程测试实际执行249.13秒，其中有效活动配置稳定期间：`AGENT_IDLE wall_seconds=10.003 total_agent_cpu_seconds=0.080 rss=55556 kB activity_audit_growth=0`。CPU由/proc进程计数及getconf CLK_TCK换算，RSS来自/proc状态；这是单个隔离Linux race Agent的总量，含正常监控、验签/同步和调度，未做可归因的A/B差分，不等同50节点或生产数据。
