@@ -123,3 +123,15 @@ func (c *Config) Capabilities() []string {
 func (c *Config) RemoteControlEnabled() bool {
 	return c.Allows("file.read") || c.Allows("file.write") || c.Allows("terminal.open") || c.Allows("command.exec") || c.Allows("docker.read") || c.Allows("docker.write") || c.Allows("network.read") || c.Allows("network.interface.write") || c.Allows("network.key.rotate")
 }
+
+// ProvisioningCapabilities projects local authorization into the configuration
+// contract. Legacy transport feature markers are not operation capabilities.
+func (c *Config) ProvisioningCapabilities() []string {
+	out := []string{}
+	for _, action := range []string{"command.exec", "terminal.open", "file.read", "file.write", "docker.read", "docker.write", "network.read", "network.interface.write", "network.key.rotate"} {
+		if c.Allows(action) {
+			out = append(out, action)
+		}
+	}
+	return out
+}

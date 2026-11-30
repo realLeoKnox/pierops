@@ -48,7 +48,7 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		receiver.RunSync(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.Capabilities(); return caps, caps }, nil, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) })
+		receiver.RunSync(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.ProvisioningCapabilities(); return caps, caps }, nil, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) })
 	}()
 	var once sync.Once
 	return func() { once.Do(func() { cancel(); <-done; receiver.Close() }) }, nil

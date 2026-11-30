@@ -1165,3 +1165,10 @@
 - 增加仅输出固定阶段名称的同步失败诊断，绝不输出凭证/响应正文；正式进程用例另用当前持久身份探测实际 mTLS 配置补版路由，只记录状态码，以区分路由/身份/候选处理故障。保留原断言，不扩大跳过范围。
 - 本地 Agent provisioning/server 测试通过；macOS 不能替代 Linux 正式进程验收，等待本次 CI 继续定位。E9 未提交工作暂存，先闭合 E8。
 - 对应提交：本次提交。
+
+### 095 — 2026-11-30 — E8 修复旧协议能力标记与配置契约错接（Codex）
+
+- Run #61（46428849469）真实探测证明同一正式 mTLS 配置补版路由可返回200，但 Agent 固定阶段诊断显示 configuration_sync 失败。源码确认 Config.Capabilities 包含 ping/message/event/startup_config/pierops_m2 等传输标记，而严格配置能力契约只接受九类明确运维能力；正式接线把两者混用，造成合法配置在本地策略预演时被拒绝。
+- 增加 ProvisioningCapabilities，仅从现有 Allows 函数投影九类明确能力；保留原 Capabilities 公告和严格协议拒绝逻辑，不通过放宽未知值校验绕过问题。默认无远程能力，DisableWebSsh 继续优先拒绝。
+- 本地 flags/server/provisioning race通过，新增默认/显式开启/全局禁用回归测试。首次新增测试文件遗漏 package 声明已修正，未改安全断言。前一轮全套 macOS 测试暴露既有 jsruntime 的 Darwin process 不支持/系统路径别名问题及一次 machine 临时目录清理竞争，另行记录，不计全套通过；相关 E9模块 race及 vet/fmt/protocol/ui通过。Linux E8仍以本次CI为准。
+- 对应提交：本次提交。
