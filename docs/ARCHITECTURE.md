@@ -111,3 +111,8 @@ Hub mTLS `/api/agent/config/sync` 接收规范 revision Header，在真实身份
 ## 2026-11-30 P10.5-E3 回执不等于应用
 
 Agent 显式 ReportCandidate → 受跟踪 mTLS ACK → WithIdentity → Store.Acknowledge，将候选摘要、发布审计引用、实际证书来源及回执审计/单调水位同事务保存。owner 读取区分发布 revision 与最近报告 revision。声明不能证明磁盘状态或实际应用，不增加能力，不作为票据/策略替代。运行时 bootstrap、自动应用和独立外部防回滚仍未接通。
+
+
+## 2026-11-30 P10.5-E5 密钥文件不自动成为信任
+
+Hub LoadSigner 与 Agent LoadVerifier 只读取独立预置的受限目录文件，校验标准 Ed25519 格式及带外预期完整配置 KeyID；Hub 还核对票据/CA/发布用途清单。配置正文或 Enrollment 无权提供初始信任。装载器不能证明清单完整、外部指纹可靠或全量本地状态未回滚；这些仍是 runtime 接线前关口。普通构造器、启动及应用路径未改变。

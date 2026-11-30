@@ -81,3 +81,8 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 - 主题切换与登出改 POST；手写工具在无 Origin 时发送 application/json 或 X-Requested-With: PierOps，敏感会话请求附 X-2FA-Code。浏览器跨站拒绝检查不因关闭可选 CORS 而关闭。
 - 升级 Agent 后诊断快照不再捕获密钥，Hub 对旧 Agent 返回也脱敏；旧 Agent 升级前仍可能发送原始配置至 Hub。运行配置和 mTLS 身份文件不应被放进截图/日志/问题反馈。
 - 默认插件关闭，启用插件相当于信任其具有 Hub 进程全部权限；owner SQL 管理能力仍存在并要求二次验证。此轮没有新增插件沙箱、TOTP 全局消费或 release 签名，不把这些事项描述为已完成。
+
+
+## 2026-11-30 配置密钥装载框架（未启用）
+
+新增装载库要求独立预置 owner-only 目录、标准 Ed25519 PKCS#8 私钥/PKIX 公钥、完整带外配置 KeyID；Hub 另需完整票据/CA/发布公钥清单用于拒绝复用。读取不会初始化密钥或目录。当前尚无支持该库的正式启动开关、信任分发或轮换流程，因此不要仅凭放置密钥文件就启用配置服务。全部本地验证使用临时测试键，未生成或改动正式 CA、VPS 配置。详见 PROVISIONING 的 E5 章节。

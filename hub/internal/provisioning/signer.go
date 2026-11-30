@@ -9,9 +9,10 @@ import (
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 )
 
-// Signer is an in-memory configuration signer, not a file key loader or
-// publisher. The caller supplies an independently provisioned configuration
-// key and the known CA/ticket/release keys to guard against accidental reuse.
+// Signer is an in-memory configuration signer, not a publisher. LoadSigner
+// separately validates explicitly selected file material and deployment pins.
+// The caller supplies an independent configuration key and the known
+// CA/ticket/release keys to guard against accidental reuse.
 type Signer struct{ key ed25519.PrivateKey }
 
 func NewSigner(key ed25519.PrivateKey, prohibitedKeys ...ed25519.PublicKey) (*Signer, error) {

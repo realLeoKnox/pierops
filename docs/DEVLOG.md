@@ -1107,3 +1107,13 @@
 - 实测：新增无依赖 Node 场景测试并接入 make ui-check/CI，4 个场景通过，覆盖主动只读、无/旧回执、错误清空、错节点/applied/不安全数字及异步串节点防护；JS 语法、Go platform/router race、fmt/protocol 和 diff 检查通过。真实 Chrome 隔离模拟服务渲染桌面与 390px 手机视口，页面宽度/滚动宽度均为 390，长摘要正常换行、证书表格内滚动；收紧外层网格为 minmax(0,1fr)，不改变管理流程。CLI window-size 在此机最小内宽为 500，改用 CDP 真正设置 390 后核验，不把裁切截图当移动验收。模拟服务及独立浏览器已停止，截图留临时目录，不提交模拟数据/产物。
 - 文档与限制：更新 PROVISIONING/ROADMAP/README。公开内容/可达历史提交前扫描，完整远端 CI 以本片提交为准。界面检查采用模拟响应，不能证明真实登录/线上配置或生产验收。可信密钥装载、独立外部水位、活动应用、自动调度及安装交付仍待后续；不启动 Executor。
 - 对应提交：本次提交。
+
+### 089 — 2026-11-30 — P10.5-E5 配置密钥显式安全装载（Codex）
+
+- 基线：`9ff9466`，工作树干净，fetch 后与远端一致。沿配置主线补装载模块，不接启动、不部署、不生成真实密钥或 CA。
+- 改动：Hub/Agent 新增逐字相同的 internal/configkey 标准库实现，受协议一致性目标与 race/fmt 约束；Hub LoadSigner、Agent LoadVerifier 显式读取已有文件并检查完整配置 KeyID，无新依赖。最终目录仅 owner 可访问，可信 owner/祖先权限、受限文件名、普通文件/单硬链接、NOFOLLOW/NONBLOCK 与打开前后 inode/权限复核，4096 字节及规范 PEM/DER 限额；非 Unix 安全失败。只允许 root 所有的系统 /tmp、/var 别名。
+- 决定：私钥仅 Ed25519 PKCS#8 0400/0600，公钥仅 Ed25519 PKIX 且不可执行或被组/其他写入。无自动生成/目录初始化/网络取钥；失败返回统一错误，不回显路径或原始解析内容。Hub 必须提供有效票据键及非空 CA 清单，所有已存在发布键也须由调用方收集，配置键与清单任何键复用都拒绝。公钥指纹必须从独立可信输入取得，不能自算后自动信任。
+- 限制：读取器不能证明预期指纹可信、用途清单完整，或全量部署状态未被 root/同权限主体回滚；发布键尚不存在时清单可为空。正式 bootstrap 仍须装配全部 Root/在线及历史 Issuer/票据/已存在发布信任键；当前没有生产接线、换钥或信任分发。内存快照不会因文件替换自动换钥；临时私钥切片清理只是尽力处理，不保证 Go 内存零残留。
+- 实测：Agent 全量测试通过；两端 configkey/provisioning race 和 Agent enrollment/mtlstransport/server race 通过；make vet（含 Windows Agent）/fmt/protocol/ui-check、diff 检查通过。新增实际装载后签名/验签、错 pin/票据短 ID、用途复用/缺失清单、公钥替换与快照稳定、只读无副作用、权限/owner/可写祖先/符号及硬链接/FIFO/路径穿越/格式歧义/错误算法/超限拒绝。测试材料均为临时生成，不读取正式配置。提交前执行公开内容与可达历史扫描，Linux 全量/漏洞/三节点以本次远端 CI 为准。
+- 文档：同步 PROVISIONING/ROADMAP/ARCHITECTURE/OPERATIONS/README，明确装载完成不等于生产信任与启用完成；下一片为独立外部回滚水位和崩溃一致性，仍不进入 Executor/P11/P12。
+- 对应提交：本次提交。
