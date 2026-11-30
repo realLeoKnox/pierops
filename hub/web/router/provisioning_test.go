@@ -1,0 +1,23 @@
+package router
+
+import "testing"
+
+func TestDefaultConfigurationRoutesRemainDisabled(t *testing.T) {
+	r := operationRouter(t)
+	for _, methodPath := range []struct{ method, path string }{
+		{"POST", "/api/admin/config/nodes/node-a/publish"},
+		{"GET", "/api/admin/config/nodes/node-a/current"},
+	} {
+		if response := roleRequest(r, "owner", methodPath.method, methodPath.path, map[string]any{}); response.Code != 503 {
+			t.Fatalf("default config service unexpectedly active: %d", response.Code)
+		}
+		if response := roleRequest(r, "operator", methodPath.method, methodPath.path, map[string]any{}); response.Code != 403 {
+			t.Fatalf("non-owner config access: %d", response.Code)
+		}
+	}
+	for _, route := range r.Routes() {
+		if route.Path == "/api/agent/config" {
+			t.Fatal("machine config route registered on management listener")
+		}
+	}
+}

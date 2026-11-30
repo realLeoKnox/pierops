@@ -1,6 +1,6 @@
 # P10.5 · 期望配置框架
 
-状态：2026-11-29 已完成 P10.5-A 草稿/能力预演、P10.5-B 内存签名/固定公钥验证，以及 P10.5-C 内部事务版本存储。存储需显式初始化，尚未接入 Hub 启动、HTTP/RPC、Agent 配置写入或后台自动应用。现有 mTLS/RBAC/票据/Local Policy/Net-helper 行为不变。
+状态：2026-11-29 已完成 P10.5-A 草稿/能力预演、P10.5-B 内存签名/固定公钥验证，P10.5-C 内部事务版本存储，以及 P10.5-D 的 Hub 管理发布/机器拉取适配器。适配器需显式注入，普通 Hub 启动不激活配置服务、密钥或迁移；Agent 配置拉取循环、落盘与自动应用尚未接通。现有 mTLS/RBAC/票据/Local Policy/Net-helper 行为不变。
 
 ## 模块边界
 
@@ -47,13 +47,13 @@ flowchart LR
 | P10.5-A（已实现） | 契约、Hub 草稿、Agent 能力预演 | 双端协议一致、目标/版本/时间/权限边界测试 |
 | P10.5-B（已实现纯函数层） | Hub 独立配置签名器、Agent 固定信任验证器 | 独立密钥/签名域、规范字节、篡改/错钥/跨节点拒绝；不能复用票据或 CA 私钥 |
 | P10.5-C（已实现内部存储） | Hub revision 存储、内部草稿发布与审计（管理员适配器待 D） | 数据库 CAS 与审计同事务；发布失败不可留下已可获取的孤立版本 |
-| P10.5-D | mTLS 配置拉取与状态确认适配器 | 身份来自真实 mTLS，节点只读取自身配置；管理发布沿用 RBAC/二次验证/同源约束 |
+| P10.5-D（Hub 适配器已实现，默认关闭） | mTLS 配置拉取与状态确认适配器 | 身份来自真实 mTLS，节点只读取自身配置；管理发布沿用 RBAC/二次验证/同源约束 |
 | P10.5-E | Agent 固定根状态存储、候选/活动指针、last-known-good | 持久防重放、原子落盘、重启恢复、本地策略复核；未知/越权意图不得扩大权限 |
 | P10.5-F | 管理预演界面、确认结果及公钥轮换 | 签名信任更新、回滚用新 revision 表达、断线及失败恢复验收 |
 
 未来层次为 `Hub Store → Config Signer → mTLS Adapter → Agent Verifier → State Store → Applier → Status Reporter`。只在对应步骤需要时新增模块与迁移，不先创建空表、返回伪成功的 API 或占位后台任务。配置公钥的初始可信固定及轮换必须独立设计，不能因 Enrollment 返回了某个公钥就自动信任它。
 
-下一个实际开发切片为 **P10.5-D 管理发布与机器拉取适配器**；正式密钥装载、初始可信固定和持久防重放需在运行时接入前完成。P10.4 实机尚未覆盖的生命周期测试仍保留在 [验收报告](ACCEPTANCE-2026-11-29.md)，不因框架推进而变为已完成。
+下一个实际开发切片为 **P10.5-E Agent 拉取与持久接受状态**；正式密钥装载、初始可信固定和独立回滚水位需在运行时激活前完成。P10.4 实机尚未覆盖的生命周期测试仍保留在 [验收报告](ACCEPTANCE-2026-11-29.md)，不因框架推进而变为已完成。
 
 ## P10.5-B · 配置签名与已验签预演
 
@@ -93,3 +93,25 @@ flowchart LR
 - 没有 Agent ACK、候选/活动指针、实际配置应用或撤销配置流；发布成功只代表 Hub 内部记录事务已提交，不代表节点收到、同意或应用。
 
 实测覆盖独立连接并发 CAS、相同请求并发幂等、重开数据库、审计/版本/head 写入及延迟外键 COMMIT 失败、取消/超时有效期、缺失节点、过期后新版本、签名/摘要/审计及 head 回退破坏。现有票据、RBAC、本地策略和 helper 边界不变。
+
+## P10.5-D · Hub 管理发布与 mTLS 拉取适配器
+
+新增 `hub/web/provisioning.Handler`，通过管理路由 `RegisterWithProvisioning` 与机器路由 `NewRouterWithProvisioning` 显式注入 Store/机器身份服务。普通 `Register` / `NewRouter` 仍传 nil：对应配置路径返回服务不可用，**没有默认密钥、自动迁移或环境变量启用入口**。本轮测试在临时 Hub 数据库与测试 CA 上注入服务，未部署服务器。
+
+| 路径 | 边界与返回 |
+| --- | --- |
+| POST /api/admin/config/nodes/:uuid/publish | owner 用户会话、现有敏感操作二次验证、JSON 同源规则；body 为 confirm_uuid 与 proposal，要求路径/确认值/草稿 UUID 完全一致；Idempotency-Key 必填（8–64 字节安全标识） |
+| GET /api/admin/config/nodes/:uuid/current | owner 用户会话；返回已发布记录及审计引用，拒绝 query 选择器 |
+| GET /api/agent/config | 只在独立机器 Router 注册；需要真实受跟踪 TLS 连接、登记证书和 mtls_only，目标 UUID 只从验证上下文读取；返回可直接验签的规范 SignedConfig 原字节，无 envelope 包装或尾随换行 |
+
+管理员接口沿用 Identity Center 的 owner/敏感校验，但本阶段显式要求用户会话，不支持 API Key 代替人类发布。Actor 来自服务器认证上下文；JSON 中 actor 等未知字段拒绝。建议 OTP 使用 `X-2FA-Code` Header，body 不接收 OTP 字段。Publish 内部的 request ID/revision 幂等规则继续有效；冲突 409，无配置 404，坏输入 400，授权拒绝 403；存储/签名状态不可用返回 503，错误不回显私密内容。
+
+管理发布/读取通过 `machine.Service.WithConfigurationNode` 复核当前登记证书、PKI 链/状态、独立撤销账本及机器模式/fence，持有现有 authorization/PKI 校验锁完成存储调用，不要求监控 WSS 在线。冻结或撤销不能由 owner 发布权限绕过。机器拉取还通过 `WithIdentity` 再校验请求关联的真实证书与同一机器服务，不以客户端 JSON、Header、principal 或伪造 TLS 字段建立身份。撤权提交后新操作拒绝；已进入有界读取的响应不承诺零毫秒收回。
+
+请求限额：每 Handler 最多 8 个进行中操作，来源桶最多 1024 个，来源 burst 20/每秒补 1、全局 burst 100/每秒补 20；饱和返回 429 或 503。发布正文 16 KiB，HTTP 外层 ingress 在身份/OTP 读取前设置读取期限，业务数据库调用最多 10 秒。拒绝重复字段（包括大小写别名）、未知字段、多份 JSON、过深嵌套、null 根对象、跨站写和超限输入。机器 GET 拒绝 query、Authorization、非空/流式正文；普通 Legacy 路由没有这个配置入口。响应均 no-store。
+
+实际验证覆盖：完整管理 Router 的 Cookie/owner/OTP/Origin 边界、请求重试只生成一次发布审计、规范响应经实际 TLS 连接拉取和验签、另一节点无配置、待确认身份、冻结后的拉取及发布拒绝、伪造 Header/TLS 字段无法制造身份、默认路由禁用、限流/并发与 JSON 边界。TLS 配置测试作为现有生命周期测试的新子用例，避免同一进程重新初始化已关闭的全局数据库；原 TLS/撤销/续期断言保留。
+
+### 尚未激活的部分
+
+本轮完成的是 Hub HTTP 适配层：Agent 尚无自动配置拉取/确认或持久接受状态，未新增“已应用”回报。正式配置签名密钥安全装载、公钥可信固定/轮换、独立回滚水位与 Agent 原子状态均须完成后再接 Hub bootstrap；不能只调用注入函数就宣称可生产启用。P10.5-E 先做 Agent 拉取、已验签候选与持久 revision，再决定最小监控参数应用。P10.4 未覆盖的实机验收继续保留。

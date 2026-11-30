@@ -11,7 +11,7 @@ import (
 // File streams have their own bounded transfer lifecycle and are excluded.
 func ProtectIngress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || (r.URL.Path != "/api/clients/v2/rpc" && r.URL.Path != "/api/rpc2" && r.URL.Path != "/api/login" && !strings.HasPrefix(r.URL.Path, "/api/agent/identity/")) {
+		if r.Method != "POST" || (r.URL.Path != "/api/clients/v2/rpc" && r.URL.Path != "/api/rpc2" && r.URL.Path != "/api/login" && !strings.HasPrefix(r.URL.Path, "/api/agent/identity/") && !strings.HasPrefix(r.URL.Path, "/api/admin/config/nodes/")) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -26,6 +26,9 @@ func ProtectIngress(next http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/agent/identity/") {
 			limit = 32 * 1024
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/admin/config/nodes/") {
+			limit = 16 * 1024
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		defer func() { _ = r.Body.Close(); _ = controller.SetReadDeadline(time.Time{}) }()

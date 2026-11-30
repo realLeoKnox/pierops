@@ -90,3 +90,9 @@ owner 登录后可访问 `/api/admin/access/ui`，使用账户授权管理页创
 敏感 RPC 列表由 `hub/web/rpc/jsonrpc/admin.sensitive.go` 集中声明，REST 桥、HTTP RPC、每条 WS 消息共用，既有敏感注册继续有效。验证码推荐 X-2FA-Code 请求头；保留旧 query/body 兼容，但不要在日志中记录验证码。没有实现全局 TOTP 时间步消费账本。Fabric 平台编排/ACL 管理保持 owner 限制，已有节点网络动作授权不等同委派全部编排入口。
 
 完整处理及未关闭事项见 [审计响应](audit/2026-11-29-security-audit-response.md)。
+
+## 2026-11-30 配置发布适配器
+
+显式注入的 `/api/admin/config/nodes/:uuid/publish` 使用现有 `hub.manage` owner 门、用户会话、同源 JSON 与敏感二次验证；不支持 API Key 替代人类发布，Actor 只能来自认证会话。读取 current 也限定 owner 用户会话。两者还独立检查目标登记证书、PKI/撤销及 mtls_only 模式。机器 `/api/agent/config` 只从真实受跟踪 mTLS 上下文确定目标，在读存储时再次校验身份。
+
+默认 Hub 启动不注入配置服务，接口保持不可用；没有新增可授予 operator/viewer 的 config 权限或 RPC 旁路。签名配置不是单次操作票据，也不能扩大 Agent 本地能力。正式密钥装载、信任固定、Agent 接受水位和自动应用另行实现，见 [PROVISIONING](PROVISIONING.md)。

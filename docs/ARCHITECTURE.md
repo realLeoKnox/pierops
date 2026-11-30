@@ -94,3 +94,5 @@ P10.5 后续按 Store/独立 Signer/mTLS Adapter/Verifier/Agent State Store/Appl
 2026-11-29 P10.5-B：双端新增独立配置签名契约，Hub 内存 Signer 与 Agent 固定公钥 Verifier 构成已验签预演。签名域与公钥标识独立，不自动加载票据/CA 密钥；结构规范字节和目标/revision/有效期均复核。尚无网络入口、数据库 CAS、持久接受状态或自动应用，签名成功仍不能替代下游本地约束。详见 [配置签名边界](PROVISIONING.md#p105-b--配置签名与已验签预演)。
 
 2026-11-29 P10.5-C：`hub/internal/provisioning.Store` 提供显式 SQLite 迁移、内部 Publish/Current；签名配置历史、revision CAS 与 `models.OperationAudit` 写在同一事务，提交失败不返回签名结果。读取验证签名/摘要、当前 head 与关联审计。Store 未接 Hub 启动或任何路由；授权、mTLS 模式、密钥装载及外部回滚水位仍是独立接入关口，不能因数据库事务成功而绕过它们。
+
+2026-11-30 P10.5-D：新增 `hub/web/provisioning` 的 owner 会话发布/读取与机器配置 GET；管理/机器 Router 通过明确注入构造器接 Store，默认路径传 nil 不激活。管理员目标经过 `WithConfigurationNode` 的登记证书、PKI 与模式 gate，拉取目标只能来自真实 mTLS `IdentityContext`，并在读存储时通过 WithIdentity 复核。未接 bootstrap 密钥装载、Agent 拉取循环或自动应用，不将接口适配测试当作线上交付。

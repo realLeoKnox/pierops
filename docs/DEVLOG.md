@@ -1058,3 +1058,13 @@
 - 测试夹具更正：新增双节点检查首次因沿用空 Token 触发现有 clients.token 唯一索引失败；给第二个虚拟节点独立测试占位值，保留原数据库约束后重新验证，不改生产 Token 规则。
 - 边界：Store 是未接启动/路由的内部持久层，不是已上线管理员发布 API；调用方认证、owner/二次验证/同源和 mTLS 节点绑定在 D 接入。整库自洽回滚无法由同库 head/历史发现，独立水位及 Agent 持久防重放仍待实现；单固定签名键历史验证尚不支持轮换。无 Agent ACK 或自动应用。文档同步 PROVISIONING/ROADMAP/ARCHITECTURE/README。
 - 对应提交：本次提交。下一切片为 P10.5-D 管理发布及机器拉取适配器；正式密钥/可信固定仍为接入前关口。
+
+### 084 — 2026-11-30 — P10.5-D Hub 配置发布与 mTLS 拉取适配器（Codex）
+
+- 基线：`187d1bd`，起始工作树干净，fetch 后无远端新增。遵循框架先行的路线，继续 Identity，不开始 Executor/P11/P12，不操作 VPS 或生成生产密钥。
+- 实现：新增 `hub/web/provisioning.Handler`；管理 owner 用户会话发布/读取复用 Identity Center JSON/同源/OTP，禁止客户端指定 Actor，目标需完整 UUID 确认。机器 GET 仅从实际 TLS IdentityContext 取节点，并通过 WithIdentity 复核；返回严格规范 SignedConfig 原字节。新增 WithConfigurationNode 在 authorization/PKI gate 内复核当前登记证书、撤销和 mtls_only，不依赖 WSS 在线。
+- 接入：RegisterWithProvisioning / NewRouterWithProvisioning 明确注入 Store；默认构造器传 nil 保持 503，不创建配置密钥/表或自动迁移。发布 body 16 KiB、嵌套及重复/未知键拒绝、来源/全局限流、8 并发、10 秒业务上下文；HTTP 外层 ingress 在身份/OTP 解析前限制读取。没有新增 RPC 旁路。
+- 测试：完整管理 Router 的非 owner、缺码/有效 OTP、跨站/媒体类型、正文歧义/超限、发布幂等审计；真实 TLS 目标节点拉取规范签名并验签、另一节点隔离、pending/冻结身份拒绝、默认接口禁用；伪造 Header/TLS 字段/principal 不制造机器身份；限流与并发边界。web/provisioning、web/machine、web/router、internal/machine、internal/provisioning race 通过；make vet/fmt/protocol 与 Linux 全量/漏洞/三节点最终结果在提交前后核验。
+- 环境处理：初次常规生命周期测试曾出现已有后台活动与 TempDir 清理竞争；后续完整 race 通过。新 TLS 集成独立初始化全局 dbcore 后会留下已关闭单例，改为现有生命周期测试的新子用例（在 Issuer 撤销用例之前），不删除或放宽原断言。限流单测改读取 Gin 当前 ResponseWriter 状态，避免把尚未 flush 的 Recorder 默认 200 当作结果；处理逻辑未放宽。
+- 文档：同步 PROVISIONING/ACCESS/README/ROADMAP/ARCHITECTURE，明确当前只完成 Hub 适配层；密钥安全装载、可信公钥固定、独立回滚水位、Agent 拉取/ACK/原子接受/自动应用仍未接通，不能宣称已生产启用。下一切片为 P10.5-E Agent 拉取与持久状态。
+- 对应提交：本次提交。

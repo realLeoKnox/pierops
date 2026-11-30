@@ -14,6 +14,7 @@ import (
 	fabric_relay "github.com/komari-monitor/komari/web/fabric"
 	"github.com/komari-monitor/komari/web/filemanager"
 	"github.com/komari-monitor/komari/web/platform"
+	provisionweb "github.com/komari-monitor/komari/web/provisioning"
 	"github.com/komari-monitor/komari/web/public"
 	jsonRpc "github.com/komari-monitor/komari/web/rpc/jsonrpc"
 	"github.com/komari-monitor/komari/web/security"
@@ -23,7 +24,11 @@ import (
 //
 // 设计：JSON 类接口统一经声明式路由桥 jsonRpc.Bind 绑定到对应 RPC2 方法，
 // 不再有 per-resource gin handler 层。仅二进制/流/重定向/特殊鉴权类接口保留为 REST handler。
-func Register(r *gin.Engine) {
+func Register(r *gin.Engine) { RegisterWithProvisioning(r, nil) }
+
+// RegisterWithProvisioning explicitly injects configuration adapters. Default
+// startup supplies nil, so no signing key, migration or publisher is activated.
+func RegisterWithProvisioning(r *gin.Engine, configuration *provisionweb.Handler) {
 	r.Any("/ping", func(c *gin.Context) {
 		c.String(200, "pong")
 	})
@@ -33,7 +38,7 @@ func Register(r *gin.Engine) {
 
 	registerPublicRoutes(r)
 	registerAgentRoutes(r)
-	registerAdminRoutes(r)
+	registerAdminRoutesWithProvisioning(r, configuration)
 
 	public.Static(r.Group("/"), func(handlers ...gin.HandlerFunc) {
 		r.NoRoute(handlers...)
@@ -98,8 +103,11 @@ func registerAgentRoutes(r *gin.Engine) {
 }
 
 // registerAdminRoutes 管理员路由。除二进制/流类外全部经 Bind 绑定到 admin: 命名空间方法。
-func registerAdminRoutes(r *gin.Engine) {
+func registerAdminRoutes(r *gin.Engine) { registerAdminRoutesWithProvisioning(r, nil) }
+func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provisionweb.Handler) {
 	g := r.Group("/api/admin", api.RequireRole(api.RoleAdmin), api.RequirePlatformAccess(), security.RequireAdminMutation())
+	g.POST("/config/nodes/:uuid/publish", configuration.AdminPublish)
+	g.GET("/config/nodes/:uuid/current", configuration.AdminCurrent)
 	g.GET("/access/ui", platform.AccessPage)
 	g.GET("/access/ui.js", platform.AccessScript)
 	g.GET("/access/signing-key", platform.SigningKeyInfo)

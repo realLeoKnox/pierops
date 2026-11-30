@@ -14,11 +14,18 @@ import (
 	"github.com/komari-monitor/komari/web/api/client"
 	"github.com/komari-monitor/komari/web/api/terminal"
 	"github.com/komari-monitor/komari/web/filemanager"
+	provisionweb "github.com/komari-monitor/komari/web/provisioning"
 )
 
 // NewRouter deliberately registers only machine transport endpoints. No
 // ordinary administration, plugin, enrollment, static frontend or RPC2 route.
 func NewRouter(service *identity.Service) *gin.Engine {
+	return NewRouterWithProvisioning(service, nil)
+}
+
+// NewRouterWithProvisioning requires explicit configuration dependencies. The
+// production runtime uses NewRouter, leaving configuration delivery disabled.
+func NewRouterWithProvisioning(service *identity.Service, configuration *provisionweb.Handler) *gin.Engine {
 	router := gin.New()
 	_ = router.SetTrustedProxies(nil)
 	router.Use(gin.Recovery())
@@ -80,6 +87,7 @@ func NewRouter(service *identity.Service) *gin.Engine {
 		}
 		c.JSON(200, gin.H{"status": "success", "data": result})
 	})
+	router.GET("/api/agent/config", configuration.MachineCurrent)
 	router.GET("/api/clients/v2/rpc", client.WebSocketV2RPC)
 	router.POST("/api/clients/v2/rpc", client.UploadV2RPC)
 	router.GET("/api/clients/transfer/:id", filemanager.AgentTransfer)
