@@ -87,7 +87,7 @@ func (s *Store) checkReceipt(tx *gorm.DB, row configReceipt) error {
 // Acknowledge is internal: node/serial/fingerprint must come from the current
 // verified machine context under WithIdentity. Expired published candidates can
 // still be reported; this records receipt, not permission to apply them now.
-func (s *Store) Acknowledge(ctx context.Context, node, serial, fingerprint string, ack v2.ConfigAck) (v2.ConfigReceipt, error) {
+func (s *Store) acknowledge(ctx context.Context, node, serial, fingerprint string, ack v2.ConfigAck) (v2.ConfigReceipt, error) {
 	if ack.Validate() != nil || !lowerHex(serial, 32) || !lowerHex(fingerprint, 64) {
 		return v2.ConfigReceipt{}, ErrInvalidPublish
 	}
@@ -97,6 +97,9 @@ func (s *Store) Acknowledge(ctx context.Context, node, serial, fingerprint strin
 		locked := tx.Model(&configHead{}).Where("node_uuid = ?", node).UpdateColumn("revision", gorm.Expr("revision"))
 		if locked.Error != nil {
 			return locked.Error
+		}
+		if err := s.admit(tx); err != nil {
+			return err
 		}
 		if locked.RowsAffected != 1 {
 			if err := checkHead(tx, configHead{NodeUUID: node}); err != nil {
@@ -197,9 +200,12 @@ type ReceiptState struct {
 	Receipt           *v2.ConfigReceipt `json:"receipt"`
 }
 
-func (s *Store) Receipt(ctx context.Context, node string) (ReceiptState, error) {
+func (s *Store) receipt(ctx context.Context, node string) (ReceiptState, error) {
 	var result ReceiptState
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.admit(tx); err != nil {
+			return err
+		}
 		var head configHead
 		if err := tx.Where("node_uuid = ?", node).First(&head).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

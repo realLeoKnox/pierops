@@ -66,9 +66,11 @@ type Publication struct {
 }
 
 type Store struct {
-	db     *gorm.DB
-	signer *Signer
-	clock  func() time.Time
+	db          *gorm.DB
+	signer      *Signer
+	clock       func() time.Time
+	fence       *storeFence
+	insideFence bool
 }
 
 // NewStore does not migrate or start anything. Only SQLite is supported. The
@@ -85,7 +87,10 @@ func NewStore(db *gorm.DB, signer *Signer, clock func() time.Time) (*Store, erro
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.db.WithContext(ctx).AutoMigrate(&configHead{}, &configRevision{}, &configReceipt{}, &models.OperationAudit{})
+	if err := s.admit(s.db.WithContext(ctx)); err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).AutoMigrate(&configHead{}, &configRevision{}, &configReceipt{}, &fenceMarker{}, &models.OperationAudit{})
 }
 
 func configDigest(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
@@ -143,7 +148,7 @@ func (s *Store) checkRow(tx *gorm.DB, row configRevision) (Publication, error) {
 // No signed result escapes a failed transaction. SQLite write acquisition plus
 // conditional head update and unique revision/request indexes protect CAS
 // across independent Store instances, without relying on a process mutex.
-func (s *Store) Publish(ctx context.Context, node, actor, requestID string, proposal v2.ConfigProposal) (Publication, error) {
+func (s *Store) publish(ctx context.Context, node, actor, requestID string, proposal v2.ConfigProposal) (Publication, error) {
 	if !publicationID.MatchString(actor) || !publicationID.MatchString(requestID) || len(requestID) < 8 || proposal.Revision > math.MaxInt64 {
 		return Publication{}, ErrInvalidPublish
 	}
@@ -162,6 +167,9 @@ func (s *Store) Publish(ctx context.Context, node, actor, requestID string, prop
 		// INSERT ... DO NOTHING obtains SQLite's writer lock before reading the
 		// head, avoiding deferred read-to-write promotion races.
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&configHead{NodeUUID: node}).Error; err != nil {
+			return err
+		}
+		if err := s.admit(tx); err != nil {
 			return err
 		}
 		var count int64
@@ -250,9 +258,12 @@ func (s *Store) Publish(ctx context.Context, node, actor, requestID string, prop
 // Current is an internal snapshot read, not a machine endpoint. Callers must
 // bind node to verified mTLS identity before exposing it. It never falls back
 // to an older revision when the latest is invalid or expired.
-func (s *Store) Current(ctx context.Context, node string) (Publication, error) {
+func (s *Store) current(ctx context.Context, node string) (Publication, error) {
 	var result Publication
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.admit(tx); err != nil {
+			return err
+		}
 		var head configHead
 		if err := tx.Where("node_uuid = ?", node).First(&head).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

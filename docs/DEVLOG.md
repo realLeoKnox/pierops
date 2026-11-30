@@ -1117,3 +1117,14 @@
 - 实测：Agent 全量测试通过；两端 configkey/provisioning race 和 Agent enrollment/mtlstransport/server race 通过；make vet（含 Windows Agent）/fmt/protocol/ui-check、diff 检查通过。新增实际装载后签名/验签、错 pin/票据短 ID、用途复用/缺失清单、公钥替换与快照稳定、只读无副作用、权限/owner/可写祖先/符号及硬链接/FIFO/路径穿越/格式歧义/错误算法/超限拒绝。测试材料均为临时生成，不读取正式配置。提交前执行公开内容与可达历史扫描，Linux 全量/漏洞/三节点以本次远端 CI 为准。
 - 文档：同步 PROVISIONING/ROADMAP/ARCHITECTURE/OPERATIONS/README，明确装载完成不等于生产信任与启用完成；下一片为独立外部回滚水位和崩溃一致性，仍不进入 Executor/P11/P12。
 - 对应提交：本次提交。
+
+### 090 — 2026-11-30 — P10.5-E6 Hub 独立外部水位与向前恢复（Codex）
+
+- 基线：`4037a52`，工作树干净，fetch 后无远端更新。重新阅读配置事务和 PKI 外部撤销账本；保留 PKI 原实现不动，为配置域建立独立协调器，不接启动或真实部署。
+- 改动：显式 InitializeFencedStore/OpenFencedStore，返回原 Store 供既有 Handler 注入。外部文件绑定 InstanceID/key/committed/pending，SQLite 新增 marker；摘要覆盖所有配置 head/版本/回执及 config.publish/config.ack 审计，以排序流式哈希避免仅验证 head 数字。沿用 Agent 受限目录原子写模式建立 Hub 专用 4 KiB 私有文件与生命周期 flock，Unix 安全检查，文件/目录 fsync。
+- 事务：配置业务沿原逻辑在外层 SQLite 事务的 savepoint 中执行；先持久化外部 pending，再推进 marker/COMMIT，最后外部确认才返回。错误返回零 Publication/Receipt。幂等不移水位。COMMIT 后匹配 pending 可重开向前确认；pending 配旧数据库即使可能是正常失败也不能自动清除，以免掩盖回滚。任意不确定提交使当前实例停止，不从缓存掩盖外部删除/回退。
+- 边界：原公开方法成为协调入口，旧 Store 的事务内增加 marker admission，写先取 SQLite 锁，激活后普通实例无法绕过读取/发布/补版/ACK/回执及 Migrate。初始化要求空配置历史/审计、独立空目录和已显式迁移；每个实际连接要求文件 SQLite WAL/FULL，拒绝附加库、内存库、目录重叠、缺失/错误 scope/key 文件。不自动迁移历史、降低水位、生成键或改变 PRAGMA。
+- 实测：配置水位测试及 provisioning/web provisioning/web machine/web router/PKI race 通过；make vet（含 Windows Agent）、fmt/protocol/ui-check、diff 通过。覆盖全库旧快照、保留最新 marker 的内容回退、发布与 ACK 幂等/重开、旧对象旁路拒绝、并发、外部删除/回退、身份/权限/路径/弱持久性、pending 后/COMMIT 后及两次 rename 后故障、延迟外键 COMMIT 失败不泄露成功和只向前恢复。未删除或放宽既有断言。首次编译把目录读取误写为 os.Root.ReadDir，已改为固定根内打开目录再 ReadDir，后续检查通过。
+- 限制：同权限主体/root 或把 DB 与水位协调恢复仍无法检测；路径分离不能代替独立备份。全历史扫描的成本随历史增长，未做规模/真实断电验收；只支持单个活动 owner，没有历史导入、人工信任重建或未知待提交意图恢复工具。未声明生产可用，Agent 外部状态保护与活动应用未增加。前置关口详见 PROVISIONING/OPERATIONS。
+- 文档：同步当前状态与架构/路线，下一片为初始化/恢复诊断与隔离部署接线验证（含 Docker 目录边界）；不启动 Executor/P11/P12。提交前扫描公开内容及可达历史，最终 Linux/漏洞/三节点以本次远端 CI 为准。
+- 对应提交：本次提交。

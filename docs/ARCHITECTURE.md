@@ -116,3 +116,8 @@ Agent 显式 ReportCandidate → 受跟踪 mTLS ACK → WithIdentity → Store.A
 ## 2026-11-30 P10.5-E5 密钥文件不自动成为信任
 
 Hub LoadSigner 与 Agent LoadVerifier 只读取独立预置的受限目录文件，校验标准 Ed25519 格式及带外预期完整配置 KeyID；Hub 还核对票据/CA/发布用途清单。配置正文或 Enrollment 无权提供初始信任。装载器不能证明清单完整、外部指纹可靠或全量本地状态未回滚；这些仍是 runtime 接线前关口。普通构造器、启动及应用路径未改变。
+
+
+## 2026-11-30 P10.5-E6 数据库不是唯一回滚边界
+
+受保护 Store 把配置 head/版本/回执和对应审计的全历史摘要，与独立目录 fence 文件及 SQLite marker 绑定。发布与 ACK 在外层 SQLite 事务内执行；外部先落 pending，数据库提交后外部再确认，最后返回。所有配置读取同样经过比对。崩溃后只在数据库匹配 pending 时向前确认；数据库旧状态不能自动清 pending。实际独立备份、防 root/同权限主体协调回滚和规模性能不由文件路径或 SHA-256 自动保证。原 PKI 外部撤销账本不受改动，配置框架仍未接 bootstrap。

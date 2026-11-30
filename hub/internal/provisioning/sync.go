@@ -11,12 +11,15 @@ import (
 
 // Sync is an authenticated adapter's snapshot read. Never trust a caller's
 // node selector. There is no partial success or unbounded history response.
-func (s *Store) Sync(ctx context.Context, node string, base uint64) (v2.ConfigSync, error) {
+func (s *Store) sync(ctx context.Context, node string, base uint64) (v2.ConfigSync, error) {
 	var result v2.ConfigSync
 	if base > math.MaxInt64 {
 		return result, v2.ErrConfigRevision
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.admit(tx); err != nil {
+			return err
+		}
 		var head configHead
 		if err := tx.Where("node_uuid = ?", node).First(&head).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
