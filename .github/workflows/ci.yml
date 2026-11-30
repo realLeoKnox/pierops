@@ -42,6 +42,8 @@ jobs:
         run: make fmt-check
       - name: Hub and Agent ticket code are identical
         run: make protocol-check
+      - name: Identity candidate view safety
+        run: make ui-check
       - name: Vet (Linux, plus Agent for Windows)
         run: make vet
       - name: Test

@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub pki-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check vuln check-public clean
+.PHONY: all frontend hub pki-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
 
 all: frontend hub pki-tool agent net-helper
 
@@ -69,6 +69,10 @@ protocol-check:
 	cmp hub/protocol/v2/config_sync_test.go agent/protocol/v2/config_sync_test.go
 	cmp hub/protocol/v2/config_ack.go agent/protocol/v2/config_ack.go
 	cmp hub/protocol/v2/config_ack_test.go agent/protocol/v2/config_ack_test.go
+
+ui-check:
+	node --check hub/web/platform/identity.js
+	node --test scripts/test-identity-candidate.mjs
 
 vuln: stub-frontend
 	cd hub && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...
