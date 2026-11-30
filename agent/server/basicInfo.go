@@ -18,12 +18,17 @@ import (
 var flags = pkg_flags.GlobalConfig
 
 func DoUploadBasicInfoWorks() {
-	ticker := time.NewTicker(time.Second)
+	dynamicMonitoring := activeMonitoring.Load() != nil
+	tickPeriod := time.Duration(flags.InfoReportInterval) * time.Minute
+	if dynamicMonitoring {
+		tickPeriod = time.Second
+	}
+	ticker := time.NewTicker(tickPeriod)
 	defer ticker.Stop()
 	var schedule monitoringSchedule
 	for now := range ticker.C {
 		_, period := monitoringPeriods()
-		if !schedule.due(now, period, false) {
+		if dynamicMonitoring && !schedule.due(now, period, false) {
 			continue
 		}
 		err := uploadBasicInfo()

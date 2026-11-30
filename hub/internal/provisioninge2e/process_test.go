@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -598,6 +599,121 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		var a struct{ Revision uint64 }
 		return json.Unmarshal(raw, &a) == nil && a.Revision == 1
 	})
+	activityAt := func(revision uint64, status string) provisioning.Activity {
+		t.Helper()
+		var observed provisioning.Activity
+		wait("authenticated active report "+status, func() bool {
+			result := owner("GET", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/active", nil)
+			var state struct {
+				PublishedRevision uint64                 `json:"published_revision"`
+				Activity          *provisioning.Activity `json:"activity"`
+				LastReportAt      int64                  `json:"last_report_at"`
+				Stale             bool                   `json:"report_may_be_stale"`
+			}
+			if json.Unmarshal(result["data"], &state) != nil || state.Activity == nil {
+				return false
+			}
+			a := state.Activity
+			if a.Report.AcceptedRevision != revision || a.Report.ActiveRevision != revision || a.Report.ApplyStatus != status || state.LastReportAt == 0 || state.Stale {
+				return false
+			}
+			if a.NodeUUID != enrolled.NodeUUID || a.AuditID == 0 || a.Fingerprint == "" {
+				t.Fatal("active transport attribution missing")
+			}
+			observed = *a
+			return true
+		})
+		return observed
+	}
+	firstActivity := activityAt(1, "active")
+	if firstActivity.Report.Effective.ReportSeconds != 2 || firstActivity.Report.Effective.BasicMinutes != 1 {
+		t.Fatal("wrong actual active report")
+	}
+	// Re-load the actual automatically rotated identity for independent route
+	// checks. All credentials remain temporary; no legacy fallback is accepted.
+	machineProbe := func(path string, body []byte, legacy bool) int {
+		t.Helper()
+		pointer, e := os.ReadFile(filepath.Join(identity, "active_generation"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		gen := filepath.Join(identity, "generations", strings.TrimSpace(string(pointer)))
+		pair, e := tls.LoadX509KeyPair(filepath.Join(gen, "chain.crt"), filepath.Join(gen, "node.key"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		probe := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}}}
+		defer probe.CloseIdleConnections()
+		method := "GET"
+		if body != nil {
+			method = "POST"
+		}
+		request, _ := http.NewRequest(method, "https://"+machineAddress+path, bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-PierOps-Config-Revision", "0")
+		if legacy {
+			request.Header.Set("Authorization", "Bearer synthetic-legacy-credential")
+		}
+		response, e := probe.Do(request)
+		if e != nil {
+			return 0
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if status := machineProbe("/api/agent/config/sync", nil, true); status != 400 {
+		t.Fatal("legacy credentials admitted to secure config route", status)
+	}
+	falseClaim := firstActivity.Report
+	falseClaim.Effective.ReportSeconds = 99
+	falseBody, _ := json.Marshal(falseClaim)
+	if status := machineProbe("/api/agent/config/active", falseBody, false); status != 409 {
+		t.Fatal("false signed monitoring claim accepted", status)
+	}
+	injected := append([]byte{}, falseBody[:len(falseBody)-1]...)
+	injected = append(injected, []byte(`,"node_uuid":"22222222-2222-4222-8222-222222222222"}`)...)
+	if status := machineProbe("/api/agent/config/active", injected, false); status != 400 {
+		t.Fatal("client-selected node accepted", status)
+	}
+	// Invalid owner parameters must leave both durable candidate and overlay.
+	candidateStable, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	activeStable, e := os.ReadFile(filepath.Join(candidate, "active.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	invalid := proposal
+	invalid.BaseRevision = 1
+	invalid.Revision = 2
+	invalid.Monitoring.ReportIntervalSeconds = 0
+	invalidBody, _ := json.Marshal(map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": invalid})
+	invalidReq, _ := http.NewRequest("POST", baseURL+"/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", bytes.NewReader(invalidBody))
+	invalidReq.AddCookie(&http.Cookie{Name: "session_token", Value: "isolated-runtime-session"})
+	invalidReq.Header.Set("Content-Type", "application/json")
+	invalidReq.Header.Set("Idempotency-Key", "invalid-runtime-publication")
+	invalidResponse, e := client.Do(invalidReq)
+	if e != nil {
+		t.Fatal(e)
+	}
+	invalidResponse.Body.Close()
+	if invalidResponse.StatusCode != 400 {
+		t.Fatal("invalid owner parameter accepted")
+	}
+	actualCandidate, _ := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	actualActive, _ := os.ReadFile(filepath.Join(candidate, "active.json"))
+	if !bytes.Equal(candidateStable, actualCandidate) || !bytes.Equal(activeStable, actualActive) {
+		t.Fatal("invalid configuration replaced last known good")
+	}
+	receiptResult := owner("GET", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/receipt", nil)
+	var candidateReceipt struct {
+		Receipt *v2.ConfigReceipt `json:"receipt"`
+	}
+	json.Unmarshal(receiptResult["data"], &candidateReceipt)
+	if candidateReceipt.Receipt == nil || candidateReceipt.Receipt.Mode != v2.ConfigCandidateAccepted {
+		t.Fatal("candidate ACK was redefined")
+	}
 	samplePeriod("signed two-second cadence", 2)
 	// Basic info is independently observed in the primary database. Base is
 	// three minutes; the signed one-minute overlay must refresh it earlier.
@@ -616,6 +732,54 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("actual one-minute basic-info overlay not observed")
 	}
 	t.Logf("actual basic-info refresh gap=%s", refreshed.UpdatedAt.Sub(initialBasic.UpdatedAt))
+	agentCPU := func() (uint64, string) {
+		raw, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", process.Process.Pid))
+		if e != nil {
+			t.Fatal(e)
+		}
+		tail := strings.Fields(string(raw)[strings.LastIndex(string(raw), ")")+1:])
+		if len(tail) < 13 {
+			t.Fatal("process counters unavailable")
+		}
+		user, e := strconv.ParseUint(tail[11], 10, 64)
+		if e != nil {
+			t.Fatal(e)
+		}
+		system, e := strconv.ParseUint(tail[12], 10, 64)
+		if e != nil {
+			t.Fatal(e)
+		}
+		status, e := os.ReadFile(fmt.Sprintf("/proc/%d/status", process.Process.Pid))
+		if e != nil {
+			t.Fatal(e)
+		}
+		rss := "unknown"
+		for _, line := range strings.Split(string(status), "\n") {
+			if strings.HasPrefix(line, "VmRSS:") {
+				rss = strings.TrimSpace(strings.TrimPrefix(line, "VmRSS:"))
+			}
+		}
+		return user + system, rss
+	}
+	var auditsBefore, auditsAfter int64
+	configDB.Model(&models.OperationAudit{}).Where("action = ?", "config.active").Count(&auditsBefore)
+	cpuBefore, _ := agentCPU()
+	idleStart := time.Now()
+	time.Sleep(10 * time.Second)
+	cpuAfter, rss := agentCPU()
+	configDB.Model(&models.OperationAudit{}).Where("action = ?", "config.active").Count(&auditsAfter)
+	if auditsAfter != auditsBefore {
+		t.Fatal("idle heartbeat grew activity audit history")
+	}
+	ticks, e := exec.CommandContext(ctx, "getconf", "CLK_TCK").Output()
+	if e != nil {
+		t.Fatal(e)
+	}
+	hz, e := strconv.ParseFloat(strings.TrimSpace(string(ticks)), 64)
+	if e != nil || hz <= 0 {
+		t.Fatal("clock tick conversion")
+	}
+	t.Logf("AGENT_IDLE wall_seconds=%.3f total_agent_cpu_seconds=%.3f rss=%s activity_audit_growth=0 (includes ordinary monitoring; isolated Linux race binary)", time.Since(idleStart).Seconds(), float64(cpuAfter-cpuBefore)/hz, rss)
 	// Loss of Hub connectivity preserves the durable candidate. The same live
 	// Agent resumes its bounded polling after the real Hub process restarts.
 	candidateBefore, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
@@ -647,6 +811,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		r.Body.Close()
 		return r.StatusCode == 200
 	})
+	activityAt(1, "active") // actual outage recovery reestablished a fresh report
 	// Restart the actual Agent to exercise OpenReceiver, never re-initialize it.
 	process.Process.Signal(syscall.SIGTERM)
 	if e := process.Wait(); e != nil {
@@ -681,9 +846,14 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		var a struct{ Revision uint64 }
 		return json.Unmarshal(raw, &a) == nil && a.Revision == 2
 	})
+	activityAt(2, "active")
 	samplePeriod("second signed four-second cadence", 4)
 	for time.Now().Unix() <= proposal.ExpiresAt+1 {
 		time.Sleep(time.Second)
+	}
+	expiredActivity := activityAt(2, "expired")
+	if expiredActivity.Report.Effective.ReportSeconds != 7 || expiredActivity.Report.Effective.BasicMinutes != 3 || expiredActivity.Report.FailureCode != "configuration_expired" {
+		t.Fatal("expiry report did not describe exact local base")
 	}
 	samplePeriod("expiration restores seven-second local base", 7)
 	candidateBefore, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
@@ -696,6 +866,12 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	}
 	// Identity revocation/freeze remains authoritative for configuration routes.
 	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "freeze", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated process acceptance"})
+	if status := machineProbe("/api/agent/config/sync", nil, false); status != 0 && status != 403 {
+		t.Fatal("frozen node admitted to config route", status)
+	}
+	if status := machineProbe("/api/agent/config/active", falseBody, false); status != 0 && status != 403 {
+		t.Fatal("frozen node admitted to active route", status)
+	}
 	// An authenticated current identity is blocked before it can read new config;
 	// the candidate stays present and no local authentication fallback is used.
 	time.Sleep(2 * time.Second)
@@ -703,5 +879,5 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
 		t.Fatal("freeze removed or rewrote candidate")
 	}
-	t.Log("formal Hub and Agent startup, automatic mTLS sync and persisted ACK executed")
+	t.Log("formal Hub/Agent: owner publication, automatic mTLS sync, durable candidate ACK, observed monitoring cadence, separate active audit/report, renewal, restart, outage and expiry executed")
 }

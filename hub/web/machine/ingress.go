@@ -11,7 +11,7 @@ import (
 // File streams have their own bounded transfer lifecycle and are excluded.
 func ProtectIngress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || (r.URL.Path != "/api/clients/v2/rpc" && r.URL.Path != "/api/rpc2" && r.URL.Path != "/api/login" && r.URL.Path != "/api/agent/config/ack" && !strings.HasPrefix(r.URL.Path, "/api/agent/identity/") && !strings.HasPrefix(r.URL.Path, "/api/admin/config/nodes/")) {
+		if r.Method != "POST" || (r.URL.Path != "/api/clients/v2/rpc" && r.URL.Path != "/api/rpc2" && r.URL.Path != "/api/login" && r.URL.Path != "/api/agent/config/ack" && r.URL.Path != "/api/agent/config/active" && !strings.HasPrefix(r.URL.Path, "/api/agent/identity/") && !strings.HasPrefix(r.URL.Path, "/api/admin/config/nodes/")) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -27,7 +27,7 @@ func ProtectIngress(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/agent/identity/") {
 			limit = 32 * 1024
 		}
-		if r.URL.Path == "/api/agent/config/ack" {
+		if r.URL.Path == "/api/agent/config/ack" || r.URL.Path == "/api/agent/config/active" {
 			limit = 4096
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/admin/config/nodes/") {

@@ -112,7 +112,7 @@ func fenceDigest(tx *gorm.DB) (string, error) {
 		func() error { return hashFenceRows[configRevision](tx.Order("node_uuid, revision"), h, "revisions") },
 		func() error { return hashFenceRows[configReceipt](tx.Order("node_uuid, revision"), h, "receipts") },
 		func() error {
-			return hashFenceRows[models.OperationAudit](tx.Where("action IN ?", []string{"config.publish", "config.ack"}).Order("id"), h, "audits")
+			return hashFenceRows[models.OperationAudit](tx.Where("action IN ?", []string{"config.publish", "config.ack", "config.active"}).Order("id"), h, "audits")
 		},
 	} {
 		if err := step(); err != nil {
@@ -277,7 +277,7 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 				}
 			}
 			var count int64
-			if tx.Model(&models.OperationAudit{}).Where("action IN ?", []string{"config.publish", "config.ack"}).Count(&count).Error != nil || count != 0 {
+			if tx.Model(&models.OperationAudit{}).Where("action IN ?", []string{"config.publish", "config.ack", "config.active"}).Count(&count).Error != nil || count != 0 {
 				return ErrFenceIntegrity
 			}
 			digest, err := fenceDigest(tx)

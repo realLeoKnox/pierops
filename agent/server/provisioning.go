@@ -102,12 +102,41 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 			}
 		}
 	}
+	var lastReport v2.ConfigActiveReport
+	var lastReportedAt time.Time
 	task, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 
-		receiver.RunSync(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.ProvisioningCapabilities(); return caps, caps }, apply, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) })
+		receiver.RunSyncReporting(task, currentHubTransport(), time.Duration(m.PollSeconds)*time.Second, func() ([]string, []string) { caps := flags.ProvisioningCapabilities(); return caps, caps }, apply, func(stage string) { log.Printf("secure provisioning %s unavailable; bounded retry", stage) }, func(ctx context.Context) error {
+			report := time.Duration(flags.Interval * float64(time.Second))
+			basic := time.Duration(flags.InfoReportInterval) * time.Minute
+			if source := activeMonitoring.Load(); source != nil {
+				report = source.report
+				basic = source.basic
+			}
+			if report < time.Second {
+				report = time.Second
+			}
+			if basic < time.Minute {
+				basic = time.Minute
+			}
+			caps := flags.ProvisioningCapabilities()
+			snapshot, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: report.Seconds(), BasicMinutes: int(basic / time.Minute)}, caps, caps, time.Now().UTC())
+			if err != nil {
+				return nil
+			}
+			if snapshot == lastReport && time.Since(lastReportedAt) < 15*time.Second {
+				return nil
+			}
+			if err := receiver.ReportActivity(ctx, currentHubTransport(), snapshot); err != nil {
+				return err
+			}
+			lastReport = snapshot
+			lastReportedAt = time.Now()
+			return nil
+		})
 
 	}()
 	var once sync.Once

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,8 @@ import (
 const MaxPublishBytes = 16 * 1024
 
 type Handler struct {
+	seenMu    sync.Mutex
+	seen      map[string]activitySeen
 	store     *store.Store
 	identity  *machine.Service
 	slots     chan struct{}

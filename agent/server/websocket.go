@@ -148,7 +148,12 @@ func runPostFallback(websocketEndpoint string, interval float64, onRestartRequir
 	defer cancel()
 	go runV2PullLoop(ctx, onRestartRequired)
 
-	reportTicker := time.NewTicker(time.Second)
+	dynamicMonitoring := activeMonitoring.Load() != nil
+	tickPeriod := time.Duration(interval * float64(time.Second))
+	if dynamicMonitoring {
+		tickPeriod = time.Second
+	}
+	reportTicker := time.NewTicker(tickPeriod)
 	var schedule monitoringSchedule
 	defer reportTicker.Stop()
 	reconnectTicker := time.NewTicker(time.Duration(flags.ReconnectInterval) * time.Second)
@@ -158,7 +163,7 @@ func runPostFallback(websocketEndpoint string, interval float64, onRestartRequir
 		select {
 		case now := <-reportTicker.C:
 			period, _ := monitoringPeriods()
-			if !schedule.due(now, period, false) {
+			if dynamicMonitoring && !schedule.due(now, period, false) {
 				continue
 			}
 			reportID := fmt.Sprintf("report-%d", time.Now().UnixNano())

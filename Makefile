@@ -39,7 +39,7 @@ stub-frontend:
 # Full suites. Tests that need public hosts and raw ICMP sockets are skipped
 # unless PIEROPS_NETWORK_TESTS=1; command execution tests skip under root.
 test: stub-frontend
-	cd hub && GOWORK=off go test ./...
+	cd hub && GOWORK=off go test -v ./...
 	cd agent && GOWORK=off go test ./...
 
 test-race: stub-frontend
@@ -71,6 +71,8 @@ protocol-check:
 	cmp hub/protocol/v2/config_signature_test.go agent/protocol/v2/config_signature_test.go
 	cmp hub/protocol/v2/config_sync.go agent/protocol/v2/config_sync.go
 	cmp hub/protocol/v2/config_sync_test.go agent/protocol/v2/config_sync_test.go
+	cmp hub/protocol/v2/config_active.go agent/protocol/v2/config_active.go
+	cmp hub/protocol/v2/config_active_test.go agent/protocol/v2/config_active_test.go
 	cmp hub/protocol/v2/config_ack.go agent/protocol/v2/config_ack.go
 	cmp hub/protocol/v2/config_ack_test.go agent/protocol/v2/config_ack_test.go
 	cmp hub/internal/configkey/file.go agent/internal/configkey/file.go

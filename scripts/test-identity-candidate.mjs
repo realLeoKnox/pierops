@@ -24,7 +24,7 @@ async function fixture() {
   const document = { getElementById: get, createElement: () => new Element(), querySelectorAll: () => get('nodes').children };
   const fetch = async (url, options) => {
     requests.push({ url, options });
-    if (url.endsWith('/receipt')) {
+    if (url.endsWith('/receipt')||url.endsWith('/active')) {
       const next = replies.shift(); assert.ok(next, 'unexpected receipt request');
       return typeof next === 'function' ? next() : next;
     }
@@ -87,4 +87,32 @@ test('late response for another node cannot overwrite the current panel', async 
   resolveOld(response(200, { published_revision: 3, receipt: receipt() })); await oldRequest;
   assert.equal(details(f), current); assert.match(f.get('candidateNotice').textContent, /尚未确认实际应用/);
   assert.equal(f.requests.find(r => r.url.endsWith('/receipt')).options.signal.aborted, true);
+});
+
+const activeData=()=>{
+ const now=Math.floor(Date.now()/1000);
+ return {published_revision:3,last_report_at:now,report_may_be_stale:false,active_configuration_valid:true,activity:{node_uuid:uuid,received_at:now,audit_id:12,serial_number:'ab'.repeat(16),certificate_fingerprint:'sha256:'+'cd'.repeat(32),active_expires_at:now+3600,accepted_expires_at:now+3600,report:{version:1,accepted_revision:3,active_revision:3,active_envelope_digest:'ab'.repeat(32),apply_status:'active',failure_code:'',effective_monitoring:{report_interval_seconds:2,basic_info_minutes:1}}}};
+};
+const activeDetails=f=>f.get('activeDetails').children.map(el=>el.textContent).join(' ');
+test('active report is separate, explicit and never independent proof',async()=>{
+ const f=await fixture();assert.equal(f.requests.filter(r=>r.url.endsWith('/active')).length,0);
+ f.replies.push(response(200,activeData()));await f.get('readActive').click();
+ assert.match(f.get('activeNotice').textContent,/不是独立运行证明/);assert.match(activeDetails(f),/Agent 报告活动版本 3/);
+ const call=f.requests.at(-1);assert.equal(call.options.credentials,'same-origin');assert.equal(call.options.cache,'no-store');assert.equal(call.options.method,undefined);
+ f.replies.push(response(503,null));await f.get('readActive').click();assert.equal(activeDetails(f),'');assert.match(f.get('activeNotice').textContent,/未取得/);
+});
+test('active UI distinguishes absent, candidate, expired, failed, stale and recovery',async()=>{
+ const f=await fixture();const show=async data=>{f.replies.push(response(200,data));await f.get('readActive').click();return f.get('activeNotice').textContent;};
+ let d=activeData();d.activity=null;d.last_report_at=0;d.report_may_be_stale=true;d.active_configuration_valid=false;assert.match(await show(d),/未收到活动报告/);
+ d=activeData();Object.assign(d.activity.report,{active_revision:0,active_envelope_digest:'',apply_status:'accepted_not_applied'});d.activity.active_expires_at=0;d.active_configuration_valid=false;assert.match(await show(d),/已接受但尚未应用/);
+ d=activeData();d.activity.active_expires_at=Math.floor(Date.now()/1000)-1;d.activity.report.apply_status='expired';d.activity.report.failure_code='configuration_expired';d.active_configuration_valid=false;assert.match(await show(d),/节点已报告回退/);
+ d=activeData();d.activity.report.apply_status='apply_failed';d.activity.report.failure_code='local_validation_failed';assert.match(await show(d),/应用失败/);
+ d=activeData();d.last_report_at=0;d.report_may_be_stale=true;assert.match(await show(d),/可能陈旧/);
+ d=activeData();d.activity.report.apply_status='recovery_required';d.activity.report.failure_code='local_state_unverifiable';assert.match(await show(d),/受控恢复/);
+});
+test('active UI rejects malformed or wrong-node reports and stale response races',async()=>{
+ const f=await fixture();for(const mutate of [d=>d.activity.node_uuid=other,d=>d.activity.report.active_revision=4,d=>d.activity.report.apply_status='applied',d=>d.activity.report.effective_monitoring.report_interval_seconds=0,d=>d.activity.report.failure_code='<img>',d=>d.activity.active_expires_at='invalid']){
+  const d=activeData();mutate(d);f.replies.push(response(200,d));await f.get('readActive').click();assert.match(f.get('activeNotice').textContent,/拒绝展示/);assert.equal(activeDetails(f),'');
+ }
+ let resolve;f.replies.push(()=>new Promise(r=>{resolve=r;}));const pending=f.get('readActive').click();await f.get('nodes').children[1].click();resolve(response(200,activeData()));await pending;assert.equal(activeDetails(f),'');
 });

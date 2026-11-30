@@ -1,0 +1,80 @@
+package v2
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+)
+
+// ConfigActiveReport is a machine-authenticated claim, never remote attestation.
+// Candidate ACK remains a separate unchanged protocol.
+type ConfigActiveReport struct {
+	Version          int                 `json:"version"`
+	AcceptedRevision uint64              `json:"accepted_revision"`
+	ActiveRevision   uint64              `json:"active_revision"`
+	ActiveDigest     string              `json:"active_envelope_digest"`
+	ApplyStatus      string              `json:"apply_status"`
+	Effective        EffectiveMonitoring `json:"effective_monitoring"`
+	FailureCode      string              `json:"failure_code"`
+}
+type EffectiveMonitoring struct {
+	ReportSeconds float64 `json:"report_interval_seconds"`
+	BasicMinutes  int     `json:"basic_info_minutes"`
+}
+
+func (r ConfigActiveReport) Validate() error {
+	if r.Version != 1 || r.AcceptedRevision == 0 || r.AcceptedRevision > math.MaxInt64 || r.ActiveRevision > r.AcceptedRevision || r.Effective.ReportSeconds < 1 || math.IsNaN(r.Effective.ReportSeconds) || math.IsInf(r.Effective.ReportSeconds, 0) || r.Effective.BasicMinutes < 1 {
+		return errors.New("invalid active configuration report")
+	}
+	if r.ActiveRevision == 0 {
+		if r.ActiveDigest != "" {
+			return errors.New("unexpected active digest")
+		}
+	} else {
+		if (ConfigAck{Version: 1, Mode: ConfigCandidateAccepted, Revision: r.ActiveRevision, Digest: r.ActiveDigest}).Validate() != nil {
+			return errors.New("invalid active digest")
+		}
+	}
+	switch r.ApplyStatus {
+	case "active":
+		if r.ActiveRevision == 0 || r.FailureCode != "" {
+			return errors.New("invalid active claim")
+		}
+	case "accepted_not_applied":
+		if r.ActiveRevision != 0 || r.FailureCode != "" {
+			return errors.New("invalid candidate-only claim")
+		}
+	case "expired":
+		if r.ActiveRevision == 0 || r.FailureCode != "configuration_expired" {
+			return errors.New("invalid expiration claim")
+		}
+	case "apply_failed":
+		if r.FailureCode != "local_validation_failed" {
+			return errors.New("invalid apply failure")
+		}
+	case "recovery_required":
+		if r.FailureCode != "local_state_unverifiable" {
+			return errors.New("invalid recovery claim")
+		}
+	default:
+		return errors.New("unknown active report status")
+	}
+	return nil
+}
+func DecodeConfigActiveReport(reader io.Reader) (ConfigActiveReport, error) {
+	var r ConfigActiveReport
+	b, e := io.ReadAll(io.LimitReader(reader, MaxConfigAckBytes+1))
+	if e != nil || len(b) > MaxConfigAckBytes {
+		return r, errors.New("active report limit")
+	}
+	if e = json.Unmarshal(b, &r); e != nil {
+		return r, e
+	}
+	canonical, e := json.Marshal(r)
+	if e != nil || !bytes.Equal(b, canonical) {
+		return r, errors.New("noncanonical active report")
+	}
+	return r, r.Validate()
+}

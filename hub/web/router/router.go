@@ -109,6 +109,7 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	g.POST("/config/nodes/:uuid/publish", configuration.AdminPublish)
 	g.GET("/config/nodes/:uuid/current", configuration.AdminCurrent)
 	g.GET("/config/nodes/:uuid/receipt", configuration.AdminReceipt)
+	g.GET("/config/nodes/:uuid/active", configuration.AdminActive)
 	g.GET("/access/ui", platform.AccessPage)
 	g.GET("/access/ui.js", platform.AccessScript)
 	g.GET("/access/signing-key", platform.SigningKeyInfo)

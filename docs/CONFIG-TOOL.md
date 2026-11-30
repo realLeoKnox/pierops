@@ -1,6 +1,6 @@
 # 配置初始化与离线诊断工具
 
-状态：2026-11-30，P10.5-E7。`pierops-config` 只管理配置域的独立水位，不启动 Hub/Agent，不监听端口，不生成密钥或 CA，不应用配置，也不重置信任。普通 Hub 启动和 compose.yaml 未增加配置服务开关。首次使用应针对独立验收环境，尚不能据此宣布配置服务生产可用。
+状态：2026-11-30，工具源自 P10.5-E7，正式可选接线见本文末及 PROVISIONING E8–E10。`pierops-config` 只管理配置域的独立水位，不启动 Hub/Agent，不监听端口，不生成密钥或 CA，不应用配置，也不重置信任。正式 Hub 可通过本地 PIEROPS_PROVISIONING_MANIFEST 显式启用已有受保护状态；compose.yaml 默认不启用。首次使用应针对独立验收环境，尚不能据此宣布配置服务生产可用。
 
 ## 构建与命令
 
@@ -96,3 +96,5 @@ docker run --rm --network none --read-only --cap-drop ALL \
 ### Agent 活动模式初始化（E9）
 
 Hub 的 pierops-config 不操作 Agent 文件。Agent 受保护清单可显式设置 apply_monitoring=true 与 fence_directory；使用 Agent config-init，同时初始化空候选状态和独立空水位目录。两个目录均预创建0700，公钥单独固定；必须确认已注册 UUID。正常启动不做任何初始化、导入或水位重置。旧候选状态不能静默升级；pending+旧文件不能自动消除。不要将 Agent 外部水位和候选目录放入同一常规快照恢复集合。独立水位不能检测 root 协调恢复全部状态。
+
+E10 没有增加新初始化/恢复命令或数据库迁移。活动状态变更使用 config.active 独立审计域并受已有外部摘要保护；出现此类事件后不能只回退到未识别该域的旧 Hub 二进制。工具不能把 ready/已有候选回执解释为当前已应用，活动/新鲜度应通过独立 owner 查询与实际行为验收判断。

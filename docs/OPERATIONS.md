@@ -104,3 +104,5 @@ docker run --rm -v pierops-restore-test:/data -v "$(pwd)/backups:/in:ro" alpine:
 Hub 通过本地 PIEROPS_PROVISIONING_MANIFEST 显式启用已初始化的受保护清单；未设置默认关闭，设置错误启动失败。正式接线要求 managed PKI、专用 mTLS、显式 ServerAuth 根，实际收集历史 CA/票据/ServerAuth 公钥核查配置用途隔离；不生成钥匙、创建 Fence 或导入历史。
 
 Linux Agent 使用 --provisioning-manifest（或 AGENT_PROVISIONING_MANIFEST）与已确认 mTLS。清单/固定公钥/状态分别私有，活动模式另需独立外部水位，全部不得落在远程文件根内。先显式 config-init，再正常启动。配置循环串行、带抖动、有界退避，复用自动续期客户端；关闭时取消并释放锁。过期活动监控覆盖回到本次启动的本地间隔，接受水位保留；本地可信状态损坏不得删文件重试。详见 PROVISIONING 与 CONFIG-TOOL。
+
+E10 增加 owner 只读活动状态面板；候选 ACK、活动自报和签名有效期分别显示。Hub 重启后心跳未知/超过10分钟按陈旧处理，需要 Agent 重新报告。状态变更持久审计、相同状态不反复写入；最近心跳不属于可恢复的可信持久状态。50节点/较长历史建议先配置60秒以上同步周期，具体成本见 PROVISIONING-PERFORMANCE-2026-11-30；合成测量不等同生产容量。P10.4旧实机到期记录仍需负责人核查，本轮不访问节点。

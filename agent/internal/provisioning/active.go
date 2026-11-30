@@ -261,9 +261,10 @@ func (r *Receiver) validateActive(now time.Time, live bool, local, supported []s
 
 // Activate persists only a verified monitoring overlay, never capabilities.
 // Durable active commit precedes runtime visibility. Restart revalidates it.
-func (r *Receiver) Activate(local, supported []string, now time.Time) error {
+func (r *Receiver) Activate(local, supported []string, now time.Time) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() { r.applyFailed = err != nil }()
 	if e := r.checkProtection(); e != nil {
 		return e
 	}

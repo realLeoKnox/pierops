@@ -68,8 +68,12 @@ func (m RuntimeManifest) Initialize(node string) (*Receiver, error) {
 // RunSync is a single serial task. No accepted config is deleted on ACK failure.
 // All authentication uses the same live rotating mTLS client as monitoring.
 func (r *Receiver) RunSync(ctx context.Context, client *mtlstransport.Client, period time.Duration, policy func() ([]string, []string), after func(), failure func(string)) {
+	r.RunSyncReporting(ctx, client, period, policy, after, failure, nil)
+}
+func (r *Receiver) RunSyncReporting(ctx context.Context, client *mtlstransport.Client, period time.Duration, policy func() ([]string, []string), after func(), failure func(string), report func(context.Context) error) {
 	delay := time.Duration(0)
 	backoff := period
+	var acknowledged uint64
 	for {
 		timer := time.NewTimer(delay)
 		select {
@@ -84,6 +88,7 @@ func (r *Receiver) RunSync(ctx context.Context, client *mtlstransport.Client, pe
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		stage := "identity_confirm"
 		err := client.Confirm(call)
+		confirmed := err == nil
 		if err == nil {
 			stage = "configuration_sync"
 			local, supported := policy()
@@ -94,9 +99,20 @@ func (r *Receiver) RunSync(ctx context.Context, client *mtlstransport.Client, pe
 		}
 		// Report a previously durable candidate even when no newer version exists.
 		status, statusErr := r.Status()
-		if statusErr == nil && status.Revision > 0 && err == nil {
-			stage = "candidate_report"
-			_, err = r.ReportCandidate(call, client)
+		if statusErr == nil && status.Revision > 0 && confirmed && status.Revision != acknowledged {
+			_, ackErr := r.ReportCandidate(call, client)
+			if ackErr != nil {
+				stage = "candidate_report"
+				err = ackErr
+			} else {
+				acknowledged = status.Revision
+			}
+		}
+		if confirmed && report != nil {
+			if reportErr := report(call); reportErr != nil && err == nil {
+				err = reportErr
+				stage = "activity_report"
+			}
 		}
 		cancel()
 		if ctx.Err() != nil {

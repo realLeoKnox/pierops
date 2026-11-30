@@ -100,11 +100,22 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	clientPool.AddCert(root)
 
 	var mode atomic.Int32
+	var ackCalls atomic.Int32
+	var failAckOnce atomic.Bool
 	configKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{51}, 32))
 	raw := receiverConfig(t, configKey, 0, now)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/agent/identity/confirm" {
+			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"node_uuid": receiverNode, "serial_number": metadata.SerialNumber, "auth_mode": "mtls_only"}})
+			return
+		}
 
 		if r.URL.Path == "/api/agent/config/ack" {
+			ackCalls.Add(1)
+			if failAckOnce.Swap(false) {
+				w.WriteHeader(503)
+				return
+			}
 			if r.Method != "POST" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Content-Type") != "application/json" {
 				t.Error("unexpected ACK transport")
 				w.WriteHeader(400)
@@ -258,6 +269,23 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	again, err := receiver.ReportCandidate(context.Background(), client)
 	if err != nil || again != first {
 		t.Fatal("report retry failed", again, err)
+	}
+	ackCalls.Store(0)
+	failAckOnce.Store(true)
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	pulls := 0
+	receiver.RunSync(ctx, client, 20*time.Millisecond, func() ([]string, []string) { return nil, []string{"file.write"} }, func() {
+		pulls++
+		if pulls == 4 {
+			stop()
+		}
+	}, nil)
+	if pulls != 4 || ackCalls.Load() != 2 {
+		t.Fatalf("candidate ACK retry/cache: pulls=%d acknowledgements=%d", pulls, ackCalls.Load())
+	}
+	if status, e := receiver.Status(); e != nil || status.Revision != 3 {
+		t.Fatal("sync cancellation lost candidate")
 	}
 	receiver.Close()
 	if _, err := receiver.ReportCandidate(context.Background(), client); err == nil {

@@ -263,3 +263,41 @@ func TestActiveExternalFenceWriteBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestActivitySnapshotSeparatesCandidateActiveAndExpiry(t *testing.T) {
+	dir, v, key, now := receiverFixture(t)
+	fence := t.TempDir()
+	os.Chmod(fence, 0700)
+	r, e := OpenProtectedReceiver(dir, fence, receiverNode, v, now, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	base := v2.EffectiveMonitoring{ReportSeconds: 7.5, BasicMinutes: 3}
+	if _, e = r.ActivitySnapshot(base, nil, nil, now); e == nil {
+		t.Fatal("invented candidate")
+	}
+	if _, e = r.Accept(bytes.NewReader(receiverConfig(t, key, 0, now)), nil, nil, now); e != nil {
+		t.Fatal(e)
+	}
+	a, e := r.ActivitySnapshot(base, nil, nil, now)
+	if e != nil || a.ApplyStatus != "accepted_not_applied" || a.Effective != base {
+		t.Fatal(a, e)
+	}
+	if e = r.Activate(nil, nil, now); e != nil {
+		t.Fatal(e)
+	}
+	a, e = r.ActivitySnapshot(base, nil, nil, now)
+	if e != nil || a.ApplyStatus != "active" || a.ActiveRevision != 1 || a.Effective.ReportSeconds != 3 || a.ActiveDigest == "" {
+		t.Fatal(a, e)
+	}
+	a, e = r.ActivitySnapshot(base, nil, nil, now.Add(61*time.Second))
+	if e != nil || a.ApplyStatus != "expired" || a.Effective != base || a.AcceptedRevision != 1 {
+		t.Fatal(a, e)
+	}
+	os.Remove(filepath.Join(fence, "fence.json"))
+	a, e = r.ActivitySnapshot(base, nil, nil, now.Add(62*time.Second))
+	if e != nil || a.ApplyStatus != "recovery_required" || a.FailureCode != "local_state_unverifiable" || a.Effective != base {
+		t.Fatal(a, e)
+	}
+}
