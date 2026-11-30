@@ -36,15 +36,17 @@ agent-linux:
 stub-frontend:
 	cd hub && GOWORK=off go run ./internal/stubfrontend
 
-# Full suites. Tests that need public hosts and raw ICMP sockets are skipped
+# Full suites. Disable result caching: process tests build the other module
+# through its CLI, so its sources are not normal Go test dependencies.
+# Tests that need public hosts and raw ICMP sockets are skipped
 # unless PIEROPS_NETWORK_TESTS=1; command execution tests skip under root.
 test: stub-frontend
-	cd hub && GOWORK=off go test -v ./...
-	cd agent && GOWORK=off go test ./...
+	cd hub && GOWORK=off go test -count=1 -v ./...
+	cd agent && GOWORK=off go test -count=1 ./...
 
 test-race: stub-frontend
-	cd hub && GOWORK=off go test -race ./utils ./web/public ./web/api/admin ./pkg/rpc ./web/security ./web/rpc/jsonrpc ./web/provisioning ./internal/provisioning ./cmd/pierops-config ./internal/configkey ./internal/password ./internal/requestlimit ./database/accounts ./web/api/public ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
-	cd agent && GOWORK=off go test -race ./cmd/flags ./internal/provisioning ./internal/configkey ./internal/delivery ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
+	cd hub && GOWORK=off go test -count=1 -race ./utils ./web/public ./web/api/admin ./pkg/rpc ./web/security ./web/rpc/jsonrpc ./web/provisioning ./internal/provisioning ./cmd/pierops-config ./internal/configkey ./internal/password ./internal/requestlimit ./database/accounts ./web/api/public ./internal/access ./internal/audit ./internal/pki ./internal/enrollment ./internal/machine ./internal/mtlstransport ./internal/server ./web/machine ./web/api/client ./web/connection ./web/docker ./web/filemanager ./database/clients ./database/tasks ./web/agent ./internal/fabric ./web/fabric ./web/enrollment ./web/platform ./protocol/v2 ./web/router
+	cd agent && GOWORK=off go test -count=1 -race ./cmd/flags ./internal/provisioning ./internal/configkey ./internal/delivery ./internal/localpolicy ./internal/wireguard ./internal/nethelper ./internal/enrollment ./internal/mtlstransport ./protocol/v2 ./server
 
 vet: stub-frontend
 	cd hub && GOWORK=off go vet ./...
