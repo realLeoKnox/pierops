@@ -57,6 +57,10 @@ func (r *Receiver) ActivitySnapshot(base v2.EffectiveMonitoring, local, supporte
 		report.ApplyStatus = "apply_failed"
 		report.FailureCode = "local_validation_failed"
 	}
+	if protection == nil && now.Unix() >= r.state.AcceptedAt && r.historyRecovery && report.ApplyStatus != "recovery_required" {
+		report.ApplyStatus = "recovery_required"
+		report.FailureCode = "history_recovery_required"
+	}
 	return report, report.Validate()
 }
 func (r *Receiver) ReportActivity(ctx context.Context, transport *mtlstransport.Client, report v2.ConfigActiveReport) error {

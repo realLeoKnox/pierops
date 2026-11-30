@@ -16,6 +16,8 @@ import (
 	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 )
 
+var ErrHistoryRecoveryRequired = errors.New("configuration history requires controlled recovery")
+
 // CandidateStatus reports local durable acceptance only, never application.
 // It is not an authenticated remote ACK or runtime capability statement.
 type CandidateStatus struct {
@@ -72,13 +74,18 @@ func (r *Receiver) AcceptSync(raw io.Reader, local, supported []string, now time
 	preview.SignatureVerified = true
 	preview.Mode = "accepted_candidate_only"
 	if batch.HeadRevision == r.state.Revision {
+		r.historyRecovery = false
 		return preview, nil
 	}
 	envelope, err := json.Marshal(batch.Configs[len(batch.Configs)-1])
 	if err != nil {
 		return Preview{}, err
 	}
-	return r.commitCandidate(envelope, preview, now)
+	result, err := r.commitCandidate(envelope, preview, now)
+	if err == nil {
+		r.historyRecovery = false
+	}
+	return result, err
 }
 
 // PullSync performs one bounded recovery request. The durable watermark is
@@ -103,6 +110,14 @@ func (r *Receiver) PullSync(ctx context.Context, transport *mtlstransport.Client
 		return Preview{}, errors.New("configuration sync failed")
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusConflict {
+		r.mu.Lock()
+		if !r.closed && r.state.Revision == status.Revision {
+			r.historyRecovery = true
+		}
+		r.mu.Unlock()
+		return Preview{}, ErrHistoryRecoveryRequired
+	}
 	if res.StatusCode != http.StatusOK {
 		return Preview{}, errors.New("configuration sync unavailable")
 	}

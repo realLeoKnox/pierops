@@ -93,6 +93,9 @@ func (r *Receiver) RunSyncReporting(ctx context.Context, client *mtlstransport.C
 			stage = "configuration_sync"
 			local, supported := policy()
 			_, err = r.PullSync(call, client, local, supported)
+			if errors.Is(err, ErrHistoryRecoveryRequired) {
+				stage = "configuration_recovery_required"
+			}
 		}
 		if err == nil && after != nil {
 			after()

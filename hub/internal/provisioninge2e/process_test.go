@@ -324,7 +324,12 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if err := hub.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { hub.Process.Signal(syscall.SIGTERM); hub.Wait() }()
+	defer func() {
+		if hub.Process != nil {
+			hub.Process.Signal(syscall.SIGTERM)
+			hub.Wait()
+		}
+	}()
 	client := &http.Client{Timeout: 3 * time.Second}
 	wait := func(message string, test func() bool) {
 		t.Helper()
@@ -509,7 +514,13 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { process.Process.Signal(syscall.SIGTERM); process.Wait() }()
+	defer func() {
+		if process.Process != nil {
+			process.Process.Signal(syscall.SIGCONT)
+			process.Process.Signal(syscall.SIGTERM)
+			process.Wait()
+		}
+	}()
 	wait("Agent confirmation", func() bool {
 		var count int64
 		db.Model(&models.Client{}).Where("uuid = ?", enrolled.NodeUUID).Count(&count)
@@ -602,7 +613,12 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	activityAt := func(revision uint64, status string) provisioning.Activity {
 		t.Helper()
 		var observed provisioning.Activity
+		var nextProbe time.Time
 		wait("authenticated active report "+status, func() bool {
+			if time.Now().Before(nextProbe) {
+				return false
+			}
+			nextProbe = time.Now().Add(3 * time.Second)
 			result := owner("GET", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/active", nil)
 			var state struct {
 				PublishedRevision uint64                 `json:"published_revision"`
@@ -863,6 +879,64 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	var retained struct{ Revision uint64 }
 	if json.Unmarshal(candidateBefore, &retained) != nil || retained.Revision != 2 {
 		t.Fatal("expiration erased acceptance watermark")
+	}
+	// More than the bounded sixteen successors requires controlled recovery.
+	// Pause only this isolated Agent, publish seventeen real signed revisions,
+	// then prove it reports the gap without resetting/advancing its watermark.
+	if e = process.Process.Signal(syscall.SIGSTOP); e != nil {
+		t.Fatal(e)
+	}
+	// Restart while paused to remove any pre-pause in-flight responses, and
+	// prove persisted activity is not silently restored as fresh heartbeat.
+	hub.Process.Signal(syscall.SIGTERM)
+	if e = hub.Wait(); e != nil {
+		t.Fatal(e)
+	}
+	hub = exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+	hub.Dir = dir
+	hub.Env = env
+	hub.Stdout = hubLog
+	hub.Stderr = hubLog
+	if e = hub.Start(); e != nil {
+		t.Fatal(e)
+	}
+	wait("Hub restart while Agent paused", func() bool {
+		response, e := client.Get(baseURL + "/ping")
+		if e != nil {
+			return false
+		}
+		response.Body.Close()
+		return response.StatusCode == 200
+	})
+	oldState := owner("GET", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/active", nil)
+	var staleState struct {
+		Activity *provisioning.Activity `json:"activity"`
+		Last     int64                  `json:"last_report_at"`
+		Stale    bool                   `json:"report_may_be_stale"`
+	}
+	if json.Unmarshal(oldState["data"], &staleState) != nil || staleState.Activity == nil || staleState.Last != 0 || !staleState.Stale {
+		t.Fatal("Hub restart invented fresh activity")
+	}
+	for revision := uint64(3); revision <= 19; revision++ {
+		successor := proposal
+		successor.BaseRevision = revision - 1
+		successor.Revision = revision
+		successor.IssuedAt = time.Now().Add(-time.Second).Unix()
+		successor.ExpiresAt = time.Now().Add(time.Hour).Unix()
+		successor.Monitoring.ReportIntervalSeconds = 4
+		owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": successor})
+		time.Sleep(350 * time.Millisecond)
+	}
+	if e = process.Process.Signal(syscall.SIGCONT); e != nil {
+		t.Fatal(e)
+	}
+	gap := activityAt(2, "recovery_required")
+	if gap.Report.FailureCode != "history_recovery_required" || gap.Report.Effective.ReportSeconds != 7 {
+		t.Fatal("bounded history gap was not explicit", gap.Report)
+	}
+	afterGap, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil || !bytes.Equal(afterGap, candidateBefore) {
+		t.Fatal("gap silently reset or skipped candidate watermark")
 	}
 	// Identity revocation/freeze remains authoritative for configuration routes.
 	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "freeze", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated process acceptance"})

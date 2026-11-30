@@ -156,6 +156,10 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 			return
 		}
 
+		if r.URL.Path == "/api/agent/config/sync" && mode.Load() == 7 {
+			w.WriteHeader(409)
+			return
+		}
 		if r.URL.Path == "/api/agent/config/sync" && mode.Load() == 0 {
 			base, err := strconv.ParseUint(r.Header.Get("X-PierOps-Config-Revision"), 10, 64)
 			if err != nil || base > 3 {
@@ -269,6 +273,22 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	again, err := receiver.ReportCandidate(context.Background(), client)
 	if err != nil || again != first {
 		t.Fatal("report retry failed", again, err)
+	}
+	mode.Store(7)
+	if _, err := receiver.PullSync(context.Background(), client, nil, nil); err != ErrHistoryRecoveryRequired {
+		t.Fatal("history gap not classified", err)
+	}
+	recovery, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, now)
+	if err != nil || recovery.ApplyStatus != "recovery_required" || recovery.FailureCode != "history_recovery_required" || recovery.AcceptedRevision != 3 {
+		t.Fatal("history recovery status", recovery, err)
+	}
+	mode.Store(0)
+	if _, err := receiver.PullSync(context.Background(), client, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, now)
+	if err != nil || recovered.ApplyStatus != "accepted_not_applied" {
+		t.Fatal("verified anchor did not clear transient history gap", recovered, err)
 	}
 	ackCalls.Store(0)
 	failAckOnce.Store(true)

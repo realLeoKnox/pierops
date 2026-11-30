@@ -19,15 +19,16 @@ import (
 // exposes a verified monitoring overlay; capabilities always stay advisory.
 // A dedicated private directory and an independently pinned key are mandatory.
 type Receiver struct {
-	mu          sync.Mutex
-	disk        *diskStore
-	verifier    *Verifier
-	node        string
-	state       acceptedState
-	closed      bool
-	fence       *agentFence
-	active      *activeState
-	applyFailed bool
+	mu              sync.Mutex
+	disk            *diskStore
+	verifier        *Verifier
+	node            string
+	state           acceptedState
+	closed          bool
+	fence           *agentFence
+	active          *activeState
+	applyFailed     bool
+	historyRecovery bool
 }
 
 type acceptedState struct {

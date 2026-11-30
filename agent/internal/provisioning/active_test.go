@@ -291,6 +291,19 @@ func TestActivitySnapshotSeparatesCandidateActiveAndExpiry(t *testing.T) {
 	if e != nil || a.ApplyStatus != "active" || a.ActiveRevision != 1 || a.Effective.ReportSeconds != 3 || a.ActiveDigest == "" {
 		t.Fatal(a, e)
 	}
+	r.mu.Lock()
+	r.historyRecovery = true
+	r.mu.Unlock()
+	history, e := r.ActivitySnapshot(base, nil, nil, now)
+	if e != nil || history.ApplyStatus != "recovery_required" || history.FailureCode != "history_recovery_required" || history.Effective.ReportSeconds != 3 {
+		t.Fatal("valid LKG lost during history gap", history, e)
+	}
+	if effective, status := r.Effective(v2.MonitoringConfig{ReportIntervalSeconds: 7, BasicInfoMinutes: 3}, nil, nil, now); status != "active" || effective.ReportIntervalSeconds != 3 {
+		t.Fatal("history gap incorrectly invalidated valid LKG")
+	}
+	r.mu.Lock()
+	r.historyRecovery = false
+	r.mu.Unlock()
 	a, e = r.ActivitySnapshot(base, nil, nil, now.Add(61*time.Second))
 	if e != nil || a.ApplyStatus != "expired" || a.Effective != base || a.AcceptedRevision != 1 {
 		t.Fatal(a, e)

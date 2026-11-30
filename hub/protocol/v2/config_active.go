@@ -55,7 +55,7 @@ func (r ConfigActiveReport) Validate() error {
 			return errors.New("invalid apply failure")
 		}
 	case "recovery_required":
-		if r.FailureCode != "local_state_unverifiable" {
+		if r.FailureCode != "local_state_unverifiable" && r.FailureCode != "history_recovery_required" {
 			return errors.New("invalid recovery claim")
 		}
 	default:

@@ -109,6 +109,7 @@ test('active UI distinguishes absent, candidate, expired, failed, stale and reco
  d=activeData();d.activity.report.apply_status='apply_failed';d.activity.report.failure_code='local_validation_failed';assert.match(await show(d),/应用失败/);
  d=activeData();d.last_report_at=0;d.report_may_be_stale=true;assert.match(await show(d),/可能陈旧/);
  d=activeData();d.activity.report.apply_status='recovery_required';d.activity.report.failure_code='local_state_unverifiable';assert.match(await show(d),/受控恢复/);
+ d=activeData();d.activity.report.apply_status='recovery_required';d.activity.report.failure_code='history_recovery_required';d.activity.active_expires_at=Math.floor(Date.now()/1000)-1;const gapNotice=await show(d);assert.match(gapNotice,/已过期/);assert.match(gapNotice,/受控恢复/);
 });
 test('active UI rejects malformed or wrong-node reports and stale response races',async()=>{
  const f=await fixture();for(const mutate of [d=>d.activity.node_uuid=other,d=>d.activity.report.active_revision=4,d=>d.activity.report.apply_status='applied',d=>d.activity.report.effective_monitoring.report_interval_seconds=0,d=>d.activity.report.failure_code='<img>',d=>d.activity.active_expires_at='invalid']){

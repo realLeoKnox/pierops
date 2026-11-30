@@ -28,4 +28,13 @@ func TestConfigActiveReportStrictIndependentContract(t *testing.T) {
 	if (ConfigAck{Version: 1, Mode: ConfigCandidateAccepted, Revision: 2, Digest: report.ActiveDigest}).Validate() != nil {
 		t.Fatal("candidate ACK changed")
 	}
+	for _, code := range []string{"local_state_unverifiable", "history_recovery_required"} {
+		r := report
+		r.ApplyStatus = "recovery_required"
+		r.FailureCode = code
+		if r.Validate() != nil {
+			t.Fatal("known recovery code rejected", code)
+		}
+	}
+
 }
