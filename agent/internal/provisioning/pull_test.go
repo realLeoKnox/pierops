@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,9 +102,31 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	configKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{51}, 32))
 	raw := receiverConfig(t, configKey, 0, now)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/agent/config" || r.URL.RawQuery != "" || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.ContentLength != 0 || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+		if (r.URL.Path != "/api/agent/config" && r.URL.Path != "/api/agent/config/sync") || r.URL.RawQuery != "" || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.ContentLength != 0 || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 			t.Error("unexpected pull identity/request")
 			w.WriteHeader(400)
+			return
+		}
+
+		if r.URL.Path == "/api/agent/config/sync" && mode.Load() == 0 {
+			base, err := strconv.ParseUint(r.Header.Get("X-PierOps-Config-Revision"), 10, 64)
+			if err != nil || base > 3 {
+				t.Error("wrong sync header")
+				w.WriteHeader(400)
+				return
+			}
+			batch := v2.ConfigSync{Version: 1, NodeUUID: receiverNode, BaseRevision: base, HeadRevision: 3, Configs: []v2.SignedConfig{}}
+			first := base
+			if first == 0 {
+				first = 1
+			}
+			for revision := first; revision <= 3; revision++ {
+				b := receiverConfig(t, configKey, revision-1, now)
+				e, _ := v2.DecodeSignedConfig(bytes.NewReader(b))
+				batch.Configs = append(batch.Configs, e)
+			}
+			encoded, _ := json.Marshal(batch)
+			w.Write(encoded)
 			return
 		}
 		switch mode.Load() {
@@ -147,6 +170,10 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 		if _, err := receiver.Pull(context.Background(), client, nil, nil); err == nil {
 			t.Fatalf("mode %d accepted", m)
 		}
+		if _, err := receiver.PullSync(context.Background(), client, nil, nil); err == nil {
+			t.Fatalf("sync mode %d accepted", m)
+		}
+
 	}
 	if _, err := receiver.Pull(context.Background(), nil, nil, nil); err == nil {
 		t.Fatal("missing transport accepted")
@@ -164,6 +191,17 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	if _, err := receiver.Pull(context.Background(), client, nil, nil); err == nil {
 		t.Fatal("network replay accepted")
 	}
+	for i := 0; i < 2; i++ {
+		p, err := receiver.PullSync(context.Background(), client, nil, []string{"file.write"})
+		if err != nil || p.Revision != 3 || p.ApplySupported {
+			t.Fatal("real mTLS sync recovery/retry failed", p, err)
+		}
+	}
+	status, err := receiver.Status()
+	if err != nil || status.Revision != 3 || status.Digest == "" {
+		t.Fatal("durable sync status", status, err)
+	}
+
 }
 
 func persistTransportFixture(t *testing.T, dir string, meta *enrollment.PersistedIdentity, pair tls.Certificate, roots []byte) {

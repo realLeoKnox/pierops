@@ -88,6 +88,7 @@ func NewRouterWithProvisioning(service *identity.Service, configuration *provisi
 		c.JSON(200, gin.H{"status": "success", "data": result})
 	})
 	router.GET("/api/agent/config", configuration.MachineCurrent)
+	router.GET("/api/agent/config/sync", configuration.MachineSync)
 	router.GET("/api/clients/v2/rpc", client.WebSocketV2RPC)
 	router.POST("/api/clients/v2/rpc", client.UploadV2RPC)
 	router.GET("/api/clients/transfer/:id", filemanager.AgentTransfer)

@@ -101,3 +101,8 @@ P10.5 后续按 Store/独立 Signer/mTLS Adapter/Verifier/Agent State Store/Appl
 ## 2026-11-30 P10.5-E 候选接受边界
 
 Agent `internal/provisioning.Receiver` 显式调用现有具体 mTLS Client 拉取固定配置路径；持久 revision 与签名 envelope 通过独立受限目录下单文件原子替换提交。重启复核签名/节点/钥绑定，不因过期丢水位，Current 按当前本地策略重新计算交集。候选接受不等于应用，不改运行时能力、票据或 Helper；默认启动没有 Receiver。严格连续版本下的离线补版、活动/ACK、独立回滚防护和信任装载仍待后续。
+
+
+## 2026-11-30 P10.5-E2 补版边界
+
+Hub mTLS `/api/agent/config/sync` 接收规范 revision Header，在真实身份/模式/撤销 gate 下读取最多 16 个后继及本地 anchor 对应版。Agent 逐份验签、核对连续性与已保存 anchor，历史过期版本只作证据；仅将当前有效末版按原存储流程提交。Status 只反映候选接受水位/摘要；无运行时应用或远端 ACK。全批失败不部分前移，超过范围直接拒绝；独立防回滚与跨密钥历史仍未实现。

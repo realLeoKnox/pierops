@@ -161,6 +161,11 @@ func (r *Receiver) Accept(raw io.Reader, local, supported []string, now time.Tim
 	if err != nil {
 		return Preview{}, err
 	}
+	return r.commitCandidate(b, preview, now)
+}
+
+// commitCandidate requires r.mu held; no caller observes success before fsync.
+func (r *Receiver) commitCandidate(b []byte, preview Preview, now time.Time) (Preview, error) {
 	next := acceptedState{Version: 1, Node: r.node, KeyID: r.state.KeyID, Revision: preview.Revision, AcceptedAt: now.Unix(), Envelope: b}
 	encoded, err := json.Marshal(next)
 	if err == nil {

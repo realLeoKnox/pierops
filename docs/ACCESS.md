@@ -96,3 +96,8 @@ owner 登录后可访问 `/api/admin/access/ui`，使用账户授权管理页创
 显式注入的 `/api/admin/config/nodes/:uuid/publish` 使用现有 `hub.manage` owner 门、用户会话、同源 JSON 与敏感二次验证；不支持 API Key 替代人类发布，Actor 只能来自认证会话。读取 current 也限定 owner 用户会话。两者还独立检查目标登记证书、PKI/撤销及 mtls_only 模式。机器 `/api/agent/config` 只从真实受跟踪 mTLS 上下文确定目标，在读存储时再次校验身份。
 
 默认 Hub 启动不注入配置服务，接口保持不可用；没有新增可授予 operator/viewer 的 config 权限或 RPC 旁路。签名配置不是单次操作票据，也不能扩大 Agent 本地能力。正式密钥装载、信任固定、Agent 接受水位和自动应用另行实现，见 [PROVISIONING](PROVISIONING.md)。
+
+
+### 2026-11-30 配置有界补版
+
+机器 Router 新增 `GET /api/agent/config/sync`，沿用受跟踪 mTLS 与 WithIdentity，目标不可自报。只接收单个规范十进制 `X-PierOps-Config-Revision`，拒绝 query、非空正文及 Legacy Authorization；默认未注入配置服务时 503，限额沿用既有 Handler。最多 16 个后继及一个 anchor，缺版或水位冲突拒绝，冻结/pending 无法补版。不新增管理发布权限、RPC 旁路或远端“已应用”声明。

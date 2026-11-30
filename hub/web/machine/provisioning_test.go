@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -203,11 +204,58 @@ func (f *tlsFixture) configurationAdminAndPull(t *testing.T) {
 	if status, _, err := get(pending, "/api/agent/config", nil); err == nil && status == 200 {
 		t.Fatal("pending certificate accepted")
 	}
+
+	// Recover a disconnected node using a bounded authenticated history.
+	for revision := uint64(2); revision <= 3; revision++ {
+		next := p
+		next.BaseRevision = revision - 1
+		next.Revision = revision
+		if _, err := s.Publish(context.Background(), p.NodeUUID, "config-owner", fmt.Sprintf("sync-http-%d", revision), next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncPath := "/api/agent/config/sync"
+	for _, base := range []string{"0", "3"} {
+		status, raw, err := get(node, syncPath, map[string]string{"X-PierOps-Config-Revision": base})
+		if err != nil || status != 200 {
+			t.Fatalf("TLS sync: %d %v %s", status, err, raw)
+		}
+		batch, err := v2.DecodeConfigSync(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		watermark := uint64(0)
+		if base == "3" {
+			watermark = 3
+		}
+		if _, err := v2.VerifyConfigSync(batch, p.NodeUUID, watermark, time.Now(), pub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, base := range []string{"", "01", "-1", "0, 1"} {
+		status, _, _ := get(node, syncPath, map[string]string{"X-PierOps-Config-Revision": base})
+		if status != 400 {
+			t.Fatalf("invalid sync watermark %q: %d", base, status)
+		}
+	}
+	if status, _, err := get(other, syncPath, map[string]string{"X-PierOps-Config-Revision": "0"}); err != nil || status != 404 {
+		t.Fatal("sync node isolation", status, err)
+	}
+	if status, _, _ := get(node, syncPath+"?node_uuid="+other.result.NodeUUID, map[string]string{"X-PierOps-Config-Revision": "0"}); status != 400 {
+		t.Fatal("sync selector accepted", status)
+	}
+	if status, _, _ := get(pending, syncPath, map[string]string{"X-PierOps-Config-Revision": "0"}); status == 200 {
+		t.Fatal("pending node synced")
+	}
 	if err = f.s.SetMode(context.Background(), p.NodeUUID, identity.ModeSuspended, "config-owner", "test freeze", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, err := get(node, "/api/agent/config", nil); err == nil && status == 200 {
 		t.Fatal("frozen node received config")
+	}
+
+	if status, _, _ := get(node, syncPath, map[string]string{"X-PierOps-Config-Revision": "0"}); status == 200 {
+		t.Fatal("frozen node synced")
 	}
 	p.BaseRevision = 1
 	p.Revision = 2

@@ -30,11 +30,18 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 	for _, h := range []*Handler{nil, NewHandler(nil, nil)} {
 		r := gin.New()
 		r.GET("/api/agent/config", h.MachineCurrent)
+		r.GET("/api/agent/config/sync", h.MachineSync)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/agent/config", nil))
 		if w.Code != 503 {
 			t.Fatal("disabled configuration did not fail closed")
 		}
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/agent/config/sync", nil))
+		if w.Code != 503 {
+			t.Fatal("disabled sync did not fail closed", w.Code)
+		}
+
 	}
 	h := NewHandler(&store.Store{}, &machine.Service{})
 	r := gin.New()
@@ -43,6 +50,7 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 		c.Set("client_uuid", "forged-node")
 	})
 	r.GET("/api/agent/config", h.MachineCurrent)
+	r.GET("/api/agent/config/sync", h.MachineSync)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/agent/config", nil)
 	req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
@@ -51,6 +59,23 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatal("fake TLS fields/principal manufactured tracked identity", w.Code)
 	}
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/agent/config/sync", nil)
+	req.Header.Set("X-PierOps-Config-Revision", "0")
+	req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+	r.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Fatal("forged identity synced", w.Code)
+	}
+	req = httptest.NewRequest("GET", "/api/agent/config/sync", nil)
+	req.Header.Add("X-PierOps-Config-Revision", "0")
+	req.Header.Add("X-PierOps-Config-Revision", "0")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatal("duplicate watermark accepted", w.Code)
+	}
+
 }
 
 func TestAdmissionIsBounded(t *testing.T) {

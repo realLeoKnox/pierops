@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -271,4 +272,50 @@ func uniqueObject(d *json.Decoder, depth int) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// MachineSync accepts only a canonical numeric watermark, never a node or
+// application claim. It shares the same admission and revocation boundaries.
+func (h *Handler) MachineSync(c *gin.Context) {
+	headers(c)
+	release, ok := h.acquire(c)
+	if !ok {
+		return
+	}
+	defer release()
+	values := c.Request.Header.Values("X-PierOps-Config-Revision")
+	if len(values) != 1 || c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery || c.GetHeader("Authorization") != "" || c.Request.ContentLength != 0 || len(c.Request.TransferEncoding) != 0 {
+		c.Status(400)
+		return
+	}
+	base, err := strconv.ParseUint(values[0], 10, 64)
+	if err != nil || strconv.FormatUint(base, 10) != values[0] {
+		c.Status(400)
+		return
+	}
+	verified := machine.FromContext(c.Request.Context())
+	if verified == nil {
+		c.Status(403)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	var encoded []byte
+	err = h.identity.WithIdentity(ctx, func(ctx context.Context) error {
+		result, e := h.store.Sync(ctx, verified.NodeUUID(), base)
+		if e != nil {
+			return e
+		}
+		encoded, e = json.Marshal(result)
+		return e
+	})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	if len(encoded) > v2.MaxConfigSyncBytes {
+		respondError(c, store.ErrStoreIntegrity)
+		return
+	}
+	c.Data(200, "application/json", encoded)
 }

@@ -1078,3 +1078,13 @@
 - 实测：Agent 全量 `go test ./...` 通过；provisioning/mtlstransport/enrollment/server race 通过；make vet（含 Windows Agent）、fmt-check、protocol-check、git diff --check 通过。新测试覆盖真实 mTLS 拉取与规范正文、重定向/HTTP 错误/超限/取消、重开防重放、并发 CAS、过期后继、策略收紧、错钥/错节点/状态破坏、权限/符号链接及提交边界恢复。提交前执行公开内容与全部可达历史等价扫描；远端 Linux 全量/漏洞/三节点 netns 以本次提交 CI 为准。
 - 限制：首片仅候选与水位，无活动指针、应用、ACK、后台轮询或启动接线。Hub 当前 latest-only 与严格连续 revision 下离线漏版将拒绝，需后续补版/重同步协议。完整旧状态回滚、管理员重置、初始可信固定/密钥轮换和独立外部水位尚未解决，不能据此宣称生产可用。文档同步 PROVISIONING/ROADMAP/ARCHITECTURE/README，并修正 README 中仍把 P10.5 整体标为未开始的旧状态文字。
 - 对应提交：本次提交。
+
+### 086 — 2026-11-30 — P10.5-E2 有界离线补版与本地候选状态（Codex）
+
+- 基线：`07ceed9`；工作树干净，fetch 后无远端新增。承接 E 首片的 latest-only/漏版限制，继续 Identity，不开启 Executor 或操作 VPS。
+- 改动：双端 config_sync 协议副本及一致性检查；Hub Store.Sync 在同一事务检查 head、连续历史、签名/摘要/发布审计，机器 GET `/api/agent/config/sync` 沿用真实 mTLS 与 WithIdentity、现有并发/限流/超时。只接单个规范 revision Header，禁止节点选择器/query/正文/Legacy 凭证；默认 nil 依赖仍 503。
+- 决定：最多 16 个后继加一份已接受 anchor，不分页返回部分成功。过期中间签名仅在原签发时刻验证作证据，不能应用或单独推进水位；有效末版才可提交。Agent AcceptSync 核对节点/base/head/count、全部签名连续性、未来时间与末版当前有效期；非零水位必须匹配本地已保存 envelope 原字节，拒绝同 revision 的合法签名分叉。wrapper 不宣称是独立签名的“全球最新”证明。
+- 状态与恢复：PullSync 只接具体既有 mTLS Client、固定路径，15 秒总请求与约 2.13 MiB 总正文上限，解码前限制总字节且解码时限制条目数。完整验证后沿原单文件原子提交末版；失败不部分提交。相同 head 可重新核验/预演但不落盘。Status 仅返回候选接受 revision/完整摘要，不代表有效性、应用或远端 ACK；磁盘格式未改变，未知信任仍失败关闭。
+- 实测：Agent 全量测试通过；Hub provisioning/web provisioning/web machine/protocol 与 Agent provisioning/mtlstransport/enrollment/server/protocol 的 race 通过；make vet（含 Windows Agent）、fmt-check、protocol-check 和 diff 检查通过。新增从零与非零恢复、过期历史、幂等与策略复算、超限/错序/缺版/坏签名/未来历史/末版过期、anchor 分叉与坏尾部不推进、不确定提交重开；真实 TLS 验证双端同步路径/水位 Header、身份隔离、pending/冻结及输入拒绝。未删除或放宽既有测试。公开内容与可达历史在提交前扫描，完整 Linux/漏洞/三节点结果以本次远端 CI 为准。
+- 文档与限制：同步 PROVISIONING/ROADMAP/ARCHITECTURE/ACCESS/README。本次完成有界恢复及本地状态框架；远端 ACK 的认证/持久化/审计下一步独立实现。超过 16 个后继、跨密钥历史、独立回滚水位、可信装载及活动配置仍未完成；不清空状态绕过限制，不将历史签名验真当作生产启用许可。
+- 对应提交：本次提交。
