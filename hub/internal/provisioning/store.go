@@ -33,8 +33,9 @@ var publicationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$`)
 // These tables are migrated only by explicit Migrate calls. Hub startup does
 // not create or expose the store yet.
 type configHead struct {
-	NodeUUID string `gorm:"primaryKey;type:varchar(36)"`
-	Revision uint64 `gorm:"not null"`
+	NodeUUID        string `gorm:"primaryKey;type:varchar(36)"`
+	Revision        uint64 `gorm:"not null"`
+	ReceiptRevision uint64 `gorm:"not null;default:0"`
 }
 
 func (configHead) TableName() string { return "provisioning_config_heads" }
@@ -84,7 +85,7 @@ func NewStore(db *gorm.DB, signer *Signer, clock func() time.Time) (*Store, erro
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.db.WithContext(ctx).AutoMigrate(&configHead{}, &configRevision{}, &models.OperationAudit{})
+	return s.db.WithContext(ctx).AutoMigrate(&configHead{}, &configRevision{}, &configReceipt{}, &models.OperationAudit{})
 }
 
 func configDigest(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }

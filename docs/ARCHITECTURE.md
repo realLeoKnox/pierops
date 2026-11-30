@@ -106,3 +106,8 @@ Agent `internal/provisioning.Receiver` 显式调用现有具体 mTLS Client 拉�
 ## 2026-11-30 P10.5-E2 补版边界
 
 Hub mTLS `/api/agent/config/sync` 接收规范 revision Header，在真实身份/模式/撤销 gate 下读取最多 16 个后继及本地 anchor 对应版。Agent 逐份验签、核对连续性与已保存 anchor，历史过期版本只作证据；仅将当前有效末版按原存储流程提交。Status 只反映候选接受水位/摘要；无运行时应用或远端 ACK。全批失败不部分前移，超过范围直接拒绝；独立防回滚与跨密钥历史仍未实现。
+
+
+## 2026-11-30 P10.5-E3 回执不等于应用
+
+Agent 显式 ReportCandidate → 受跟踪 mTLS ACK → WithIdentity → Store.Acknowledge，将候选摘要、发布审计引用、实际证书来源及回执审计/单调水位同事务保存。owner 读取区分发布 revision 与最近报告 revision。声明不能证明磁盘状态或实际应用，不增加能力，不作为票据/策略替代。运行时 bootstrap、自动应用和独立外部防回滚仍未接通。

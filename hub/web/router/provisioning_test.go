@@ -1,12 +1,16 @@
 package router
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultConfigurationRoutesRemainDisabled(t *testing.T) {
 	r := operationRouter(t)
 	for _, methodPath := range []struct{ method, path string }{
 		{"POST", "/api/admin/config/nodes/node-a/publish"},
 		{"GET", "/api/admin/config/nodes/node-a/current"},
+		{"GET", "/api/admin/config/nodes/node-a/receipt"},
 	} {
 		if response := roleRequest(r, "owner", methodPath.method, methodPath.path, map[string]any{}); response.Code != 503 {
 			t.Fatalf("default config service unexpectedly active: %d", response.Code)
@@ -16,7 +20,7 @@ func TestDefaultConfigurationRoutesRemainDisabled(t *testing.T) {
 		}
 	}
 	for _, route := range r.Routes() {
-		if route.Path == "/api/agent/config" {
+		if strings.HasPrefix(route.Path, "/api/agent/config") {
 			t.Fatal("machine config route registered on management listener")
 		}
 	}

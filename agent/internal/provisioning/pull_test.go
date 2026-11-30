@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,6 +103,42 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	configKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{51}, 32))
 	raw := receiverConfig(t, configKey, 0, now)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+
+		if r.URL.Path == "/api/agent/config/ack" {
+			if r.Method != "POST" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Content-Type") != "application/json" {
+				t.Error("unexpected ACK transport")
+				w.WriteHeader(400)
+				return
+			}
+			ack, err := v2.DecodeConfigAck(r.Body)
+			if err != nil || ack.Revision != 3 {
+				t.Error("ACK not from durable snapshot")
+				w.WriteHeader(400)
+				return
+			}
+			receipt := v2.ConfigReceipt{Version: 1, NodeUUID: receiverNode, Mode: ack.Mode, Revision: ack.Revision, Digest: ack.Digest, ReceivedAt: now.Unix(), PublicationAuditID: 11, AuditID: 12}
+			switch mode.Load() {
+			case 1:
+				w.Header().Set("Location", "https://untrusted.example.invalid/steal")
+				w.WriteHeader(307)
+				return
+			case 2:
+				w.WriteHeader(503)
+				return
+			case 3:
+				w.Write(bytes.Repeat([]byte{'x'}, v2.MaxConfigAckBytes+1))
+				return
+			case 4:
+				receipt.Digest = strings.Repeat("a", 64)
+			case 5:
+				receipt.NodeUUID = "22222222-2222-4222-8222-222222222222"
+			case 6:
+				receipt.Mode = "applied"
+			}
+			b, _ := json.Marshal(receipt)
+			w.Write(b)
+			return
+		}
 		if (r.URL.Path != "/api/agent/config" && r.URL.Path != "/api/agent/config/sync") || r.URL.RawQuery != "" || r.Method != "GET" || r.Header.Get("Authorization") != "" || r.ContentLength != 0 || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 			t.Error("unexpected pull identity/request")
 			w.WriteHeader(400)
@@ -200,6 +237,31 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	status, err := receiver.Status()
 	if err != nil || status.Revision != 3 || status.Digest == "" {
 		t.Fatal("durable sync status", status, err)
+	}
+
+	before, _ := receiver.Status()
+	for _, failure := range []int32{1, 2, 3, 4, 5, 6} {
+		mode.Store(failure)
+		if _, err := receiver.ReportCandidate(context.Background(), client); err == nil {
+			t.Fatal("invalid ACK response accepted", failure)
+		}
+		after, _ := receiver.Status()
+		if after != before {
+			t.Fatal("failed report altered local acceptance")
+		}
+	}
+	mode.Store(0)
+	first, err := receiver.ReportCandidate(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := receiver.ReportCandidate(context.Background(), client)
+	if err != nil || again != first {
+		t.Fatal("report retry failed", again, err)
+	}
+	receiver.Close()
+	if _, err := receiver.ReportCandidate(context.Background(), client); err == nil {
+		t.Fatal("closed receiver reported")
 	}
 
 }

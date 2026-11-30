@@ -31,6 +31,7 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 		r := gin.New()
 		r.GET("/api/agent/config", h.MachineCurrent)
 		r.GET("/api/agent/config/sync", h.MachineSync)
+		r.POST("/api/agent/config/ack", h.MachineAck)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/agent/config", nil))
 		if w.Code != 503 {
@@ -40,6 +41,11 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/agent/config/sync", nil))
 		if w.Code != 503 {
 			t.Fatal("disabled sync did not fail closed", w.Code)
+		}
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/api/agent/config/ack", strings.NewReader(`{}`)))
+		if w.Code != 503 {
+			t.Fatal("default ACK enabled", w.Code)
 		}
 
 	}
@@ -51,6 +57,7 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 	})
 	r.GET("/api/agent/config", h.MachineCurrent)
 	r.GET("/api/agent/config/sync", h.MachineSync)
+	r.POST("/api/agent/config/ack", h.MachineAck)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/agent/config", nil)
 	req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
@@ -67,6 +74,15 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatal("forged identity synced", w.Code)
 	}
+	req = httptest.NewRequest("POST", "/api/agent/config/ack", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Fatal("forged identity acknowledged", w.Code)
+	}
+
 	req = httptest.NewRequest("GET", "/api/agent/config/sync", nil)
 	req.Header.Add("X-PierOps-Config-Revision", "0")
 	req.Header.Add("X-PierOps-Config-Revision", "0")

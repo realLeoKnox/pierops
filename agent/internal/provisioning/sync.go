@@ -17,7 +17,7 @@ import (
 )
 
 // CandidateStatus reports local durable acceptance only, never application.
-// It is not yet an authenticated remote ACK or runtime capability statement.
+// It is not an authenticated remote ACK or runtime capability statement.
 type CandidateStatus struct {
 	Mode     string `json:"mode"`
 	Revision uint64 `json:"revision"`

@@ -1088,3 +1088,13 @@
 - 实测：Agent 全量测试通过；Hub provisioning/web provisioning/web machine/protocol 与 Agent provisioning/mtlstransport/enrollment/server/protocol 的 race 通过；make vet（含 Windows Agent）、fmt-check、protocol-check 和 diff 检查通过。新增从零与非零恢复、过期历史、幂等与策略复算、超限/错序/缺版/坏签名/未来历史/末版过期、anchor 分叉与坏尾部不推进、不确定提交重开；真实 TLS 验证双端同步路径/水位 Header、身份隔离、pending/冻结及输入拒绝。未删除或放宽既有测试。公开内容与可达历史在提交前扫描，完整 Linux/漏洞/三节点结果以本次远端 CI 为准。
 - 文档与限制：同步 PROVISIONING/ROADMAP/ARCHITECTURE/ACCESS/README。本次完成有界恢复及本地状态框架；远端 ACK 的认证/持久化/审计下一步独立实现。超过 16 个后继、跨密钥历史、独立回滚水位、可信装载及活动配置仍未完成；不清空状态绕过限制，不将历史签名验真当作生产启用许可。
 - 对应提交：本次提交。
+
+### 087 — 2026-11-30 — P10.5-E3 候选 ACK、事务审计与 owner 回执读取（Codex）
+
+- 基线：`2fbcd0c`，工作树干净，fetch 后无远端更新。负责人授权按路线持续推进；仍不激活自动应用、不接触 VPS。
+- 改动：双端规范 ConfigAck/ConfigReceipt；Agent 显式 ReportCandidate 从持久快照发请求并核对回执；Hub 机器 ACK 只取受跟踪 mTLS 的 UUID/序列号/指纹，在 WithIdentity gate 内执行。新增 owner 会话回执读取，发布版本与报告版本分开，默认 nil 依赖保持禁用。实际 socket 读取先限制 4 KiB/10 秒，业务 10 秒、Agent 请求 15 秒。
+- 存储：显式迁移 receipts 表及 receipt_revision 水位。SQLite 写锁先于读取，签名发布/摘要/审计匹配后，将回执、config.ack 审计和水位 CAS 同事务提交。重复相同报告保留首次时间/证书来源，不新增审计，允许证书续期后同节点重试；旧版本、未来版本或摘要冲突拒绝。新增水位用于检测单独删除最新回执或回退指针，完整数据库旧快照仍不在当前检测能力内。
+- 安全决定：ACK 只记录已认证节点的候选接受自报，不能证明节点磁盘/本地策略或实际应用，不支持 applied、能力或时间自报。过期候选仍可报告历史接受/读取状态，但不因此获得应用许可。响应丢失/失败不修改本地水位，规范回执中的 node/mode/revision/digest/时间和审计引用须匹配，禁止重定向或 Legacy 降级。
+- 实测：Agent 全量测试、双方受影响安全包 race、make vet（含 Windows Agent）/fmt/protocol/diff 检查通过。新增独立数据库连接并发幂等、重开与单调状态、过期报告、跨节点/错误摘要/模式/证书格式、审计/回执/水位/延迟 COMMIT 失败全回滚、取消、局部回退破坏；完整真实 TLS ACK/重试/身份隔离/pending/冻结与 owner 读取。Agent 错节点/摘要/applied/重定向/错误/超限回执拒绝且本地状态不变。提交前扫描公开内容及可达历史；远端 Linux/漏洞/三节点以本次 CI 为准。
+- 文档：同步 PROVISIONING/ROADMAP/ARCHITECTURE/ACCESS/README，明确回执不等于应用。下一片为只读管理状态展示，之后仍需可信装载、外部水位、活动应用和调度；未开始 Executor/P11/P12。
+- 对应提交：本次提交。

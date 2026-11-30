@@ -101,3 +101,8 @@ owner 登录后可访问 `/api/admin/access/ui`，使用账户授权管理页创
 ### 2026-11-30 配置有界补版
 
 机器 Router 新增 `GET /api/agent/config/sync`，沿用受跟踪 mTLS 与 WithIdentity，目标不可自报。只接收单个规范十进制 `X-PierOps-Config-Revision`，拒绝 query、非空正文及 Legacy Authorization；默认未注入配置服务时 503，限额沿用既有 Handler。最多 16 个后继及一个 anchor，缺版或水位冲突拒绝，冻结/pending 无法补版。不新增管理发布权限、RPC 旁路或远端“已应用”声明。
+
+
+### 2026-11-30 配置候选 ACK 与回执
+
+`POST /api/agent/config/ack` 仅机器 mTLS 入口，4 KiB/10 秒实际读取上限，真实证书身份/模式/撤销 gate 下核对已发布摘要，拒绝自报节点与 applied。`GET /api/admin/config/nodes/:uuid/receipt` 只允许 owner 用户会话，经目标身份 gate 返回发布/回执版本，不接收 query 或 API Key。未显式注入 Store 时禁用；ACK 不是执行权限或远程证明。

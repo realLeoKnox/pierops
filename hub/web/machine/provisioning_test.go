@@ -247,6 +247,71 @@ func (f *tlsFixture) configurationAdminAndPull(t *testing.T) {
 	if status, _, _ := get(pending, syncPath, map[string]string{"X-PierOps-Config-Revision": "0"}); status == 200 {
 		t.Fatal("pending node synced")
 	}
+
+	ackPath := "/api/agent/config/ack"
+	postAck := func(n *tlsNode, body []byte) (int, []byte, error) {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: f.config(n), DisableKeepAlives: true}}
+		defer client.CloseIdleConnections()
+		response, err := client.Post(machineServer.URL+ackPath, "application/json", bytes.NewReader(body))
+		if err != nil {
+			return 0, nil, err
+		}
+		defer response.Body.Close()
+		raw, err := io.ReadAll(response.Body)
+		return response.StatusCode, raw, err
+	}
+	current, err := s.Current(context.Background(), p.NodeUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack := v2.ConfigAck{Version: 1, Mode: v2.ConfigCandidateAccepted, Revision: current.Revision, Digest: current.Digest}
+	ackBody, _ := json.Marshal(ack)
+	var firstReceipt v2.ConfigReceipt
+	for attempt := 0; attempt < 2; attempt++ {
+		code, raw, err := postAck(node, ackBody)
+		if err != nil || code != 200 {
+			t.Fatalf("real TLS candidate ACK: %d %s %v", code, raw, err)
+		}
+		receipt, err := v2.DecodeConfigReceipt(bytes.NewReader(raw))
+		if err != nil || receipt.ValidateFor(p.NodeUUID, ack) != nil {
+			t.Fatal(receipt, err)
+		}
+		if attempt == 0 {
+			firstReceipt = receipt
+		} else if firstReceipt != receipt {
+			t.Fatal("HTTP retry changed receipt")
+		}
+	}
+	var ackAudits int64
+	if err := f.db.Model(&models.OperationAudit{}).Where("action = ? AND client_uuid = ?", "config.ack", p.NodeUUID).Count(&ackAudits).Error; err != nil || ackAudits != 1 {
+		t.Fatal("duplicate ACK audit", ackAudits, err)
+	}
+	for _, bad := range [][]byte{[]byte(strings.Replace(string(ackBody), v2.ConfigCandidateAccepted, "applied", 1)), append(append([]byte{}, ackBody...), '\n'), bytes.Repeat([]byte{'x'}, v2.MaxConfigAckBytes+1)} {
+		if code, _, _ := postAck(node, bad); code != 400 {
+			t.Fatal("invalid candidate ACK accepted", code)
+		}
+	}
+	if code, _, _ := postAck(other, ackBody); code != 404 {
+		t.Fatal("cross-node ACK", code)
+	}
+	if code, _, _ := postAck(pending, ackBody); code == 200 {
+		t.Fatal("pending ACK")
+	}
+	receiptPath := "/api/admin/config/nodes/" + p.NodeUUID + "/receipt"
+	if w := request("viewer", "GET", receiptPath, nil, nil); w.Code != 403 {
+		t.Fatal("viewer receipt", w.Code)
+	}
+	if w := request("owner", "GET", receiptPath, nil, nil); w.Code != 200 {
+		t.Fatal("owner receipt", w.Code, w.Body)
+	} else {
+		var envelope struct {
+			Data store.ReceiptState `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || envelope.Data.PublishedRevision != 3 || envelope.Data.Receipt == nil || *envelope.Data.Receipt != firstReceipt {
+			t.Fatal("receipt state mismatch", w.Body, err)
+		}
+	}
 	if err = f.s.SetMode(context.Background(), p.NodeUUID, identity.ModeSuspended, "config-owner", "test freeze", time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +321,10 @@ func (f *tlsFixture) configurationAdminAndPull(t *testing.T) {
 
 	if status, _, _ := get(node, syncPath, map[string]string{"X-PierOps-Config-Revision": "0"}); status == 200 {
 		t.Fatal("frozen node synced")
+	}
+
+	if code, _, _ := postAck(node, ackBody); code == 200 {
+		t.Fatal("frozen ACK")
 	}
 	p.BaseRevision = 1
 	p.Revision = 2

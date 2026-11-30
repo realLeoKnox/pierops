@@ -67,6 +67,8 @@ protocol-check:
 	cmp hub/protocol/v2/config_signature_test.go agent/protocol/v2/config_signature_test.go
 	cmp hub/protocol/v2/config_sync.go agent/protocol/v2/config_sync.go
 	cmp hub/protocol/v2/config_sync_test.go agent/protocol/v2/config_sync_test.go
+	cmp hub/protocol/v2/config_ack.go agent/protocol/v2/config_ack.go
+	cmp hub/protocol/v2/config_ack_test.go agent/protocol/v2/config_ack_test.go
 
 vuln: stub-frontend
 	cd hub && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...
