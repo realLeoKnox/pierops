@@ -1,0 +1,584 @@
+package provisioninge2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/komari-monitor/komari/cmd/flags"
+	"github.com/komari-monitor/komari/database/dbcore"
+	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/internal/machine"
+	"github.com/komari-monitor/komari/internal/metricstore"
+	"github.com/komari-monitor/komari/internal/pki"
+	"github.com/komari-monitor/komari/internal/provisioning"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
+	"github.com/komari-monitor/komari/web/agent"
+)
+
+func TestFormalHubAgentProvisioning(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("optional provisioning runtime first release is Linux; process acceptance runs in Linux CI")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	fence := filepath.Join(dir, "fence")
+	data := filepath.Join(dir, "data")
+	identity := filepath.Join(dir, "identity")
+	candidate := filepath.Join(dir, "candidate")
+	agentKeys := filepath.Join(dir, "agent-keys")
+	for _, p := range []string{keys, fence, data, candidate, agentKeys} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hubBinary, agentBinary := filepath.Join(dir, "hub"), filepath.Join(dir, "agent")
+	build := func(source, output string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "go", "build", "-race", "-o", output, ".")
+		cmd.Dir = source
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("formal binary build: %v %s", err, out)
+		}
+	}
+	build(filepath.Join(root, "hub"), hubBinary)
+	build(filepath.Join(root, "agent"), agentBinary)
+	write := func(path string, raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePub := func(name string, pub any) provisioning.PublicKeyFile {
+		t.Helper()
+		der, err := x509.MarshalPKIXPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(keys, name), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+		return provisioning.PublicKeyFile{Directory: keys, Name: name}
+	}
+	now := time.Now().UTC()
+	clientRoot, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now.Add(-48 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkiDir := filepath.Join(dir, "pki")
+	slot, err := pki.InitIssuingSlot(pkiDir, "main", "runtime test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := os.ReadFile(slot.CSRPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := pki.SignIssuingCA(clientRoot.Certificate, clientRoot.PrivateKey, csr, pki.IssueCAOptions{Now: now.Add(-48 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pki.ActivateIssuingSlot(pkiDir, "main", issuer.CertificatePEM, clientRoot.CertificatePEM, now); err != nil {
+		t.Fatal(err)
+	}
+	serverRoot, err := pki.GenerateRootCA(pki.RootCAOptions{Now: now.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ClientAuth and ServerAuth roots are deliberately separate, including EKU.
+	serverRootTemplate := *serverRoot.Certificate
+	serverRootTemplate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	serverRootDER, e := x509.CreateCertificate(rand.Reader, &serverRootTemplate, &serverRootTemplate, serverRoot.PrivateKey.Public(), serverRoot.PrivateKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	serverRoot.Certificate, e = x509.ParseCertificate(serverRootDER)
+	if e != nil {
+		t.Fatal(e)
+	}
+	serverRoot.CertificatePEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverRootDER})
+	serverPub, serverPrivate, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTemplate := &x509.Certificate{SerialNumber: big.NewInt(55), BasicConstraintsValid: true, Subject: pkix.Name{CommonName: "test server"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, serverTemplate, serverRoot.Certificate, serverPub, serverRoot.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCert := filepath.Join(keys, "server.crt")
+	serverKey := filepath.Join(keys, "server.key")
+	serverCA := filepath.Join(keys, "server-ca.crt")
+	write(serverCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	privateDER, _ := x509.MarshalPKCS8PrivateKey(serverPrivate)
+	write(serverKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}))
+	write(serverCA, serverRoot.CertificatePEM)
+	ticketPath := filepath.Join(keys, "ticket.key")
+	_, _, _, err = agent.InitSigningKey(ticketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketEncoded, _, _ := agent.SigningPublicKeyInfo()
+	ticket, _ := v2.ParsePublicKey(ticketEncoded)
+	configPub, configPrivate, _ := ed25519.GenerateKey(nil)
+	privateDER, _ = x509.MarshalPKCS8PrivateKey(configPrivate)
+	write(filepath.Join(keys, "configuration.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}))
+	flags.DatabaseType = "sqlite"
+	flags.DatabaseFile = filepath.Join(data, "hub.db")
+	dbcore.SetVersionID("development")
+	if err := dbcore.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	db := dbcore.GetDBInstance()
+	defer dbcore.Close()
+	os.Chmod(flags.DatabaseFile, 0600)
+	if err := db.Create(&models.User{UUID: "runtime-owner", Username: "runtime-owner", Passwd: "test-unused", AccessRole: "owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.Session{UUID: "runtime-owner", Session: "isolated-runtime-session", Expires: now.Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set(metricstore.MetricDBDSNKey, filepath.Join(data, "metrics.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := metricstore.InitializeStore(); err != nil {
+		t.Fatal(err)
+	}
+	metricstore.CloseStoreContext(context.Background())
+	deployment := provisioning.Deployment{Version: 1, DatabasePath: flags.DatabaseFile, KeyDirectory: keys, SigningKeyFile: "configuration.pem", ExpectedKeyID: v2.ConfigSigningKeyID(configPub), InstanceID: "formal-runtime-instance", FenceDirectory: fence, TicketKey: writePub("ticket-public.pem", ticket), InventoryComplete: true, ReleaseKeys: []provisioning.PublicKeyFile{}}
+	issuerBlock, _ := pem.Decode(issuer.CertificatePEM)
+	issuerCert, _ := x509.ParseCertificate(issuerBlock.Bytes)
+	deployment.CAKeys = []provisioning.PublicKeyFile{writePub("root-public.pem", clientRoot.Certificate.PublicKey), writePub("issuer-public.pem", issuerCert.PublicKey)}
+	raw, _ := json.Marshal(deployment)
+	manifest := filepath.Join(keys, "deployment.json")
+	write(manifest, raw)
+	configDB, err := deployment.OpenDatabase(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, _ := configDB.DB()
+	defer sql.Close()
+	configDB.Exec("PRAGMA journal_mode=WAL")
+	signer, err := deployment.LoadSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := provisioning.NewStore(configDB, signer, nil)
+	if err := base.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldSnapshot := filepath.Join(data, "before-fence.db")
+	if err := configDB.Exec("VACUUM INTO ?", oldSnapshot).Error; err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(oldSnapshot, 0600)
+	initial, err := provisioning.InitializeFencedStore(configDB, signer, nil, deployment.FenceOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial.CloseFence()
+	address := func() string {
+		l, e := net.Listen("tcp", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		a := l.Addr().String()
+		l.Close()
+		return a
+	}
+	managementAddress, machineAddress := address(), address()
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "TZ=UTC", "KOMARI_LISTEN=" + managementAddress, "PIEROPS_TICKET_KEY_FILE=" + ticketPath, "PIEROPS_PKI_DIR=" + pkiDir, "PIEROPS_IDENTITY_STATE_DIR=" + filepath.Join(dir, "machine-state"), "PIEROPS_MTLS_LISTEN=" + machineAddress, "PIEROPS_MTLS_SERVER_CERT=" + serverCert, "PIEROPS_MTLS_SERVER_KEY=" + serverKey, "PIEROPS_MTLS_SERVER_CA=" + serverCA, "PIEROPS_PROVISIONING_MANIFEST=" + manifest}
+	// Default-off is verified through the actual Hub command as well.
+	disabledEnv := []string{}
+	for _, value := range env {
+		if !strings.HasPrefix(value, "PIEROPS_PROVISIONING_MANIFEST=") {
+			disabledEnv = append(disabledEnv, value)
+		}
+	}
+	disabled := exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+	disabled.Dir = dir
+	disabled.Env = disabledEnv
+	disabledOutput, _ := os.Create(filepath.Join(dir, "disabled-hub.log"))
+	disabled.Stdout = disabledOutput
+	disabled.Stderr = disabledOutput
+	if e := disabled.Start(); e != nil {
+		t.Fatal(e)
+	}
+	disabledClient := &http.Client{Timeout: time.Second}
+	ready := false
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+		r, e := disabledClient.Get("http://" + managementAddress + "/ping")
+		if e == nil {
+			r.Body.Close()
+			if r.StatusCode == 200 {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		disabled.Process.Kill()
+		disabled.Wait()
+		log, _ := os.ReadFile(filepath.Join(dir, "disabled-hub.log"))
+		t.Fatalf("default Hub startup failed: %s", log)
+	}
+	disabledRequest, _ := http.NewRequest("GET", "http://"+managementAddress+"/api/admin/config/nodes/11111111-1111-4111-8111-111111111111/current", nil)
+	disabledRequest.AddCookie(&http.Cookie{Name: "session_token", Value: "isolated-runtime-session"})
+	disabledResponse, e := disabledClient.Do(disabledRequest)
+	if e != nil {
+		t.Fatal(e)
+	}
+	disabledResponse.Body.Close()
+	disabled.Process.Signal(syscall.SIGTERM)
+	disabled.Wait()
+	disabledOutput.Close()
+	if disabledResponse.StatusCode != 503 {
+		t.Fatal("default Hub unexpectedly enabled configuration", disabledResponse.StatusCode)
+	}
+	// Use the actual CLI entrypoint to prove enabled invalid deployments do
+	// not leave a management-only or ordinary unfenced process running.
+	for _, kind := range []string{"wrong-pin", "missing-fence", "old-database", "unsafe-key-directory"} {
+		bad := deployment
+		badEnv := append([]string{}, env...)
+		database := flags.DatabaseFile
+		restore := func() {}
+		switch kind {
+		case "wrong-pin":
+			bad.ExpectedKeyID = "config-ed25519-sha256:" + strings.Repeat("0", 64)
+		case "missing-fence":
+			original := filepath.Join(fence, "fence.json")
+			saved := filepath.Join(fence, "saved.json")
+			if e := os.Rename(original, saved); e != nil {
+				t.Fatal(e)
+			}
+			restore = func() { os.Rename(saved, original) }
+		case "old-database":
+			bad.DatabasePath = oldSnapshot
+			database = oldSnapshot
+		case "unsafe-key-directory":
+			os.Chmod(keys, 0755)
+			restore = func() { os.Chmod(keys, 0700) }
+		}
+		badPath := filepath.Join(keys, "bad-deployment.json")
+		raw, _ := json.Marshal(bad)
+		write(badPath, raw)
+		for i, value := range badEnv {
+			if strings.HasPrefix(value, "PIEROPS_PROVISIONING_MANIFEST=") {
+				badEnv[i] = "PIEROPS_PROVISIONING_MANIFEST=" + badPath
+			}
+		}
+		failureCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+		command := exec.CommandContext(failureCtx, hubBinary, "server", "--database", database)
+		command.Dir = dir
+		command.Env = badEnv
+		output, e := command.CombinedOutput()
+		stop()
+		restore()
+		if e == nil || !bytes.Contains(output, []byte("secure provisioning deployment rejected")) {
+			t.Fatalf("formal startup did not reject %s safely: %v %s", kind, e, output)
+		}
+	}
+	hubLog, err := os.Create(filepath.Join(dir, "hub.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hubLog.Close()
+	hub := exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+	hub.Dir = dir
+	hub.Env = env
+	hub.Stdout = hubLog
+	hub.Stderr = hubLog
+	if err := hub.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { hub.Process.Signal(syscall.SIGTERM); hub.Wait() }()
+	client := &http.Client{Timeout: 3 * time.Second}
+	wait := func(message string, test func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(40 * time.Second)
+		for time.Now().Before(deadline) {
+			if test() {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		log, _ := os.ReadFile(filepath.Join(dir, "hub.log"))
+		agentOutput, _ := os.ReadFile(filepath.Join(dir, "agent.log"))
+		t.Fatalf("%s: Hub=%s Agent=%s", message, log, agentOutput)
+	}
+	baseURL := "http://" + managementAddress
+	wait("actual Hub ready", func() bool {
+		r, e := client.Get(baseURL + "/ping")
+		if e != nil {
+			return false
+		}
+		r.Body.Close()
+		return r.StatusCode == 200
+	})
+	owner := func(method, path string, body any) map[string]json.RawMessage {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		r, _ := http.NewRequest(method, baseURL+path, bytes.NewReader(raw))
+		r.AddCookie(&http.Cookie{Name: "session_token", Value: "isolated-runtime-session"})
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", "runtime-publication-1")
+		resp, e := client.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("owner %s: %d %s", path, resp.StatusCode, b)
+		}
+		var result map[string]json.RawMessage
+		json.Unmarshal(b, &result)
+		return result
+	}
+	grant := owner("POST", "/api/admin/enrollment/grants", map[string]any{"node_name": "runtime-node"})
+	var grantData struct {
+		Token string `json:"token"`
+		Grant struct {
+			NodeUUID string `json:"node_uuid"`
+		} `json:"grant"`
+	}
+	json.Unmarshal(grant["data"], &grantData)
+	if grantData.Token == "" {
+		t.Fatal("grant response shape unavailable")
+	}
+	target, _ := url.Parse(baseURL)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	tlsProxy := httptest.NewUnstartedServer(proxy)
+	pair, _ := tls.LoadX509KeyPair(serverCert, serverKey)
+	tlsProxy.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}
+	tlsProxy.StartTLS()
+	defer tlsProxy.Close()
+	runAgent := func(args ...string) []byte {
+		t.Helper()
+		c := exec.CommandContext(ctx, agentBinary, args...)
+		c.Dir = dir
+		c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
+		c.Stdin = strings.NewReader(grantData.Token + "\n")
+		out, e := c.CombinedOutput()
+		if e != nil {
+			t.Fatalf("actual Agent command failed: %v %s", e, out)
+		}
+		return out
+	}
+	var enrolled struct {
+		NodeUUID string `json:"node_uuid"`
+	}
+	json.Unmarshal(runAgent("enroll", "--endpoint", tlsProxy.URL, "--state-dir", identity, "--ca-cert", serverCA, "--token-stdin"), &enrolled)
+	// Prepare an aged, registered test identity so the unmodified renewal task
+	// must rotate it during this process acceptance, rather than waiting days.
+	pointer, e := os.ReadFile(filepath.Join(identity, "active_generation"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	generation := filepath.Join(identity, "generations", strings.TrimSpace(string(pointer)))
+	chain, e := os.ReadFile(filepath.Join(generation, "chain.crt"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	key, e := os.ReadFile(filepath.Join(generation, "node.key"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	oldPair, e := tls.X509KeyPair(chain, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(serverRoot.CertificatePEM)
+	confirmation := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{oldPair}}}}
+	response, e := confirmation.Post("https://"+machineAddress+"/api/agent/identity/confirm", "application/json", strings.NewReader("{}"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	response.Body.Close()
+	confirmation.CloseIdleConnections()
+	if response.StatusCode != 200 {
+		t.Fatal("test identity confirmation rejected")
+	}
+	metadataRaw, e := os.ReadFile(filepath.Join(generation, "identity.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var metadata map[string]any
+	if e = json.Unmarshal(metadataRaw, &metadata); e != nil {
+		t.Fatal(e)
+	}
+	originalSerial := metadata["serial_number"].(string)
+	authorityCfg, e := pki.ResolvePKIDirConfig(pkiDir, pki.DefaultTrustDomain)
+	if e != nil {
+		t.Fatal(e)
+	}
+	authority, e := pki.LoadIssuingAuthority(authorityCfg, time.Now().UTC())
+	if e != nil {
+		t.Fatal(e)
+	}
+	pk, e := pki.NewService(configDB, authority)
+	if e != nil {
+		t.Fatal(e)
+	}
+	newKey, newCSR, e := pki.GenerateNodeCSR(enrolled.NodeUUID, pki.DefaultTrustDomain)
+	if e != nil {
+		t.Fatal(e)
+	}
+	aged, e := pk.IssueAndRegister(ctx, pki.IssueAndRegisterRequest{NodeUUID: enrolled.NodeUUID, CSRPEM: newCSR, Now: time.Now().UTC().Add(-40 * time.Hour), Actor: "runtime-test-fixture"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = pk.RevokeCertificate(ctx, originalSerial, "runtime-test", "replace temporary certificate", "", time.Now().UTC()); e != nil {
+		t.Fatal(e)
+	}
+	metadata["serial_number"] = aged.SerialNumber
+	metadata["issuing_ca_id"] = aged.IssuingCAID
+	metadata["not_before"] = aged.NotBefore
+	metadata["not_after"] = aged.NotAfter
+	metadataRaw, _ = json.Marshal(metadata)
+	for name, body := range map[string][]byte{"node.key": newKey, "certificate.crt": aged.CertificatePEM, "chain.crt": aged.ChainPEM, "identity.json": metadataRaw} {
+		write(filepath.Join(generation, name), body)
+	}
+	hashes := map[string]string{}
+	for _, name := range []string{"node.key", "certificate.crt", "chain.crt", "identity.json", "client-ca-roots.crt"} {
+		raw, e := os.ReadFile(filepath.Join(generation, name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		sum := sha256.Sum256(raw)
+		hashes[name] = hex.EncodeToString(sum[:])
+	}
+	generationManifest, _ := json.Marshal(map[string]any{"version": 1, "sha256": hashes})
+	write(filepath.Join(generation, "generation.json"), generationManifest)
+	publicDER, _ := x509.MarshalPKIXPublicKey(configPub)
+	write(filepath.Join(agentKeys, "configuration-public.pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}))
+	agentManifest := filepath.Join(agentKeys, "provisioning.json")
+	raw, _ = json.Marshal(struct {
+		Version        int    `json:"version"`
+		KeyDirectory   string `json:"key_directory"`
+		PublicKeyFile  string `json:"public_key_file"`
+		ExpectedKeyID  string `json:"expected_key_id"`
+		StateDirectory string `json:"state_directory"`
+		PollSeconds    int    `json:"poll_seconds"`
+	}{1, agentKeys, "configuration-public.pem", deployment.ExpectedKeyID, candidate, 2})
+	write(agentManifest, raw)
+	runAgent("config-init", "--manifest", agentManifest, "--identity-dir", identity, "--confirm-node", enrolled.NodeUUID)
+	agentLog, _ := os.Create(filepath.Join(dir, "agent.log"))
+	defer agentLog.Close()
+	process := exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
+	process.Dir = dir
+	process.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
+	process.Stdout = agentLog
+	process.Stderr = agentLog
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { process.Process.Signal(syscall.SIGTERM); process.Wait() }()
+	wait("Agent confirmation", func() bool {
+		var count int64
+		db.Model(&models.Client{}).Where("uuid = ?", enrolled.NodeUUID).Count(&count)
+		return count == 1
+	})
+	wait("actual automatic identity renewal", func() bool {
+		var mode machine.NodeMode
+		configDB.Where("node_uuid = ?", enrolled.NodeUUID).First(&mode)
+		return mode.LastRenewedAt != nil
+	})
+	proposal := v2.ConfigProposal{SchemaVersion: 1, NodeUUID: enrolled.NodeUUID, Revision: 1, IssuedAt: time.Now().Add(-time.Second).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(), Monitoring: v2.MonitoringConfig{ReportIntervalSeconds: 2, BasicInfoMinutes: 1}}
+	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
+	wait("actual Agent candidate ACK", func() bool {
+		var result struct{ Revision uint64 }
+		configDB.Table("provisioning_config_receipts").Where("node_uuid = ?", enrolled.NodeUUID).First(&result)
+		return result.Revision == 1
+	})
+	// Loss of Hub connectivity preserves the durable candidate. The same live
+	// Agent resumes its bounded polling after the real Hub process restarts.
+	candidateBefore, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	hub.Process.Signal(syscall.SIGTERM)
+	if e := hub.Wait(); e != nil {
+		t.Fatal("Hub did not shut down cleanly", e)
+	}
+	time.Sleep(3 * time.Second)
+	candidateAfter, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
+		t.Fatal("outage changed durable candidate")
+	}
+	hub = exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+	hub.Dir = dir
+	hub.Env = env
+	hub.Stdout = hubLog
+	hub.Stderr = hubLog
+	if e := hub.Start(); e != nil {
+		t.Fatal(e)
+	}
+	wait("Hub restart", func() bool {
+		r, e := client.Get(baseURL + "/ping")
+		if e != nil {
+			return false
+		}
+		r.Body.Close()
+		return r.StatusCode == 200
+	})
+	// Restart the actual Agent to exercise OpenReceiver, never re-initialize it.
+	process.Process.Signal(syscall.SIGTERM)
+	if e := process.Wait(); e != nil {
+		t.Fatal("Agent did not shut down cleanly", e)
+	}
+	process = exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
+	process.Dir = dir
+	process.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
+	process.Stdout = agentLog
+	process.Stderr = agentLog
+	if e := process.Start(); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(3 * time.Second)
+	candidateAfter, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
+		t.Fatal("same revision was rewritten on restart")
+	}
+	// Identity revocation/freeze remains authoritative for configuration routes.
+	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "freeze", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated process acceptance"})
+	// An authenticated current identity is blocked before it can read new config;
+	// the candidate stays present and no local authentication fallback is used.
+	time.Sleep(2 * time.Second)
+	candidateAfter, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
+		t.Fatal("freeze removed or rewrote candidate")
+	}
+	t.Log("formal Hub and Agent startup, automatic mTLS sync and persisted ACK executed")
+}

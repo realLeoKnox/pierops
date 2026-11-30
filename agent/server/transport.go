@@ -153,3 +153,13 @@ func RunIdentityRenewal(ctx context.Context, onFailure func(error)) {
 		client.RunRenewal(ctx, onFailure)
 	}
 }
+
+func CloseHubTransport() {
+	hubTransportMu.Lock()
+	client := hubTransport
+	hubTransport = nil
+	hubTransportMu.Unlock()
+	if client != nil {
+		client.Close()
+	}
+}

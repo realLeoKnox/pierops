@@ -95,6 +95,9 @@ func (a *App) Bootstrap() error {
 	if err != nil {
 		return fmt.Errorf("configure dedicated mTLS: %w", err)
 	}
+	if err = a.configureProvisioning(pkiSvc, ticketPub); err != nil {
+		return err
+	}
 	gin.SetMode(gin.ReleaseMode)
 	settings, err := config.GetManyAs[config.Settings]()
 	if err != nil {

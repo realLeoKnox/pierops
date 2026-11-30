@@ -100,10 +100,15 @@ var RootCmd = &cobra.Command{
 		if confirmationErr != nil {
 			return fmt.Errorf("confirm machine identity: %w", confirmationErr)
 		}
+		stopProvisioning, err := server.StartProvisioning(stopCtx)
+		if err != nil {
+			return fmt.Errorf("configure secure provisioning: %w", err)
+		}
+		defer stopProvisioning()
 		go server.RunIdentityRenewal(stopCtx, func(err error) { log.Print(err) })
 		stopWarning := startSecurityWarning(stopCtx)
 		defer stopWarning()
-		shutdown := newShutdownCoordinator(stopWarning, netstatic.Stop, os.Exit)
+		shutdown := newShutdownCoordinator(func() { stop(); stopProvisioning(); server.CloseHubTransport(); stopWarning() }, netstatic.Stop, os.Exit)
 		go func() {
 			<-stopCtx.Done()
 			log.Printf("shutting down gracefully...")
@@ -205,6 +210,7 @@ func Execute() {
 }
 
 func init() {
+	RootCmd.PersistentFlags().StringVar(&flags.ProvisioningManifest, "provisioning-manifest", "", "Protected optional secure provisioning manifest")
 	RootCmd.PersistentFlags().StringVar(&flags.AuthMode, "auth-mode", "legacy", "Hub authentication: legacy or mtls (no automatic fallback)")
 	RootCmd.PersistentFlags().StringVar(&flags.IdentityDir, "identity-dir", "/var/lib/pierops-agent/identity", "Private directory of enrolled identity generations")
 	RootCmd.PersistentFlags().StringVar(&flags.ServerCACert, "server-ca-cert", "", "Optional separate Hub HTTPS Server CA file for mTLS")

@@ -1147,3 +1147,14 @@
 - 实测：工具/provisioning/完整 web machine/router/provisioning race 通过，工具测试覆盖确认缺失/错误、只读连接拒绝 DDL、格式/别名/公开清单拒绝、缺失 DB 不生成、特殊路径、check 不自动确认 pending、显式恢复成功及旧 DB 拒绝抹意图；make config-tool/vet（含 Windows Agent）/fmt/protocol/ui-check 和 diff 通过。提交前扫描公开内容与可达历史。最终 Linux/漏洞/三节点/容器以本次 CI 为准。
 - 文档与限制：新增 CONFIG-TOOL 操作说明并同步 README/PROVISIONING/ROADMAP/OPERATIONS/ARCHITECTURE。inventory_complete 是调用方声明，不能证明完整；人工信任重建、历史导入、生产启动、活动应用、换钥及规模验收仍未完成。不开始 Executor/P11/P12。
 - 对应提交：本次提交。
+
+
+### 093 — 2026-11-30 — P10.5-E8 正式受保护启动接线与配置同步（Codex）
+
+- 任务：按新的 E8–E10 任务书推进，E8/E9/E10 分别提交核验，结束后停止审查；不进入 Delivery-B/Executor，不访问正式机器。基线 7620db2，工作树干净，已核对 Run #59；读取架构/路线/最新记录和 Identity/Provisioning/工具/运维/Agent Policy/mTLS/Delivery 文档，以源码为准。
+- Hub：本地 manifest 选项默认关闭；显式启用要求实际主数据库路径、managed PKI、mTLS Listener 和显式 ServerAuth 根。独立收集实际票据、当前/历史 generation Root、所有登记 Issuer、ServerAuth 链/根公钥检查配置用途复用，不单靠清单声明。只 OpenFencedStore，不创建/迁移/重置；两个 Router 使用同一受保护 Handler，LIFO 释放 Fence 和专用数据库连接。
+- Agent：Linux 可选 provisioning manifest，独立固定公钥和已有候选目录；显式 config-init 确认已有 UUID，启动不初始化。确认 mTLS 后启动单一同步任务，固定周期加抖动/有界指数退避、30 秒上下文、当前换证 Client、取消等待与锁释放；远程文件根不得覆盖密钥/身份/候选及清单目录。候选 ACK 含义不变，没有参数应用和能力扩大。
+- 验证：本地 macOS 相关 Agent provisioning/cmd/server race、Hub server/PKI 模块、vet/fmt/protocol/ui 检查执行；Linux 专属实际进程用例在本机明确跳过，不算验收成功。新增 TestFormalHubAgentProvisioning 已实际注册，使用正式 Hub CLI/正式 Agent 二进制、测试 PKI和 SQLite/Fence；含默认关闭、错误 pin/缺账本/旧库/权限拒绝、自动拉取/ACK、自动续期/重启/中断/冻结；最终以本提交 Linux CI 结果核验，失败将继续修复，不提前宣称通过。
+- 实机提醒：仓库未见 2026-11-29 实机记录后的真实续期验收补充；记录中的叶证书 2026-12-02 14:02:14 UTC+8、Issuer/ServerAuth 约12月6日到期仍需负责人核查，不假定续期成功，不访问服务器。
+- 当前限制：E8 只闭合候选同步。E9 再实现监控覆盖、Agent 独立水位和恢复；E10 再增加独立活动回报、端到端周期证据及规模测量。生产根/远程机器均未操作。
+- 对应提交：本次提交。

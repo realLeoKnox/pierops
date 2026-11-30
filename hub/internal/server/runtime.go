@@ -95,7 +95,7 @@ func (a *App) BuildRouter() error {
 	r.GET(recoveryweb.PagePath, func(c *gin.Context) {
 		c.Redirect(http.StatusTemporaryRedirect, "/")
 	})
-	router.Register(r)
+	router.RegisterWithProvisioning(r, a.provisioning)
 
 	// Plugins are loaded after the router exists so server.route can bind
 	// routes; a failed plugin only disables itself and is logged.
@@ -154,7 +154,7 @@ func (a *App) RunContext(ctx context.Context) error {
 		tracked := a.machine.TrackListener(boundListener(raw, limit))
 		secure := tls.NewListener(tracked, a.mtlsConfig.TLS)
 		defer secure.Close()
-		a.mtlsServer = &http.Server{Handler: machineweb.ProtectIngress(machineweb.NewRouter(a.machine)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, ConnContext: a.machine.ConnContext}
+		a.mtlsServer = &http.Server{Handler: machineweb.ProtectIngress(machineweb.NewRouterWithProvisioning(a.machine, a.provisioning)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, ConnContext: a.machine.ConnContext}
 		logger.Infof("pierops", "Starting dedicated Agent mTLS listener on %s", raw.Addr())
 		go func() {
 			if err := a.mtlsServer.Serve(secure); err != nil && err != http.ErrServerClosed {

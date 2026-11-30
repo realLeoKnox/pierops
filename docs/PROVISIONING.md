@@ -256,3 +256,12 @@ flowchart LR
 增加真正执行的受保护链路测试：清单装载 → 外部 Store → owner/OTP 发布 → 真实 mTLS 拉取/ACK → 外部水位诊断。为避免重置全局 dbcore，PKI fixture 与临时配置数据库隔离，通过同一已验证不可变节点 UUID 绑定；不把此隔离方式宣称为实际部署数据库拓扑。本轮同时发现并修复旧配置 TLS 辅助方法未注册的问题，以及 ACK 对 PKI 完整指纹格式的错误要求；纠正记录见 DEVLOG 091，旧 CI 不能作为遗漏断言的验收依据。
 
 当前产物可在隔离环境运行初始化和诊断，不等于生产配置服务启用。下一阶段补完整受保护启动接线及能力/监控参数应用设计，再处理公钥轮换、安装交付和真实部署验收；不自动开启运行参数应用或修改服务器。
+
+
+## P10.5-E8 · 正式启动接线与候选同步
+
+Hub 通过本地 `PIEROPS_PROVISIONING_MANIFEST` 显式启用；缺省保留默认关闭。启用时必须使用与主 Hub 相同的数据库、managed PKI 和独立机器 TLS Listener，以及明确的 ServerAuth 根文件。实际票据、当前/历史 Root 和注册 Issuer、ServerAuth 链/根公钥由启动代码独立收集，再与配置 signer 比较；不以 inventory_complete=true 代替实际材料核对。发布签名功能在当前 Delivery-A 尚未实现，清单中显式声明的发布公钥仍由装载器核验。无法枚举系统根时拒绝启用，不退回普通 Store。启动不生成配置键、不迁移配置表、不初始化 Fence；关闭先停止监听，再释放 Fence 与专用 FULL 数据库连接。
+
+Linux Agent 使用 `--provisioning-manifest`（或 AGENT_PROVISIONING_MANIFEST），清单固定独立配置公钥及完整 KeyID、私有候选目录和 2–300 秒同步周期。清单为固定字段顺序 JSON，可有格式空白，不接受未知/重复字段。候选目录只能由显式 `config-init --manifest ... --identity-dir ... --confirm-node ...` 在已有身份下初始化；正常启动只打开并核验，缺失/损坏不重置。mTLS 确认成功后启动一个串行任务，首次立即拉取，后续 ±20% 抖动，失败指数退避且最多五分钟；每次最多30秒，使用同一可自动换证的 mTLS Client。相同 revision 不重复落盘，ACK 失败不删除候选。退出取消任务、等待结束并释放候选锁。状态/公钥/身份和清单路径不得进入远程文件可访问范围；不支持此机制的平台拒绝该可选能力，不影响默认 Agent。
+
+E8 尚不应用参数或改变任何运维能力。正式进程测试入口为 TestFormalHubAgentProvisioning，构建真实 Hub/Agent（含 race），临时 PKI/主库/Fence/目录，Hub 实际 CLI、管理 HTTPS 转发和端到端机器 TLS。Linux CI 执行；macOS 仅执行模块检查并明确跳过该可选 Linux 功能进程用例。进程用例包括默认关闭、启用拒绝、候选自动拉取/ACK、40小时龄临时证书自动换证、重启/断线和冻结，不把测试证书当生产续期证据。后续 E9/E10 在同一入口验证活动应用及回报。

@@ -1,0 +1,112 @@
+package provisioning
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"math/rand/v2"
+	"path/filepath"
+	"time"
+
+	"github.com/komari-monitor/komari-agent/internal/configkey"
+	"github.com/komari-monitor/komari-agent/internal/mtlstransport"
+)
+
+type RuntimeManifest struct {
+	Version        int    `json:"version"`
+	KeyDirectory   string `json:"key_directory"`
+	PublicKeyFile  string `json:"public_key_file"`
+	ExpectedKeyID  string `json:"expected_key_id"`
+	StateDirectory string `json:"state_directory"`
+	PollSeconds    int    `json:"poll_seconds"`
+}
+
+func LoadRuntimeManifest(path string) (RuntimeManifest, error) {
+	var m RuntimeManifest
+	if !filepath.IsAbs(path) {
+		return m, errors.New("invalid provisioning manifest")
+	}
+	dir, name := filepath.Split(path)
+	raw, err := configkey.Document(dir, name)
+	if err != nil {
+		return m, err
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return m, errors.New("invalid provisioning manifest")
+	}
+	canonical, _ := json.Marshal(m)
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), canonical) || m.Version != 1 || !filepath.IsAbs(m.KeyDirectory) || !filepath.IsAbs(m.StateDirectory) || m.PollSeconds < 2 || m.PollSeconds > 300 {
+		return m, errors.New("invalid provisioning manifest")
+	}
+	return m, nil
+}
+func (m RuntimeManifest) Open(node string) (*Receiver, error) {
+	v, err := LoadVerifier(m.KeyDirectory, m.PublicKeyFile, m.ExpectedKeyID)
+	if err != nil {
+		return nil, err
+	}
+	return OpenReceiver(m.StateDirectory, node, v, time.Now().UTC())
+}
+func (m RuntimeManifest) Initialize(node string) (*Receiver, error) {
+	v, err := LoadVerifier(m.KeyDirectory, m.PublicKeyFile, m.ExpectedKeyID)
+	if err != nil {
+		return nil, err
+	}
+	return InitializeReceiver(m.StateDirectory, node, v, time.Now().UTC())
+}
+
+// RunSync is a single serial task. No accepted config is deleted on ACK failure.
+// All authentication uses the same live rotating mTLS client as monitoring.
+func (r *Receiver) RunSync(ctx context.Context, client *mtlstransport.Client, period time.Duration, policy func() ([]string, []string), after func(), failure func()) {
+	delay := time.Duration(0)
+	backoff := period
+	for {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		call, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := client.Confirm(call)
+		if err == nil {
+			local, supported := policy()
+			_, err = r.PullSync(call, client, local, supported)
+		}
+		if err == nil && after != nil {
+			after()
+		}
+		// Report a previously durable candidate even when no newer version exists.
+		status, statusErr := r.Status()
+		if statusErr == nil && status.Revision > 0 && err == nil {
+			_, err = r.ReportCandidate(call, client)
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if failure != nil {
+				failure()
+			}
+			delay = backoff
+			backoff *= 2
+			if backoff > 5*time.Minute {
+				backoff = 5 * time.Minute
+			}
+		} else {
+			delay = period
+			backoff = period
+		}
+		delay = time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4))
+		if delay > 5*time.Minute {
+			delay = 5 * time.Minute
+		}
+	}
+}

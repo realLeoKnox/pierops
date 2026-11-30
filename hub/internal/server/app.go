@@ -8,6 +8,7 @@ import (
 	"github.com/komari-monitor/komari/internal/config"
 	"github.com/komari-monitor/komari/internal/machine"
 	"github.com/komari-monitor/komari/internal/mtlstransport"
+	provisionweb "github.com/komari-monitor/komari/web/provisioning"
 )
 
 // cleanupFunc is a cleanup action run during shutdown.
@@ -26,6 +27,7 @@ type App struct {
 	machine                 *machine.Service
 	mtlsConfig              *mtlstransport.Config
 	mtlsServer              *http.Server
+	provisioning            *provisionweb.Handler
 	reload                  *ReloadManager
 	dbReady                 bool
 	oauthReady              bool

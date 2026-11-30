@@ -3,6 +3,7 @@ package flags_pkg
 import v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 
 type Config struct {
+	ProvisioningManifest   string `json:"provisioning_manifest" env:"AGENT_PROVISIONING_MANIFEST"`
 	AuthMode               string `json:"auth_mode" env:"AGENT_AUTH_MODE"`
 	IdentityDir            string `json:"identity_dir" env:"AGENT_IDENTITY_DIR"`
 	ServerCACert           string `json:"server_ca_cert" env:"AGENT_SERVER_CA_CERT"`
