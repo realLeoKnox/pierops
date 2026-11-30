@@ -517,6 +517,33 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	})
 	proposal := v2.ConfigProposal{SchemaVersion: 1, NodeUUID: enrolled.NodeUUID, Revision: 1, IssuedAt: time.Now().Add(-time.Second).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(), Monitoring: v2.MonitoringConfig{ReportIntervalSeconds: 2, BasicInfoMinutes: 1}}
 	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
+	// Inspect the real dedicated route with the currently persisted (possibly
+	// rotated) identity; status codes only, never response bodies or secrets.
+	wait("actual configuration sync route", func() bool {
+		pointer, e := os.ReadFile(filepath.Join(identity, "active_generation"))
+		if e != nil {
+			return false
+		}
+		gen := filepath.Join(identity, "generations", strings.TrimSpace(string(pointer)))
+		pair, e := tls.LoadX509KeyPair(filepath.Join(gen, "chain.crt"), filepath.Join(gen, "node.key"))
+		if e != nil {
+			return false
+		}
+		probe := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}}}
+		defer probe.CloseIdleConnections()
+		req, _ := http.NewRequest("GET", "https://"+machineAddress+"/api/agent/config/sync", nil)
+		req.Header.Set("X-PierOps-Config-Revision", "0")
+		res, e := probe.Do(req)
+		if e != nil {
+			t.Log("configuration probe transport unavailable")
+			return false
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Logf("configuration probe status=%d", res.StatusCode)
+		}
+		return res.StatusCode == 200
+	})
 	wait("actual Agent candidate ACK", func() bool {
 		var result struct{ Revision uint64 }
 		configDB.Table("provisioning_config_receipts").Where("node_uuid = ?", enrolled.NodeUUID).First(&result)
