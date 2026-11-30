@@ -447,6 +447,7 @@ func TestMTLSTransportSecurityAndLifecycle(t *testing.T) {
 			t.Fatal("untrusted client CA authenticated")
 		}
 	})
+	t.Run("configuration-admin-and-pull", f.configurationAdminAndPull)
 	t.Run("ca-revocation-disconnects-wss", func(t *testing.T) {
 		n := f.node(t, true)
 		conn := f.socket(t, n)

@@ -59,9 +59,15 @@ func checkReceiptHead(tx *gorm.DB, head configHead) error {
 	return nil
 }
 
+// Preserve PKI's full certificate fingerprint domain instead of accepting an
+// untyped bare digest or silently rewriting verified identity metadata.
+func certificateFingerprint(value string) bool {
+	return strings.HasPrefix(value, "sha256:") && lowerHex(strings.TrimPrefix(value, "sha256:"), 64)
+}
+
 func (s *Store) checkReceipt(tx *gorm.DB, row configReceipt) error {
 	ack := v2.ConfigAck{Version: v2.ConfigAckVersion, Mode: v2.ConfigCandidateAccepted, Revision: row.Revision, Digest: row.Digest}
-	if receiptResult(row).ValidateFor(row.NodeUUID, ack) != nil || !lowerHex(row.Serial, 32) || !lowerHex(row.Fingerprint, 64) {
+	if receiptResult(row).ValidateFor(row.NodeUUID, ack) != nil || !lowerHex(row.Serial, 32) || !certificateFingerprint(row.Fingerprint) {
 		return ErrStoreIntegrity
 	}
 	var publication configRevision
@@ -88,7 +94,7 @@ func (s *Store) checkReceipt(tx *gorm.DB, row configReceipt) error {
 // verified machine context under WithIdentity. Expired published candidates can
 // still be reported; this records receipt, not permission to apply them now.
 func (s *Store) acknowledge(ctx context.Context, node, serial, fingerprint string, ack v2.ConfigAck) (v2.ConfigReceipt, error) {
-	if ack.Validate() != nil || !lowerHex(serial, 32) || !lowerHex(fingerprint, 64) {
+	if ack.Validate() != nil || !lowerHex(serial, 32) || !certificateFingerprint(fingerprint) {
 		return v2.ConfigReceipt{}, ErrInvalidPublish
 	}
 	var result v2.ConfigReceipt

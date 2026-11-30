@@ -12,7 +12,7 @@ import (
 )
 
 var ackSerial = strings.Repeat("1", 32)
-var ackFingerprint = strings.Repeat("a", 64)
+var ackFingerprint = "sha256:" + strings.Repeat("a", 64)
 
 func publicationAck(p Publication) v2.ConfigAck {
 	return v2.ConfigAck{Version: 1, Mode: v2.ConfigCandidateAccepted, Revision: p.Revision, Digest: p.Digest}
@@ -37,7 +37,7 @@ func TestCandidateReceiptMonotonicIdempotentAndReopen(t *testing.T) {
 		t.Fatal(first)
 	}
 	*now = now.Add(time.Second)
-	repeated, err := s.Acknowledge(ctx, configTestNode, strings.Repeat("2", 32), strings.Repeat("b", 64), publicationAck(p1))
+	repeated, err := s.Acknowledge(ctx, configTestNode, strings.Repeat("2", 32), "sha256:"+strings.Repeat("b", 64), publicationAck(p1))
 	if err != nil || first != repeated {
 		t.Fatal("retry changed original receipt after cert rotation", repeated, err)
 	}
@@ -101,6 +101,11 @@ func TestCandidateAckBindingAndIntegrity(t *testing.T) {
 	}
 	if _, err := s.Acknowledge(ctx, configTestNode, "invalid", ackFingerprint, ack); !errors.Is(err, ErrInvalidPublish) {
 		t.Fatal("unbound cert accepted", err)
+	}
+	for _, fingerprint := range []string{strings.Repeat("a", 64), "sha256:" + strings.Repeat("A", 64), "sha512:" + strings.Repeat("a", 64), "sha256:short"} {
+		if _, err := s.Acknowledge(ctx, configTestNode, ackSerial, fingerprint, ack); !errors.Is(err, ErrInvalidPublish) {
+			t.Fatal("noncanonical PKI certificate fingerprint accepted", err)
+		}
 	}
 	receipt, err := s.Acknowledge(ctx, configTestNode, ackSerial, ackFingerprint, ack)
 	if err != nil {
