@@ -1068,3 +1068,13 @@
 - 环境处理：初次常规生命周期测试曾出现已有后台活动与 TempDir 清理竞争；后续完整 race 通过。新 TLS 集成独立初始化全局 dbcore 后会留下已关闭单例，改为现有生命周期测试的新子用例（在 Issuer 撤销用例之前），不删除或放宽原断言。限流单测改读取 Gin 当前 ResponseWriter 状态，避免把尚未 flush 的 Recorder 默认 200 当作结果；处理逻辑未放宽。
 - 文档：同步 PROVISIONING/ACCESS/README/ROADMAP/ARCHITECTURE，明确当前只完成 Hub 适配层；密钥安全装载、可信公钥固定、独立回滚水位、Agent 拉取/ACK/原子接受/自动应用仍未接通，不能宣称已生产启用。下一切片为 P10.5-E Agent 拉取与持久状态。
 - 对应提交：本次提交。
+
+### 085 — 2026-11-30 — P10.5-E Agent mTLS 候选接收与持久水位首片（Codex）
+
+- 基线：`c32fd68`，工作树干净，fetch 后 main 与远端一致。沿 Identity 路线实现候选接收框架，不开始 Executor/P11/P12，不操作 VPS。
+- 改动：Agent `internal/provisioning` 新增 Receiver、Unix 受限目录存储和隔离测试；Pull 仅接具体 mtlstransport.Client、固定路径、15 秒/128 KiB 上限、无重定向或 Legacy 回退，读完整响应后检查当前时间与取消。签名固定公钥独立注入，未加自动信任入口。
+- 决定：初始化必须显式调用且目录独立为空；正常打开缺失状态失败。UUID/KeyID/规范签名 envelope/revision/接受时间同一文件原子提交，文件及目录 fsync 成功才返回 accepted_candidate_only。进程互斥与 Unix flock 限制并发；写失败使接收者关闭，重新打开决定完整旧/新状态。参照既有 Enrollment 存储的 owner、权限、路径和 os.Root 边界实现，不改动身份存储；非 Unix 安全失败。
+- 权限与恢复：接受和 Current 均重算请求、本地与环境交集，不改变运行时能力或票据/helper。重启按原接受时间核验签名，过期不清水位，Current 按当前时间拒绝过期使用；后继仍需严格 base+1。rename 前后故障测试模拟不确定提交，不能替代真实断电验收。
+- 实测：Agent 全量 `go test ./...` 通过；provisioning/mtlstransport/enrollment/server race 通过；make vet（含 Windows Agent）、fmt-check、protocol-check、git diff --check 通过。新测试覆盖真实 mTLS 拉取与规范正文、重定向/HTTP 错误/超限/取消、重开防重放、并发 CAS、过期后继、策略收紧、错钥/错节点/状态破坏、权限/符号链接及提交边界恢复。提交前执行公开内容与全部可达历史等价扫描；远端 Linux 全量/漏洞/三节点 netns 以本次提交 CI 为准。
+- 限制：首片仅候选与水位，无活动指针、应用、ACK、后台轮询或启动接线。Hub 当前 latest-only 与严格连续 revision 下离线漏版将拒绝，需后续补版/重同步协议。完整旧状态回滚、管理员重置、初始可信固定/密钥轮换和独立外部水位尚未解决，不能据此宣称生产可用。文档同步 PROVISIONING/ROADMAP/ARCHITECTURE/README，并修正 README 中仍把 P10.5 整体标为未开始的旧状态文字。
+- 对应提交：本次提交。
