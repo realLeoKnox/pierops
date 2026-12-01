@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/komari-monitor/komari/database/models"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"gorm.io/gorm"
 )
@@ -78,9 +79,16 @@ func (s *Store) ReviewContext(ctx context.Context, node string) (ConfigurationCo
 		return out, nil
 	})
 }
-func (s *Store) PublishReviewed(ctx context.Context, node, actor, requestID string, p v2.ConfigProposal, generation uint64, keyID string, deadline int64) (Publication, error) {
+func (s *Store) PublishReviewed(ctx context.Context, node, actor, requestID string, p v2.ConfigProposal, generation uint64, keyID string, deadline int64, activityAudit uint64) (Publication, error) {
 	return guardedResult(s, ctx, true, func(s *Store) (Publication, error) {
 		if deadline <= s.clock().Unix() {
+			return Publication{}, v2.ErrConfigRevision
+		}
+		var latest uint64
+		if e := s.db.WithContext(ctx).Model(&models.OperationAudit{}).Select("COALESCE(MAX(id),0)").Where("action = ? AND client_uuid = ?", "config.active", node).Scan(&latest).Error; e != nil {
+			return Publication{}, e
+		}
+		if latest != activityAudit {
 			return Publication{}, v2.ErrConfigRevision
 		}
 		epoch := uint64(0)

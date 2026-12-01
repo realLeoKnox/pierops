@@ -18,6 +18,7 @@ import (
 )
 
 type configurationReview struct {
+	ActivityAudit   uint64
 	Actor           string
 	Node            string
 	Proposal        v2.ConfigProposal
@@ -128,7 +129,11 @@ func (h *Handler) AdminPreview(c *gin.Context) {
 	raw, _ := json.Marshal(req.Proposal)
 	var proposal v2.ConfigProposal
 	json.Unmarshal(raw, &proposal)
-	h.reviews[id] = configurationReview{Actor: meta.Principal.UserUUID, Node: node, Proposal: proposal, TrustGeneration: basis.TrustGeneration, KeyID: basis.SigningKeyID, Expires: deadline}
+	activityAudit := uint64(0)
+	if basis.Activity != nil {
+		activityAudit = basis.Activity.AuditID
+	}
+	h.reviews[id] = configurationReview{ActivityAudit: activityAudit, Actor: meta.Principal.UserUUID, Node: node, Proposal: proposal, TrustGeneration: basis.TrustGeneration, KeyID: basis.SigningKeyID, Expires: deadline}
 	h.reviewMu.Unlock()
 	effective, blocked := []string{}, []string{}
 	known := basis.Activity != nil && basis.Activity.Report.PolicyReported
@@ -179,7 +184,7 @@ func (h *Handler) AdminReviewedPublish(c *gin.Context) {
 			return e
 		}
 		var e error
-		result, e = h.store.PublishReviewed(ctx, node, meta.Principal.UserUUID, c.GetHeader("Idempotency-Key"), review.Proposal, review.TrustGeneration, review.KeyID, review.Expires)
+		result, e = h.store.PublishReviewed(ctx, node, meta.Principal.UserUUID, c.GetHeader("Idempotency-Key"), review.Proposal, review.TrustGeneration, review.KeyID, review.Expires, review.ActivityAudit)
 		return e
 	})
 	if e != nil {
