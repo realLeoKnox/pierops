@@ -418,7 +418,8 @@ func HandleAdminRevokeGrant(c *gin.Context)    { withDefault(c, (*Handler).Handl
 func HandleAdminListIdentities(c *gin.Context) { withDefault(c, (*Handler).HandleAdminListIdentities) }
 func HandleAdminListAudits(c *gin.Context)     { withDefault(c, (*Handler).HandleAdminListAudits) }
 
-func authorizeAdminMutation(c *gin.Context) bool {
+func authorizeAdminMutation(c *gin.Context) bool { return authorizeAdminJSON(c, true) }
+func authorizeAdminJSON(c *gin.Context, sensitive bool) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, enrollsvc.MaxEnrollmentBodyLen)
 	c.Header("Cache-Control", "no-store")
 	if !api.AuthorizeOperation(c, access.Manage, "") {
@@ -436,9 +437,11 @@ func authorizeAdminMutation(c *gin.Context) bool {
 		api.RespondError(c, http.StatusForbidden, "cross-site enrollment administration denied")
 		return false
 	}
-	if err := api.VerifySensitive2FA(c); err != nil {
-		api.RespondError(c, http.StatusUnauthorized, "sensitive operation verification required")
-		return false
+	if sensitive {
+		if err := api.VerifySensitive2FA(c); err != nil {
+			api.RespondError(c, http.StatusUnauthorized, "sensitive operation verification required")
+			return false
+		}
 	}
 	return true
 }
@@ -462,3 +465,7 @@ func adminOriginMatches(origin string, r *http.Request) bool {
 // AuthorizeAdminMutation shares the existing owner/RBAC, same-origin JSON and
 // sensitive-operation verification boundary with Identity Center.
 func AuthorizeAdminMutation(c *gin.Context) bool { return authorizeAdminMutation(c) }
+
+// AuthorizeAdminPreview shares owner/JSON/origin checks without sensitive step-up.
+// It is for unsigned, non-persistent preview only; publishing must use Mutation.
+func AuthorizeAdminPreview(c *gin.Context) bool { return authorizeAdminJSON(c, false) }

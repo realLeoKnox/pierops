@@ -11,6 +11,8 @@ import (
 // ConfigActiveReport is a machine-authenticated claim, never remote attestation.
 // Candidate ACK remains a separate unchanged protocol.
 type ConfigActiveReport struct {
+	PolicyReported    bool                `json:"local_policy_reported,omitempty"`
+	CapabilityMask    uint16              `json:"local_capability_mask,omitempty"`
 	Version           int                 `json:"version"`
 	AcceptedRevision  uint64              `json:"accepted_revision"`
 	ActiveRevision    uint64              `json:"active_revision"`
@@ -41,6 +43,9 @@ func (r ConfigActiveReport) Validate() error {
 			return errors.New("invalid active digest")
 		}
 	}
+	if r.CapabilityMask > 511 || !r.PolicyReported && r.CapabilityMask != 0 {
+		return errors.New("invalid local policy report")
+	}
 	if r.TrustGeneration > math.MaxInt64 || r.TrustGeneration > 0 && r.TrustKeyID == "" || r.TrustKeyID != "" && !ValidConfigKeyID(r.TrustKeyID) {
 		return ErrConfigTrust
 	}
@@ -61,6 +66,10 @@ func (r ConfigActiveReport) Validate() error {
 	case "expired":
 		if r.ActiveRevision == 0 || r.FailureCode != "configuration_expired" {
 			return errors.New("invalid expiration claim")
+		}
+	case "apply_disabled":
+		if r.ActiveRevision == 0 || r.FailureCode != "monitoring_application_disabled" {
+			return errors.New("invalid disabled monitoring claim")
 		}
 	case "apply_failed":
 		if r.FailureCode != "local_validation_failed" {
@@ -93,4 +102,28 @@ func DecodeConfigActiveReport(reader io.Reader) (ConfigActiveReport, error) {
 		return r, errors.New("noncanonical active report")
 	}
 	return r, r.Validate()
+}
+
+var configurationCapabilityOrder = []string{"command.exec", "terminal.open", "file.read", "file.write", "docker.read", "docker.write", "network.read", "network.interface.write", "network.key.rotate"}
+
+// Local policy telemetry is advisory machine self-report, never authorization.
+func ConfigCapabilityMask(values []string) uint16 {
+	var mask uint16
+	for i, name := range configurationCapabilityOrder {
+		for _, v := range values {
+			if v == name {
+				mask |= 1 << i
+			}
+		}
+	}
+	return mask
+}
+func ConfigCapabilityNames(mask uint16) []string {
+	out := []string{}
+	for i, name := range configurationCapabilityOrder {
+		if mask&(1<<i) != 0 {
+			out = append(out, name)
+		}
+	}
+	return out
 }

@@ -394,7 +394,7 @@ func (s *Store) guard(ctx context.Context, write bool, fn func(*Store) error) er
 		if f.ledger.Pending != nil || (fencePoint{marker.Sequence, marker.Digest}) != f.ledger.Committed {
 			return ErrFenceIntegrity
 		}
-		clone := &Store{db: tx, signer: s.signer, clock: s.clock, insideFence: true, administrative: s.administrative, inventory: s.inventory}
+		clone := &Store{db: tx, signer: s.signer, clock: s.clock, insideFence: true, administrative: s.administrative, inventory: s.inventory, reviewDeadline: s.reviewDeadline}
 		if err = fn(clone); err != nil {
 			return err
 		}

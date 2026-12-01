@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import {webcrypto} from 'node:crypto';
 
 const script = readFileSync(new URL('../hub/web/platform/identity.js', import.meta.url), 'utf8');
 const uuid = '11111111-1111-4111-8111-111111111111';
@@ -24,7 +25,7 @@ async function fixture() {
   const document = { getElementById: get, createElement: () => new Element(), querySelectorAll: () => get('nodes').children };
   const fetch = async (url, options) => {
     requests.push({ url, options });
-    if (url.endsWith('/receipt')||url.endsWith('/active')) {
+    if (/\/(receipt|active|context|preview|review-publish)$/.test(url)) {
       const next = replies.shift(); assert.ok(next, 'unexpected receipt request');
       return typeof next === 'function' ? next() : next;
     }
@@ -32,7 +33,7 @@ async function fixture() {
     assert.match(url, /identity\/nodes\?page=0$/);
     return response(200, [{ node_uuid: uuid, name: 'Test node', auth_mode: 'mtls_only', integrity_ok: true }, { node_uuid: other, name: 'Other node', auth_mode: 'mtls_only', integrity_ok: true }]);
   };
-  vm.runInNewContext(script, { document, window: { addEventListener() {} }, fetch, AbortController, setTimeout, clearTimeout, console });
+  vm.runInNewContext(script, { document, window: { addEventListener() {} }, fetch, crypto:webcrypto, AbortController, setTimeout, clearTimeout, console });
   await new Promise(resolve => setImmediate(resolve));
   return { get, requests, replies, load: () => get('readCandidate').click() };
 }
@@ -126,4 +127,31 @@ test('trust revocation and lag are explicit machine reports',async()=>{
  f.replies.push(response(200,d));await f.get('readActive').click();
  assert.match(f.get('activeNotice').textContent,/信任版本落后/);assert.match(f.get('activeNotice').textContent,/已退役或撤销/);
  assert.match(activeDetails(f),/Hub 信任版本 2/);assert.match(activeDetails(f),/节点信任版本（自报） 1/);
+});
+
+
+const configContext=()=>({node_uuid:uuid,revision:0,trust_generation:1,signing_key_id:'config-ed25519-sha256:'+'ab'.repeat(32),keys:[{id:'config-ed25519-sha256:'+'ab'.repeat(32),state:'active'}],current:null,history:[],activity:null});
+const configDraft=f=>f.get('configDraft').listeners.get('submit')({preventDefault(){}});
+const prepareEditor=async()=>{const f=await fixture();f.replies.push(response(200,configContext()));await f.get('configLoad').click();f.get('configReport').value='3';f.get('configBasic').value='5';f.get('configLifetime').value='60';return f;};
+const previewReply=()=>({mode:'unsigned_preview',review_id:'x'.repeat(43),review_expires_at:Math.floor(Date.now()/1000)+120,basis:configContext(),proposal:{node_uuid:uuid,revision:1},local_policy_known:false,effective_capabilities:[],blocked_capabilities:[]});
+test('configuration draft preview never publishes and unknown policy remains unknown',async()=>{
+ const f=await prepareEditor();f.get('configCode').value='must-not-leak';f.replies.push(response(200,previewReply()));await configDraft(f);
+ assert.match(f.get('configNotice').textContent,/尚未签名或发布/);assert.match(f.get('configDiff').children.map(x=>x.textContent).join(' '),/未知/);
+ const req=f.requests.at(-1);assert.ok(req.url.endsWith('/preview'));assert.equal(req.options.headers['X-2FA-Code'],undefined);assert.ok(!req.options.body.includes('must-not-leak'));
+ assert.equal(f.requests.filter(r=>r.url.endsWith('/review-publish')).length,0);
+ f.get('configReport').listeners.get('input')();assert.equal(f.get('configReview').hidden,true);assert.equal(f.get('configPublish').disabled,true);
+});
+test('reviewed publish requires UUID and approval, preserves retry key and clears OTP',async()=>{
+ const f=await prepareEditor();f.replies.push(response(200,previewReply()));await configDraft(f);
+ await f.get('configPublish').click();assert.match(f.get('configNotice').textContent,/完整 UUID/);
+ f.get('configApproved').checked=true;f.get('configConfirm').value=uuid;f.get('configCode').value='123456';f.replies.push(response(401,null));await f.get('configPublish').click();
+ const first=f.requests.at(-1);assert.ok(first.url.endsWith('/review-publish'));assert.equal(first.options.headers['X-2FA-Code'],'123456');assert.equal(f.get('configCode').value,'');assert.ok(!first.options.body.includes('123456'));
+ f.replies.push(response(200,{node_uuid:uuid,revision:1,audit_id:42,digest:'ab'.repeat(32)}));await f.get('configPublish').click();assert.equal(first.options.headers['Idempotency-Key'],f.requests.at(-1).options.headers['Idempotency-Key']);assert.match(f.get('configNotice').textContent,/尚未确认节点接受或应用/);
+});
+test('late configuration context and preview cannot overwrite another selected node',async()=>{
+ const f=await fixture();let resolve;f.replies.push(()=>new Promise(r=>resolve=r));const pending=f.get('configLoad').click();await f.get('nodes').children[1].click();resolve(response(200,configContext()));await pending;assert.equal(f.get('configBasis').children.length,0);assert.equal(f.get('configPreview').disabled,true);
+});
+
+test('retained overlay with application disabled never displays current application',async()=>{
+ const f=await fixture();const d=activeData();d.activity.report.apply_status='apply_disabled';d.activity.report.failure_code='monitoring_application_disabled';d.activity.report.effective_monitoring={report_interval_seconds:7,basic_info_minutes:3};f.replies.push(response(200,d));await f.get('readActive').click();assert.match(f.get('activeNotice').textContent,/本次进程未启用监控参数应用/);assert.match(activeDetails(f),/7 秒/);
 });

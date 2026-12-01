@@ -161,3 +161,21 @@ pierops-agent config-discard-progress --manifest /secure/agent/provisioning.json
 - `config-discard-progress` 只在完整独立 Fence 成立时放弃非接受进度，要求已独立复核的完整进度文件摘要和理由。先持久记入恢复记录，才重建基于当前 accepted 的空进度；不降低 accepted、active、trust，不修改 UUID/身份/本机能力。每个 Fence 最多 32 条人工复核，耗尽后需要负责人审查，不静默截断审计。
 
 信任更新途中进度绑定的旧 generation 不再匹配，先带外复核新策略及确切历史证据，再明确放弃旧进度并从原 accepted 重新同步。没有可信 anchor、独立信任材料或可验证向前目标时必须停住：从可信带外备份恢复所有必要证据，或由管理员撤销旧身份并建立明确的新机器身份；工具不承诺自动修复全部可信状态同时丢失。无独立 Fence 的遗留候选不能使用受保护恢复，禁止通过删除 accepted/Fence/identity 来迁移。
+
+## P10.5-F3：轻量配置编辑、预演与发布
+
+Identity Center 的“监控配置 · 草稿与发布”先显式读取依据，不随节点列表逐个拉取配置。显示目标 UUID、基础 revision、当前有效期、签发 KeyID、信任 generation/每键状态；本机基础参数、能力策略和活动参数都标注为**节点自报，可能陈旧**，无报告时为未知。
+
+流程：读取依据 → 编辑未签名草稿 → 服务端 Preview → Review 差异 → UUID/复核确认 → Step-up → 签名 Publish。预演复用 owner、同源 JSON、节点授权，但不触发签名、发布或持久 revision；二次验证码只在最终发布发送，输入后清除，不保存在草稿/预演/持久审计中。服务端保留最多 128 份短期（最多 120 秒）不可变预演，随机 256 bit 引用绑定会话用户、节点、完整 proposal、信任 generation/签发键和期限；重启后预演失效，不能用旧预演绕过刷新。
+
+新管理接口：
+
+- GET `/api/admin/config/nodes/:uuid/context`：只读最近 20 版已核实原始参数、当前签发信任和机器自报；已过期历史仍可查看，不作为当前授权。
+- POST `.../preview`：`confirm_uuid` + `proposal`，返回 `unsigned_preview` 与短期 `review_id`、依据和差异输入。能力交集仅根据已收到的本机策略自报预演；未知时不捏造交集，更不启用权限。
+- POST `.../review-publish`：`confirm_uuid` + `review_id`，另带 Idempotency-Key / X-2FA-Code（启用时）；重新检查 owner/origin/step-up/当前机器身份及冻结撤销状态，在受保护事务内核对信任 generation/实际 active 签发键、预演截止，并沿用原 CAS/幂等/事务审计。冲突需刷新预演。
+
+已有 `/publish` 为兼容既有受控工具保留相同 owner/同源/step-up/节点 gate/CAS/审计边界；它不接受 `review_id`，不表示已经通过新页面复核。新页面只使用 `review-publish`，前端显示不能替代服务端校验。
+
+“复制为新版本草稿”只复制选定历史的两个监控参数及能力预演请求，再按当前 base 创建下一 revision，重新预演/二次验证/签名；不重放旧签名、不降低版本或恢复旧信任。发布成功只显示 publication 审计编号/摘要；候选接受与活动自报仍分别读取，不宣称应用成功。输入改变、节点切换、预演过期或竞争发布均撤销旧前端确认；相同预演的网络重试保留同一 Idempotency-Key。
+
+升级顺序为 Hub 先、Agent 后。旧 Agent 未上报本机策略/基础参数时界面显示未知；新增自报字段不扩展权限。新 Agent 对旧 Hub 的严格旧活动报告入口可能被拒绝，不能因此降级认证或修改原候选 ACK。

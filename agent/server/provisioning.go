@@ -123,7 +123,7 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 				basic = time.Minute
 			}
 			caps := flags.ProvisioningCapabilities()
-			snapshot, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: report.Seconds(), BasicMinutes: int(basic / time.Minute)}, caps, caps, time.Now().UTC())
+			snapshot, err := receiver.ActivitySnapshotMode(v2.EffectiveMonitoring{ReportSeconds: report.Seconds(), BasicMinutes: int(basic / time.Minute)}, caps, caps, time.Now().UTC(), m.ApplyMonitoring)
 			if err != nil {
 				return nil
 			}

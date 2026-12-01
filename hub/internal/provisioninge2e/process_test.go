@@ -928,7 +928,17 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	proposal.IssuedAt = time.Now().Add(-time.Second).Unix()
 	proposal.ExpiresAt = time.Now().Add(30 * time.Second).Unix()
 	proposal.Monitoring.ReportIntervalSeconds = 4
-	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
+	previewResponse := owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/preview", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": proposal})
+	var reviewed struct {
+		ReviewID string `json:"review_id"`
+		Mode     string `json:"mode"`
+	}
+	if json.Unmarshal(previewResponse["data"], &reviewed) != nil || reviewed.ReviewID == "" || reviewed.Mode != "unsigned_preview" {
+		t.Fatal("formal unsigned preview response")
+	}
+	owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/review-publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "review_id": reviewed.ReviewID})
+	t.Log("formal unsigned preview → owner review-publish signed cross-key revision 2")
+
 	wait("second active revision", func() bool {
 		raw, e := os.ReadFile(filepath.Join(candidate, "active.json"))
 		if e != nil {

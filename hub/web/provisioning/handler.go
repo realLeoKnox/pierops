@@ -29,6 +29,8 @@ import (
 const MaxPublishBytes = 16 * 1024
 
 type Handler struct {
+	reviewMu  sync.Mutex
+	reviews   map[string]configurationReview
 	seenMu    sync.Mutex
 	seen      map[string]activitySeen
 	store     *store.Store

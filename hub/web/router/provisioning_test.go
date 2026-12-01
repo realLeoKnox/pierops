@@ -9,6 +9,9 @@ func TestDefaultConfigurationRoutesRemainDisabled(t *testing.T) {
 	r := operationRouter(t)
 	for _, methodPath := range []struct{ method, path string }{
 		{"POST", "/api/admin/config/nodes/node-a/publish"},
+		{"POST", "/api/admin/config/nodes/node-a/preview"},
+		{"POST", "/api/admin/config/nodes/node-a/review-publish"},
+		{"GET", "/api/admin/config/nodes/node-a/context"},
 		{"GET", "/api/admin/config/nodes/node-a/current"},
 		{"GET", "/api/admin/config/nodes/node-a/receipt"},
 	} {

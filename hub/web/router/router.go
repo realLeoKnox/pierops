@@ -107,6 +107,9 @@ func registerAdminRoutes(r *gin.Engine) { registerAdminRoutesWithProvisioning(r,
 func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provisionweb.Handler) {
 	g := r.Group("/api/admin", api.RequireRole(api.RoleAdmin), api.RequirePlatformAccess(), security.RequireAdminMutation())
 	g.POST("/config/nodes/:uuid/publish", configuration.AdminPublish)
+	g.GET("/config/nodes/:uuid/context", configuration.AdminContext)
+	g.POST("/config/nodes/:uuid/preview", configuration.AdminPreview)
+	g.POST("/config/nodes/:uuid/review-publish", configuration.AdminReviewedPublish)
 	g.GET("/config/nodes/:uuid/current", configuration.AdminCurrent)
 	g.GET("/config/nodes/:uuid/receipt", configuration.AdminReceipt)
 	g.GET("/config/nodes/:uuid/active", configuration.AdminActive)

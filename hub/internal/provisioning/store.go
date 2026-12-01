@@ -71,6 +71,7 @@ type Store struct {
 	clock          func() time.Time
 	fence          *storeFence
 	administrative bool
+	reviewDeadline int64
 	insideFence    bool
 	inventory      func() ([]ed25519.PublicKey, error)
 }
@@ -224,6 +225,9 @@ func (s *Store) publish(ctx context.Context, node, actor, requestID string, prop
 			return v2.ErrConfigRevision
 		}
 		now = s.clock().UTC()
+		if s.reviewDeadline != 0 && now.Unix() >= s.reviewDeadline {
+			return v2.ErrConfigRevision
+		}
 		signed, err := s.signer.Sign(node, head.Revision, proposal, now)
 		if err != nil {
 			return err

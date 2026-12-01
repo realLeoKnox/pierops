@@ -1255,3 +1255,21 @@
 103 CI 修正记录：F2 提交 183be5e 的 CI #69（46568266064）中，真实 Agent 已通过两页原始证据恢复并接受/激活 v19；随后原冻结断言错误地仍以恢复前 v2 比较，导致主测试失败，其他三项通过。将冻结基线明确更新为刚验证的 v19 完整候选字节，保持冻结后字节完全一致的原安全要求，不删断言、不增加跳过；本次独立修复后重跑完整 CI。
 
 103 CI 时钟补记：冻结基线修复提交 47d0e3c 的 CI #70（46569383258）正式 Hub/Agent 完整流程已通过（含两页恢复与冻结保持）。race 阶段触发原真实 TLS 单测的秒边界：PullSync 以实际当前时间持久接受，后续 ActivitySnapshot 却使用测试开始时截断的旧 now，跨秒后正确报告 clock rollback/local_state_unverifiable，和该测试期待的历史 gap 分类冲突。将两处真实网络后的快照观察时间改为 time.Now().UTC()，保留所有状态/原因/revision 断言，显式时钟回退拒绝测试继续保留。该修复独立提交并重跑完整 CI。
+
+### 104 · 2026-12-01 · P10.5-F3 配置草稿、预演、复核与受控发布
+
+- 目标：以既有轻量 Identity Center 完成两个监控参数的日常编辑/预演/发布及新 revision 回退。
+- 改动：Hub ReviewContext/PublishReviewed、短期有界 review 引用、新 owner 管理路由、同源预演授权拆分（原变更入口仍要求 step-up）、双端可比较的本机能力 mask 自报、轻量 HTML/JS 编辑器及 Go/JS 回归。
+- 决定：预演不签名/不持久发布/不要求 TOTP，最终发布仍复用 owner/同源/JSON/step-up/UUID/Idempotency-Key/mTLS 节点 gate；服务端保留不可变 proposal 和会话用户/节点/信任/期限绑定，不接受前端修改预演内容。最多 128 份/120 秒预演，重启丢弃；最终受保护事务重核签发信任、期限并 CAS。旧受控 publish API 保留原独立安全边界，新页面只调用 reviewed-publish。历史参数复制为新草稿，签新 revision。
+- 实际验证：相关 Hub/Agent 单测通过；JS 11 项通过，覆盖未签名预演/未知策略、UUID 复核、TOTP 只在最终头部传输且清除、重试幂等键、输入失效及切换节点迟到响应隔离。真实 HTTP 新增 owner/非 owner、无 step-up、跨站、并发 CAS、重复提交仅一审计、冻结拒绝；核心测试覆盖信任变化/过期预演拒绝与新 revision 回退。曾将新 HTTP 测试作为第二个顶层共享 DB fixture，暴露原全局连接在另一 fixture 清理后关闭；将新场景并入原 fixture 的独立子测试，未删除/跳过原测试或改动安全断言，完整 race 重跑结果后续补记。
+- 浏览器：本地**隔离模拟数据**检查真实 HTML/JS 的桌面及 390×844 移动布局、历史复制 5→6、未知策略差异复核、UUID/勾选及发布结果；移动页面宽 390、内容宽 390，无横向页面溢出。该检查只证明 UI，真实授权由 Go HTTP/正式进程验收证明；临时页及服务已关闭，没有访问 VPS。
+- 未完成：F4 性能定位/测量优化和 F5 正式程序全阶段复核/交接仍待完成；F2 正式进程 CI #69 仍待最终结果，不把本地或模拟页面当作 Linux 部署验收。本条不声明 P10.5-F 完成。
+- 提交：本次提交。
+
+104 验证补记：修正新测试 fixture 接入后，完整 `web/machine` 及 provisioning、enrollment、router、协议的 `-count=1 -race` 全部通过；Agent provisioning/protocol/server race 及 vet 通过，11 项 UI 检查和 fmt/protocol 检查通过。未扩大任何测试跳过范围。
+
+104 状态语义补记：准备正式 Release 模式对比时发现，管理员本地关闭 ApplyMonitoring 后，保留 active.json 的候选进程可能仍把此前活动覆盖作为当前有效参数自报。已让报告显式接收本进程 opt-in；这种情况报告 apply_disabled/monitoring_application_disabled 及实际本机基础参数，保留原活动证据/水位，不再把持久旧记录当作当前应用。新增回归验证，未修改能力边界。
+
+104 交付前补记：为排除未提交性能优化对本切片验证的影响，已将暂存区源码归档到独立临时目录，按双模块分别执行核心 race、Agent vet/Windows vet；Hub provisioning、HTTP/机器、enrollment、router、协议及 Agent provisioning/server/protocol 全部通过。新增 apply_disabled 与策略遥测检查后 UI 共 12 项。未将临时源码、模拟状态、构建二进制或剖析文件加入仓库。
+
+103 最终远端结果：时钟修复提交 `8047112` 的 CI #71（46570650467）四项全部通过，正式 Hub/Agent 两页恢复、冻结保持和完整 test/race/vet/公开检查、netns/容器/漏洞检查均通过。#69/#70 的失败作为诊断记录保留，不作为成功证据。104 的纯暂存区版本（尚不包含性能扫描优化及后续 F5）已在独立副本完成核心 race/vet/Windows vet，发布前检查覆盖签名瞬间的预演截止。

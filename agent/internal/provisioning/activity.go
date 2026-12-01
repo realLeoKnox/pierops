@@ -18,10 +18,17 @@ import (
 // ActivitySnapshot reports monitoring only. It grants no operational capability
 // and a successful authenticated report is never proof of runtime memory.
 func (r *Receiver) ActivitySnapshot(base v2.EffectiveMonitoring, local, supported []string, now time.Time) (v2.ConfigActiveReport, error) {
+	return r.ActivitySnapshotMode(base, local, supported, now, true)
+}
+
+// ActivitySnapshotMode describes this process's actual monitoring opt-in. A
+// retained active.json is evidence of a prior activation, not proof this process
+// currently applies that overlay when local ApplyMonitoring has been disabled.
+func (r *Receiver) ActivitySnapshotMode(base v2.EffectiveMonitoring, local, supported []string, now time.Time, apply bool) (v2.ConfigActiveReport, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	protection := r.checkProtection()
-	report := v2.ConfigActiveReport{TrustGeneration: r.verifier.epoch(), TrustKeyID: v2.ConfigSigningKeyID(r.verifier.pinned), BaseReportSeconds: base.ReportSeconds, BaseBasicMinutes: base.BasicMinutes, Version: 1, AcceptedRevision: r.state.Revision, ApplyStatus: "accepted_not_applied", Effective: base}
+	report := v2.ConfigActiveReport{PolicyReported: true, CapabilityMask: v2.ConfigCapabilityMask(local), TrustGeneration: r.verifier.epoch(), TrustKeyID: v2.ConfigSigningKeyID(r.verifier.pinned), BaseReportSeconds: base.ReportSeconds, BaseBasicMinutes: base.BasicMinutes, Version: 1, AcceptedRevision: r.state.Revision, ApplyStatus: "accepted_not_applied", Effective: base}
 	if p := r.verifier.policy(); p != nil {
 		report.TrustKeyID = p.ActiveKeyID()
 	}
@@ -66,6 +73,11 @@ func (r *Receiver) ActivitySnapshot(base v2.EffectiveMonitoring, local, supporte
 	if protection == nil && now.Unix() >= r.state.AcceptedAt && r.historyRecovery && report.ApplyStatus != "recovery_required" && report.ApplyStatus != "trust_update_required" {
 		report.ApplyStatus = "recovery_required"
 		report.FailureCode = "history_recovery_required"
+	}
+	if !apply && report.ApplyStatus == "active" {
+		report.ApplyStatus = "apply_disabled"
+		report.FailureCode = "monitoring_application_disabled"
+		report.Effective = base
 	}
 	return report, report.Validate()
 }

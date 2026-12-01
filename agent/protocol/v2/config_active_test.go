@@ -38,3 +38,24 @@ func TestConfigActiveReportStrictIndependentContract(t *testing.T) {
 	}
 
 }
+
+func TestLocalPolicyTelemetryAndDisabledApplication(t *testing.T) {
+	names := ConfigCapabilityNames(511)
+	if len(names) != 9 || ConfigCapabilityMask(names) != 511 {
+		t.Fatal("capability telemetry mismatch")
+	}
+	r := ConfigActiveReport{Version: 1, AcceptedRevision: 1, ActiveRevision: 1, ActiveDigest: "abababababababababababababababababababababababababababababababababababababababababab", ApplyStatus: "apply_disabled", FailureCode: "monitoring_application_disabled", Effective: EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, PolicyReported: true}
+	r.ActiveDigest = string(bytes.Repeat([]byte{'a'}, 64))
+	if r.Validate() != nil {
+		t.Fatal("disabled application rejected")
+	}
+	r.CapabilityMask = 512
+	if r.Validate() == nil {
+		t.Fatal("unknown capability mask")
+	}
+	r.CapabilityMask = 1
+	r.PolicyReported = false
+	if r.Validate() == nil {
+		t.Fatal("unattributed policy")
+	}
+}
