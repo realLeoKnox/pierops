@@ -1005,14 +1005,38 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e = process.Process.Signal(syscall.SIGCONT); e != nil {
 		t.Fatal(e)
 	}
-	gap := activityAt(2, "recovery_required")
-	if gap.Report.FailureCode != "history_recovery_required" || gap.Report.Effective.ReportSeconds != 7 {
-		t.Fatal("bounded history gap was not explicit", gap.Report)
+	// The original bounded Sync endpoint still refuses the gap. Recovery is a
+	// separate fully checked multi-page path, never a latest-head shortcut.
+	if status := machineProbe("/api/agent/config/sync", nil, false); status != 409 {
+		t.Fatal("short sync admitted history gap", status)
+	}
+	recovered := activityAt(19, "active")
+	if recovered.Report.Effective.ReportSeconds != 4 || recovered.Report.TrustGeneration != 1 {
+		t.Fatal("formal paginated recovery report", recovered.Report)
 	}
 	afterGap, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
-	if e != nil || !bytes.Equal(afterGap, candidateBefore) {
-		t.Fatal("gap silently reset or skipped candidate watermark")
+	if e != nil {
+		t.Fatal(e)
 	}
+	var recoveredCandidate struct {
+		Revision uint64
+		Node     string
+	}
+	if json.Unmarshal(afterGap, &recoveredCandidate) != nil || recoveredCandidate.Revision != 19 || recoveredCandidate.Node != enrolled.NodeUUID {
+		t.Fatal("recovery identity/watermark mismatch")
+	}
+	progressBytes, e := os.ReadFile(filepath.Join(candidate, "recovery.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var completedProgress struct {
+		Complete bool
+		Pages    []string
+	}
+	if json.Unmarshal(progressBytes, &completedProgress) != nil || !completedProgress.Complete || len(completedProgress.Pages) != 2 {
+		t.Fatal("recovery did not traverse two original pages")
+	}
+	t.Log("formal Agent verified two immutable recovery pages before accepting/activating revision 19")
 	// The real runtime rechecks historical public material after bootstrap.
 	// A newly introduced CA-purpose key reuse must block config traffic.
 	conflictDir := filepath.Join(pkiDir, "generations", "inventory-conflict")

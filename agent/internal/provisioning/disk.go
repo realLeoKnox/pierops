@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const maxStateBytes = 256 * 1024
@@ -116,6 +117,9 @@ func openDiskStore(path string) (*diskStore, error) {
 func (s *diskStore) close() { s.release(); s.root.Close() }
 func (s *diskStore) read(name string) ([]byte, error) {
 	limit := int64(maxStateBytes)
+	if strings.HasPrefix(name, "recovery-page-") {
+		limit = 3 * 1024 * 1024
+	}
 	if name == "trust.json" {
 		limit = 8 * 1024 * 1024
 	}

@@ -85,7 +85,7 @@ func (r *Receiver) RunSyncReporting(ctx context.Context, client *mtlstransport.C
 		if ctx.Err() != nil {
 			return
 		}
-		call, cancel := context.WithTimeout(ctx, 30*time.Second)
+		call, cancel := context.WithTimeout(ctx, 90*time.Second)
 		stage := "identity_confirm"
 		err := client.Confirm(call)
 		confirmed := err == nil
@@ -95,6 +95,7 @@ func (r *Receiver) RunSyncReporting(ctx context.Context, client *mtlstransport.C
 			_, err = r.PullSync(call, client, local, supported)
 			if errors.Is(err, ErrHistoryRecoveryRequired) {
 				stage = "configuration_recovery_required"
+				_, err = r.PullRecovery(call, client, local, supported)
 			}
 		}
 		if err == nil && after != nil {

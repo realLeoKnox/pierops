@@ -204,7 +204,7 @@ func respondError(c *gin.Context, err error) {
 		c.Status(404)
 	case errors.Is(err, store.ErrInvalidPublish):
 		c.Status(400)
-	case errors.Is(err, v2.ErrConfigRevision), errors.Is(err, store.ErrRequestConflict), errors.Is(err, store.ErrAckConflict):
+	case errors.Is(err, v2.ErrConfigRecovery), errors.Is(err, v2.ErrConfigTrust), errors.Is(err, v2.ErrConfigRevision), errors.Is(err, store.ErrRequestConflict), errors.Is(err, store.ErrAckConflict):
 		api.RespondError(c, 409, "configuration revision or request conflict")
 	default:
 		api.RespondError(c, 503, "configuration unavailable")

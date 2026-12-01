@@ -31,6 +31,7 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 		r := gin.New()
 		r.GET("/api/agent/config", h.MachineCurrent)
 		r.GET("/api/agent/config/sync", h.MachineSync)
+		r.POST("/api/agent/config/recovery", h.MachineRecovery)
 		r.POST("/api/agent/config/ack", h.MachineAck)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/agent/config", nil))
@@ -57,6 +58,7 @@ func TestDisabledAndForgedMachineContext(t *testing.T) {
 	})
 	r.GET("/api/agent/config", h.MachineCurrent)
 	r.GET("/api/agent/config/sync", h.MachineSync)
+	r.POST("/api/agent/config/recovery", h.MachineRecovery)
 	r.POST("/api/agent/config/ack", h.MachineAck)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/agent/config", nil)
@@ -120,5 +122,22 @@ func TestAdmissionIsBounded(t *testing.T) {
 	c.Request = httptest.NewRequest("GET", "/", nil)
 	if _, ok := h.acquire(c); ok || c.Writer.Status() != 503 {
 		t.Fatal("concurrency bound missing")
+	}
+}
+
+func TestRecoveryRejectsMissingOrForgedIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, h := range []*Handler{nil, NewHandler(nil, nil), NewHandler(&store.Store{}, &machine.Service{})} {
+		r := gin.New()
+		r.POST("/recovery", h.MachineRecovery)
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/recovery", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Client-Cert", "forged")
+		req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+		r.ServeHTTP(w, req)
+		if w.Code != 503 && w.Code != 403 {
+			t.Fatal("recovery admitted forged identity", w.Code)
+		}
 	}
 }

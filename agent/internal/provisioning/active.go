@@ -20,12 +20,13 @@ type agentFence struct {
 	state fenceState
 }
 type fenceState struct {
-	Version  int    `json:"version"`
-	Node     string `json:"node"`
-	Key      string `json:"key"`
-	Sequence uint64 `json:"sequence"`
-	Digest   string `json:"digest"`
-	Pending  string `json:"pending,omitempty"`
+	Version  int              `json:"version"`
+	Node     string           `json:"node"`
+	Key      string           `json:"key"`
+	Sequence uint64           `json:"sequence"`
+	Digest   string           `json:"digest"`
+	Pending  string           `json:"pending,omitempty"`
+	Reviews  []RecoveryReview `json:"recovery_reviews,omitempty"`
 }
 type activeState struct {
 	Version     int             `json:"version"`
@@ -111,10 +112,21 @@ func OpenProtectedReceiver(dir, fence, node string, verifier *Verifier, now time
 			return nil, e
 		}
 		s := af.state
+		if len(s.Reviews) > 32 {
+			return nil, errors.New("invalid recovery review history")
+		}
+		for _, review := range s.Reviews {
+			if !validReview(review.Action, review.Reason, review.At) || !isDigest(review.Target) {
+				return nil, errors.New("invalid recovery review")
+			}
+		}
 		if s.Version != 1 || s.Node != node || s.Key != r.state.KeyID || !isDigest(s.Digest) || s.Pending != "" && !isDigest(s.Pending) {
 			return nil, errors.New("agent fence binding invalid")
 		}
 		if s.Pending != "" {
+			if s.Sequence == math.MaxUint64 {
+				return nil, errors.New("agent fence sequence exhausted")
+			}
 			if digest != s.Pending {
 				return nil, errors.New("agent fence recovery required")
 			}
@@ -167,9 +179,9 @@ func (f *agentFence) save() error {
 }
 func (r *Receiver) stateDigest(replace string, data []byte) (string, error) {
 	h := sha256.New()
-	for _, name := range []string{"accepted.json", "active.json", "trust.json"} {
+	for _, name := range []string{"accepted.json", "active.json", "trust.json", "recovery.json"} {
 		b, e := r.disk.read(name)
-		if name == "trust.json" && name != replace && errors.Is(e, os.ErrNotExist) {
+		if (name == "trust.json" || name == "recovery.json") && name != replace && errors.Is(e, os.ErrNotExist) {
 			continue
 		}
 		if name == replace {

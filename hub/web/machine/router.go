@@ -89,6 +89,7 @@ func NewRouterWithProvisioning(service *identity.Service, configuration *provisi
 	})
 	router.GET("/api/agent/config", configuration.MachineCurrent)
 	router.GET("/api/agent/config/sync", configuration.MachineSync)
+	router.POST("/api/agent/config/recovery", configuration.MachineRecovery)
 	router.POST("/api/agent/config/ack", configuration.MachineAck)
 	router.POST("/api/agent/config/active", configuration.MachineActive)
 	router.GET("/api/clients/v2/rpc", client.WebSocketV2RPC)

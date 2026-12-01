@@ -29,6 +29,7 @@ type Receiver struct {
 	active          *activeState
 	applyFailed     bool
 	historyRecovery bool
+	recoveryMu      sync.Mutex
 }
 
 type acceptedState struct {

@@ -92,6 +92,9 @@ func VerifyConfigSyncTrust(s ConfigSync, node string, base uint64, now time.Time
 	})
 }
 func verifyConfigSyncWith(s ConfigSync, node string, base uint64, now time.Time, verify func(SignedConfig, uint64, time.Time, bool) (ConfigProposal, error)) (ConfigProposal, error) {
+	return verifyConfigSyncWithMode(s, node, base, now, verify, true)
+}
+func verifyConfigSyncWithMode(s ConfigSync, node string, base uint64, now time.Time, verify func(SignedConfig, uint64, time.Time, bool) (ConfigProposal, error), live bool) (ConfigProposal, error) {
 	if s.Version != ConfigSyncVersion || s.NodeUUID != node || s.BaseRevision != base || s.HeadRevision == 0 || s.HeadRevision < base || s.HeadRevision-base > MaxConfigSyncRevisions {
 		return ConfigProposal{}, ErrConfigRevision
 	}
@@ -132,6 +135,9 @@ func verifyConfigSyncWith(s ConfigSync, node string, base uint64, now time.Time,
 	}
 	if revision != s.HeadRevision {
 		return ConfigProposal{}, ErrConfigRevision
+	}
+	if !live {
+		return final, nil
 	}
 	return verify(s.Configs[len(s.Configs)-1], s.HeadRevision-1, now, false)
 }

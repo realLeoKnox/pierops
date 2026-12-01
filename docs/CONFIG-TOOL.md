@@ -135,3 +135,29 @@ pierops-agent config-trust --manifest /secure/agent/provisioning.json \
 Agent 策略须为该节点专属导出；generation 与配置 revision 独立。保留原固定配置公钥，原 UUID、accepted/active 和独立 Fence。受保护候选模式也可显式指定 `fence_directory`，但无独立 Fence 的旧候选状态不能直接安装信任更新；不能以删除状态重新初始化来迁移。两个监控参数以外的能力不会因换钥变更。
 
 overlap 键可验证/使用当前配置但不作为 Hub 签发键；retired/revoked 只能验证独立授权的精确历史，不能继续授权活动覆盖。撤销旧活动后回到本机基础参数，保留 revision 水位并报告 `trust_update_required/configuration_key_untrusted`；已过期活动仍报告过期。不能仅凭旧密钥签名的 `issued_at` 信任未知历史。旧 Agent 不理解新信任策略/新键会拒绝新配置，须先带外更新程序和信任，禁止降级签名检查。
+
+## P10.5-F2：长期离线与人工复核
+
+原 `/api/agent/config/sync` 仍只允许最多 16 个连续后继。正式 Agent 遇到 409 时，在原 mTLS、机器身份/撤销/冻结 gate 内调用独立 POST `/api/agent/config/recovery`：绑定本机确切 anchor、固定 target revision/信封摘要、完整有序历史摘要、信任 generation 及每页 cursor/摘要。Hub 后续发布不移动已固定目标；不是跳过历史接受“最新签名”。普通配置签名不能替代带外信任更新。
+
+每页最多 16 个后继并带原 anchor；逐条核验原签名和明确授权的退役/撤销历史，过期中间条目只作证据。最终目标须仍有效、当前可授权并满足本地策略，才能一次提交最终 candidate；只有其后原 Activate 流程可以应用。中间页不改变 accepted/active，不发送中间接受回执。原有效覆盖继续运行，过期仍回本机基础参数。
+
+恢复进度 `recovery.json` 纳入 Agent 外部 Fence，原始页以完整 SHA-256 名称保存在同一私有目录；继续和重启均重验全部证据。预算：4096 个后继、64 MiB 原始页（含重复 anchor）、30 分钟、32 次累计失败/未完成尝试；每次请求先持久记账，成功页仅退还本次记账，不清除过去失败。单次后台最多 16 页/60 秒，单 HTTP 15 秒，外层身份确认/报告任务总时限 90 秒。预算或信任改变后停止自动恢复，保留接受水位。已完成/明确放弃的旧进度被持久替换后，仅清理旧受保护清单引用且摘要吻合的页；不扫描删除其他文件。
+
+Linux Agent 离线工具，须先停止正式 Agent，所有命令都确认现有不可变节点 UUID：
+
+```sh
+pierops-agent config-check --manifest /secure/agent/provisioning.json \
+  --identity-dir /secure/identity --confirm-node NODE_UUID
+pierops-agent config-recover --manifest /secure/agent/provisioning.json \
+  --identity-dir /secure/identity --confirm-node NODE_UUID --reason 'verified forward target'
+pierops-agent config-discard-progress --manifest /secure/agent/provisioning.json \
+  --identity-dir /secure/identity --confirm-node NODE_UUID \
+  --progress-sha256 FULL_REVIEWED_RECOVERY_JSON_SHA256 --reason 'reviewed interrupted recovery'
+```
+
+- `config-check` 逻辑只读，不初始化或自动完成 pending；状态为 clean / pending_forward / pending_old_review_required / inconsistent_review_required。锁文件的打开不代表水位修改。
+- `config-recover` 只完成本地实际摘要恰好等于独立 Fence pending 的**向前**提交，理由/时间/原序列及目标写入同一受保护 Fence 的恢复记录；pending-old、丢失文件、错域和任意旧快照不允许 force-reset。
+- `config-discard-progress` 只在完整独立 Fence 成立时放弃非接受进度，要求已独立复核的完整进度文件摘要和理由。先持久记入恢复记录，才重建基于当前 accepted 的空进度；不降低 accepted、active、trust，不修改 UUID/身份/本机能力。每个 Fence 最多 32 条人工复核，耗尽后需要负责人审查，不静默截断审计。
+
+信任更新途中进度绑定的旧 generation 不再匹配，先带外复核新策略及确切历史证据，再明确放弃旧进度并从原 accepted 重新同步。没有可信 anchor、独立信任材料或可验证向前目标时必须停住：从可信带外备份恢复所有必要证据，或由管理员撤销旧身份并建立明确的新机器身份；工具不承诺自动修复全部可信状态同时丢失。无独立 Fence 的遗留候选不能使用受保护恢复，禁止通过删除 accepted/Fence/identity 来迁移。
