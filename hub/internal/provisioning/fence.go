@@ -349,6 +349,9 @@ func (s *Store) CloseFence() {
 }
 
 func (s *Store) guard(ctx context.Context, write bool, fn func(*Store) error) error {
+	if err := s.checkKeyInventory(); err != nil {
+		return err
+	}
 	if s.fence == nil {
 		return fn(s)
 	}

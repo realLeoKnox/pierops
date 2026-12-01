@@ -3,17 +3,13 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/internal/pki"
 	"github.com/komari-monitor/komari/internal/provisioning"
-	v2 "github.com/komari-monitor/komari/protocol/v2"
 	web "github.com/komari-monitor/komari/web/provisioning"
 )
 
@@ -53,44 +49,9 @@ func (a *App) configureProvisioning(pk *pki.Service, ticket ed25519.PublicKey) e
 	if err != nil {
 		return fail
 	}
-	known, err := pk.Authority().ProvisioningKeys(time.Now().UTC())
-	if err != nil {
-		return fail
-	}
-	known = append(known, ticket)
-	// Explicit ServerAuth roots are required: a system CertPool cannot reliably
-	// expose its complete key inventory. Include leaf/intermediate and root keys.
-	certPath, rootPath := os.Getenv("PIEROPS_MTLS_SERVER_CERT"), os.Getenv("PIEROPS_MTLS_SERVER_CA")
-	if rootPath == "" {
-		return fail
-	}
-	for _, file := range []string{certPath, rootPath} {
-		raw, e := pki.ReadTransportBundle(file)
-		if e != nil {
-			return fail
-		}
-		for len(raw) > 0 {
-			block, rest := pem.Decode(raw)
-			if block == nil {
-				return fail
-			}
-			raw = rest
-			cert, e := x509.ParseCertificate(block.Bytes)
-			if e != nil {
-				return fail
-			}
-			if pub, ok := cert.PublicKey.(ed25519.PublicKey); ok {
-				known = append(known, pub)
-			}
-		}
-	}
-	// Release signing is not implemented in this baseline; explicit release
-	// references, if configured, are checked by LoadSigner as well.
-	pubID := d.ExpectedKeyID
-	for _, pub := range known {
-		if v2.ConfigSigningKeyID(pub) == pubID {
-			return fail
-		}
+	inventory := func() ([]ed25519.PublicKey, error) {
+		refs := append(append([]provisioning.PublicKeyFile{d.TicketKey}, d.CAKeys...), d.ReleaseKeys...)
+		return provisioning.LiveInventory(pk.Authority(), ticket, os.Getenv("PIEROPS_MTLS_SERVER_CERT"), os.Getenv("PIEROPS_MTLS_SERVER_CA"), refs)
 	}
 	db, err := d.OpenDatabase(false)
 	if err != nil {
@@ -102,6 +63,11 @@ func (a *App) configureProvisioning(pk *pki.Service, ticket ed25519.PublicKey) e
 	}
 	store, err := provisioning.OpenFencedStore(db, signer, nil, d.FenceOptions())
 	if err != nil {
+		sql.Close()
+		return fail
+	}
+	if err = store.SetKeyInventory(inventory); err != nil {
+		store.CloseFence()
 		sql.Close()
 		return fail
 	}

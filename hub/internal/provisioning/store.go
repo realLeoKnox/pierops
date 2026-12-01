@@ -71,6 +71,7 @@ type Store struct {
 	clock       func() time.Time
 	fence       *storeFence
 	insideFence bool
+	inventory   func() ([]ed25519.PublicKey, error)
 }
 
 // NewStore does not migrate or start anything. Only SQLite is supported. The

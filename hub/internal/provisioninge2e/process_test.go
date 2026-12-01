@@ -938,6 +938,42 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e != nil || !bytes.Equal(afterGap, candidateBefore) {
 		t.Fatal("gap silently reset or skipped candidate watermark")
 	}
+	// The real runtime rechecks historical public material after bootstrap.
+	// A newly introduced CA-purpose key reuse must block config traffic.
+	conflictDir := filepath.Join(pkiDir, "generations", "inventory-conflict")
+	if e = os.Mkdir(conflictDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(conflictDir) // only this explicitly disposable test directory
+	template := &x509.Certificate{SerialNumber: big.NewInt(999), Subject: pkix.Name{CommonName: "isolated inventory conflict"}, IsCA: true, BasicConstraintsValid: true, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	conflictDER, e := x509.CreateCertificate(rand.Reader, template, template, configPub, configPrivate)
+	if e != nil {
+		t.Fatal(e)
+	}
+	conflictFile := filepath.Join(conflictDir, "root-bundle.crt")
+	write(conflictFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: conflictDER}))
+	inventoryStatus := func() int {
+		request, _ := http.NewRequest("GET", baseURL+"/api/admin/config/nodes/"+enrolled.NodeUUID+"/current", nil)
+		request.AddCookie(&http.Cookie{Name: "session_token", Value: "isolated-runtime-session"})
+		response, e := client.Do(request)
+		if e != nil {
+			t.Fatal(e)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if status := inventoryStatus(); status != 503 {
+		t.Fatal("post-bootstrap CA purpose conflict admitted", status)
+	}
+	if e = os.Remove(conflictFile); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(conflictDir); e != nil {
+		t.Fatal(e)
+	}
+	if status := inventoryStatus(); status != 200 {
+		t.Fatal("repair required unsafe reset", status)
+	}
 	// Identity revocation/freeze remains authoritative for configuration routes.
 	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "freeze", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated process acceptance"})
 	if status := machineProbe("/api/agent/config/sync", nil, false); status != 0 && status != 403 {
