@@ -3,6 +3,7 @@ package provisioning
 import (
 	"encoding/json"
 	"errors"
+	v2 "github.com/komari-monitor/komari-agent/protocol/v2"
 	"os"
 	"strings"
 	"time"
@@ -15,11 +16,21 @@ type RecoveryReview struct {
 	PreviousSequence uint64 `json:"previous_sequence"`
 	Target           string `json:"target_digest"`
 }
+type RecoveryProgressDiagnosis struct {
+	State      string `json:"state"`
+	Target     uint64 `json:"target_revision"`
+	Cursor     uint64 `json:"cursor"`
+	Attempts   int    `json:"charged_attempts"`
+	Bytes      int    `json:"bytes"`
+	Pages      int    `json:"pages"`
+	AgeSeconds int64  `json:"age_seconds"`
+}
 type RecoveryDiagnosis struct {
-	Status           string `json:"status"`
-	AcceptedRevision uint64 `json:"accepted_revision"`
-	TrustGeneration  uint64 `json:"trust_generation"`
-	RecoveryPresent  bool   `json:"recovery_present"`
+	Progress         *RecoveryProgressDiagnosis `json:"progress,omitempty"`
+	Status           string                     `json:"status"`
+	AcceptedRevision uint64                     `json:"accepted_revision"`
+	TrustGeneration  uint64                     `json:"trust_generation"`
+	RecoveryPresent  bool                       `json:"recovery_present"`
 }
 
 func validReview(action, reason string, at int64) bool {
@@ -83,6 +94,34 @@ func InspectRuntime(m RuntimeManifest, node string, now time.Time, recover bool,
 		out.Status = "pending_old_review_required"
 	default:
 		out.Status = "inconsistent_review_required"
+	}
+	if out.RecoveryPresent && (digest == s.Digest || digest == s.Pending) {
+		progressRaw, e := r.disk.read("recovery.json")
+		var p recoveryProgress
+		if e != nil || decodeCanonical(progressRaw, &p) != nil || p.Version != 1 || p.Node != node || p.Pages == nil || len(p.Pages) > v2.MaxConfigRecoveryRevisions/v2.MaxConfigSyncRevisions || p.Attempts < 0 || p.Attempts > v2.MaxConfigRecoveryAttempts || p.Bytes < 0 || p.Bytes > v2.MaxConfigRecoveryBytes {
+			out.Progress = &RecoveryProgressDiagnosis{State: "progress_review_required"}
+		} else {
+			summary := &RecoveryProgressDiagnosis{State: "local_evidence_not_yet_verified", Target: p.Request.TargetRevision, Cursor: p.Request.Cursor, Attempts: p.Attempts, Bytes: p.Bytes, Pages: len(p.Pages), AgeSeconds: max(int64(0), now.Unix()-p.Started)}
+			switch {
+			case p.TrustDigest != r.trustDigest():
+				summary.State = "trust_update_review_required"
+			case now.Unix() < p.Updated:
+				summary.State = "clock_review_required"
+			case p.Complete:
+				summary.State = "complete"
+			case now.Unix()-p.Started > v2.MaxConfigRecoverySeconds || p.Attempts >= v2.MaxConfigRecoveryAttempts || p.Bytes >= v2.MaxConfigRecoveryBytes:
+				summary.State = "budget_exhausted"
+			case p.Request.TargetRevision > 0 && p.Request.Cursor == p.Request.TargetRevision:
+				summary.State = "finalization_review_required"
+			default:
+				if _, _, e = r.replayRecovery(p, now); e != nil {
+					summary.State = "evidence_review_required"
+				} else {
+					summary.State = "local_evidence_valid_remote_recheck_required"
+				}
+			}
+			out.Progress = summary
+		}
 	}
 	if !recover {
 		return out, nil

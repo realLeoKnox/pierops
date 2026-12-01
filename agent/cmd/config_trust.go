@@ -46,7 +46,7 @@ func init() {
 		if err != nil || m.FenceDirectory == "" {
 			return rejected
 		}
-		receiver, err := m.Open(node)
+		receiver, err := m.OpenForAdministration(node)
 		if err != nil {
 			return rejected
 		}

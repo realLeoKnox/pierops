@@ -1288,3 +1288,13 @@
 104/105 验证结果补记：F3 `dec06d9` 的 CI #72（46571671387）四项全绿，含真实程序 unsigned preview→owner reviewed-publish、既有换钥/两页恢复和全部测试/race。F4 纯暂存区归档副本（不含后续F5改动）相关模块 race/vet、旧10×5/50×1手动测量复跑通过。当前macOS执行完整 make test-race 通过；make test 仍在原未改动 jsruntime 的Darwin用例失败，具体失败按最终交接记录，未降低或跳过断言。
 
 105 Release 清单复核：候选模式的 ApplyMonitoring=false 在 Agent 的 canonical/omitempty 清单中必须省略字段，不能将 true 直接替换成显式 false。测量夹具现改为移除该 opt-in 字段，保留独立 Fence；不放宽正式解析器或改变生产权限。单独提交修正，原运行不能作为最终 Release 通过证据，后续重跑；正常CI如被新提交取消亦不计成功。
+
+### 106 · 2026-12-01 · P10.5-F5 正式跨退役键恢复/新版本回退及交接收尾
+
+- 目标：在明确注册的正式 Hub/Agent 进程中串起独立换钥、错过窗口、跨退役历史、长期离线和受控回退，不用mock或API成功字段替代实际运行。
+- 改动：真实过程 A→B 后停止/暂停 Agent，在B签发3–10期间离线C换钥、B retired/A revoked，真实CLI将信任1→3装入原节点/水位，再由C签发11–19；恢复两页原始签名到19，复制A历史参数经owner预演/发布签成C的20，实际观察2秒报告，最后冻结/永久撤销且水位不变。真实 config-check 前后独立 Fence 字节相同。
+- 最终复核修复：Agent离线 trust/discard 管理打开拒绝任何 pending，不隐式完成先前操作；原正常运行向前恢复保留。只读诊断补充恢复target/cursor/计费尝试/字节页数/年龄与预算、信任、证据、末版复核状态，不重置或访问网络。新增严格管理pending拒绝及只读预算诊断回归。
+- 文档：README/PROVISIONING/CONFIG-TOOL/OPERATIONS/ARCHITECTURE/AGENT-POLICY/IDENTITY-ROADMAP/ROADMAP、性能报告和13项HANDOFF统一补充使用、换钥/泄露、恢复/回退、自报、容量、备份和真实部署边界；交接暂为验证稿，F5 CI和Release最终结果后更新。
+- 实际验证：本地完整race、vet/Windows vet、12项UI/fmt/protocol/vuln/Agent全量通过；新Agent管理/诊断相关race通过。macOS完整make test仍仅原jsruntime Darwin指标/CommonJS别名两项失败，未改/跳过原断言。正式F5进程在macOS按原Linux边界编译/跳过，等待本次远端真正执行，不宣称已通过。
+- 前片结果：F4规范清单修正7381bac的CI #74（46573004501）四项全绿；#73取消不计通过。Release运行2（46573301165）仍在执行，原运行1不得当作成功证据。当前源码无真实生产CA/私钥/DB/凭据；原实机证书到期仍需负责人核查，不访问服务器。
+- 提交：本次提交；正式结果追加后停止，等待负责人及独立审查，不进入P10.6-B/Executor/P11/P12/AppAPI/MCP。

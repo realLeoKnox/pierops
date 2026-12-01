@@ -2,7 +2,9 @@
 
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
-后续框架从 [P10.5 期望配置](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前已有签名配置、事务存储、mTLS 候选接收/补版/回执闭环、只读面板，以及显式密钥装载、外部水位框架和 [离线配置工具](docs/CONFIG-TOOL.md)。配置服务默认关闭，可通过本地受保护清单接入正式 Hub/Agent；Linux Agent 可选应用两项监控参数，独立报告候选与活动状态；P10.6 仅提供 `plan-install` 计划预演，尚无自动安装。
+后续框架从 [P10.5 期望配置](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前已有签名配置、事务存储、mTLS 候选接收/补版/回执闭环、候选与活动观察面板，以及显式密钥装载、外部水位框架和 [离线配置工具](docs/CONFIG-TOOL.md)。配置服务默认关闭，可通过本地受保护清单接入正式 Hub/Agent；Linux Agent 可选应用两项监控参数，独立报告候选与活动状态；P10.6 仅提供 `plan-install` 计划预演，尚无自动安装。
+
+2026-12-01 · P10.5-F 开发收尾：新增独立离线配置信任更新（active/overlap/retired/revoked）、精确跨钥历史、有界长期离线恢复、人工向前复核及 Identity Center 草稿→预演→二次验证→发布。历史参数回退会生成新 revision，两个监控参数以外的本机能力保持不变。使用前阅读 [运维流程](docs/CONFIG-TOOL.md)、[性能与边界](docs/PROVISIONING-PERFORMANCE-2026-12-01.md)；最终实现、CI 和真实部署边界统一列入 [F 阶段交接](docs/HANDOFF-P10.5-F.md)。默认关闭，生产部署须先完成独立审查；本轮不访问真实 VPS，不推进 P10.6-B/Executor/P11/P12。
 
 ## 目录
 

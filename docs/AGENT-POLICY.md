@@ -97,3 +97,13 @@ Hub P10.4 将 Legacy 收缩为监控/探测/迁移，敏感操作需已确认 mT
 显式 Linux provisioning 活动模式只覆盖指标上报秒数与基础信息刷新分钟数。本地能力函数、执行用户、文件根及 Helper 票据检查没有接入 requested_capabilities，能力列表仍为预演交集。监控覆盖层到期/不可验证时退回本次启动的本地监控参数，不删除接受版本；此失效策略仅适用于这两个监控参数，不能推广为将来安全权限类型的默认策略。
 
 E10 活动报告只描述已接受/活动监控版本及实际参数选择，不作为后续票据、RBAC、Helper 或风险审批依据。Hub 签名有效仍不足以扩大本地能力。相同状态心跳限频，候选 ACK 成功后按版本缓存发送结果；断网/失败不清除水位或重新信任公钥。
+
+## 2026-12-01 · 配置信任/恢复与本机权限
+
+新增离线信任 generation/active-overlap-retired-revoked 生命周期不修改本机能力、执行身份、文件根、Helper socket 或 PKI/TLS/WireGuard 私钥。普通配置私钥不能授权信任变更，普通远程 proposal 没有修改信任文件的字段；本地 config-trust 必须停止进程、确认既有 UUID/摘要/理由/旧 generation，并以独立 Fence 保护 trust.json，实际票据/TLS/CA 公钥用途冲突拒绝。
+
+跨退役/撤销键只能验证被独立授权的精确历史，不能仅凭 issued_at 信任未知旧签名。分页同步中间条目只作证据，最终候选完整验证后才允许原 Activate 流程应用两个监控参数；同步/人工放弃进度不降低 accepted/active/trust 水位。过期/不可验证/已撤销覆盖回本次启动的本机基础参数；仍保存水位，不能推广为安全权限的宽松失效策略。
+
+本机能力 mask/基础参数仅供 owner 预演与观察，可能陈旧，不是授权清单。requested_capabilities 不启用实际能力；上游有效签名、已接受候选、自报 active 或可用 mTLS 均不足以通过 RBAC/操作票据/本地策略/Net-helper。ApplyMonitoring=false 的本次进程即使保留旧 active.json，也报告 apply_disabled 和实际基础参数，避免旧耐久记录冒充当前覆盖。
+
+人工工具只读诊断、向前完成及审计式放弃非接受进度均限原私有配置域；没有 force-reset/删除身份/扩大文件根的升级路径。无 Fence 的旧候选状态不能直接获取新信任/受保护恢复能力，须负责人基于可信证据另行迁移。

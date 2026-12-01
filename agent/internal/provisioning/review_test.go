@@ -48,6 +48,10 @@ func TestOfflineReviewReadonlyAndForwardOnly(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
+			if opened, e := OpenProtectedReceiverForAdministration(dir, fence, receiverNode, v, now); e == nil {
+				opened.Close()
+				t.Fatal("administration implicitly repaired pending state")
+			}
 			after, _ := os.ReadFile(filepath.Join(fence, "fence.json"))
 			if !bytes.Equal(before, after) {
 				t.Fatal("read-only check mutated fence")
@@ -114,5 +118,35 @@ func TestDiscardProgressRequiresExactReviewPreservesAuthority(t *testing.T) {
 	}
 	if len(r.fence.state.Reviews) != 1 {
 		t.Fatal("review not durable")
+	}
+}
+
+func TestReadonlyDiagnosisExplainsPersistedRecoveryBudget(t *testing.T) {
+	dir, v, _, now := receiverFixture(t)
+	fence := t.TempDir()
+	os.Chmod(fence, 0700)
+	r, e := OpenProtectedReceiver(dir, fence, receiverNode, v, now, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < v2.MaxConfigRecoveryAttempts; i++ {
+		if _, e = r.RecoveryRequest(now); e != nil {
+			t.Fatal(e)
+		}
+	}
+	r.Close()
+	keyDir := t.TempDir()
+	os.Chmod(keyDir, 0700)
+	der, _ := x509.MarshalPKIXPublicKey(v.pinned)
+	os.WriteFile(filepath.Join(keyDir, "root.pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600)
+	m := RuntimeManifest{KeyDirectory: keyDir, PublicKeyFile: "root.pem", ExpectedKeyID: v2.ConfigSigningKeyID(v.pinned), StateDirectory: dir, FenceDirectory: fence}
+	before, _ := os.ReadFile(filepath.Join(fence, "fence.json"))
+	diagnosis, e := InspectRuntime(m, receiverNode, now, false, "")
+	if e != nil || diagnosis.Progress == nil || diagnosis.Progress.State != "budget_exhausted" || diagnosis.Progress.Attempts != 32 {
+		t.Fatal(diagnosis, e)
+	}
+	after, _ := os.ReadFile(filepath.Join(fence, "fence.json"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("budget diagnosis reset progress")
 	}
 }

@@ -39,6 +39,15 @@ type activeState struct {
 // candidate and external watermark directories. A pending old state is never
 // silently discarded. Root restoring both directories remains outside scope.
 func OpenProtectedReceiver(dir, fence, node string, verifier *Verifier, now time.Time, initialize bool) (*Receiver, error) {
+	return openProtectedReceiver(dir, fence, node, verifier, now, initialize, true)
+}
+
+// Administrative operations never silently repair a previous pending operation.
+// Use read-only config-check and explicitly reviewed config-recover first.
+func OpenProtectedReceiverForAdministration(dir, fence, node string, verifier *Verifier, now time.Time) (*Receiver, error) {
+	return openProtectedReceiver(dir, fence, node, verifier, now, false, false)
+}
+func openProtectedReceiver(dir, fence, node string, verifier *Verifier, now time.Time, initialize, allowForward bool) (*Receiver, error) {
 	a, e := filepath.EvalSymlinks(dir)
 	if e != nil {
 		return nil, e
@@ -124,6 +133,9 @@ func OpenProtectedReceiver(dir, fence, node string, verifier *Verifier, now time
 			return nil, errors.New("agent fence binding invalid")
 		}
 		if s.Pending != "" {
+			if !allowForward {
+				return nil, errors.New("explicit forward recovery required before administration")
+			}
 			if s.Sequence == math.MaxUint64 {
 				return nil, errors.New("agent fence sequence exhausted")
 			}

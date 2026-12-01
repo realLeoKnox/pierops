@@ -1051,8 +1051,90 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		successor.Monitoring.ReportIntervalSeconds = 4
 		owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": successor})
 		time.Sleep(350 * time.Millisecond)
+
+		if revision == 10 {
+			// Stop Hub before waking the paused Agent: it cannot consume a partial
+			// newly published chain while the independent offline policy is installed.
+			hub.Process.Signal(syscall.SIGTERM)
+			if e := hub.Wait(); e != nil {
+				t.Fatal(e)
+			}
+			process.Process.Signal(syscall.SIGCONT)
+			process.Process.Signal(syscall.SIGTERM)
+			if e := process.Wait(); e != nil {
+				t.Fatal(e)
+			}
+			checkBefore, e := os.ReadFile(filepath.Join(agentFence, "fence.json"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			runAgent("config-check", "--manifest", agentManifest, "--identity-dir", identity, "--confirm-node", enrolled.NodeUUID)
+			checkAfter, e := os.ReadFile(filepath.Join(agentFence, "fence.json"))
+			if e != nil || !bytes.Equal(checkBefore, checkAfter) {
+				t.Fatal("formal offline diagnosis changed fence")
+			}
+			cPub, cPrivate, _ := ed25519.GenerateKey(nil)
+			cDER, _ := x509.MarshalPKCS8PrivateKey(cPrivate)
+			write(filepath.Join(keys, "configuration-c.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: cDER}))
+			writePub("configuration-c-public.pem", cPub)
+			draftC := filepath.Join(exportDir, "rotation-c.json")
+			runTool("trust-plan", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--new-public-key", filepath.Join(keys, "configuration-c-public.pem"), "--old-state", "retired", "--expected-generation", "1", "--reason", "missed-window cross-key recovery", "--out", draftC)
+			draftBytes, e := os.ReadFile(draftC)
+			if e != nil {
+				t.Fatal(e)
+			}
+			draftHash := sha256.Sum256(draftBytes)
+			runTool("trust-update", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--policy", draftC, "--policy-sha256", hex.EncodeToString(draftHash[:]), "--expected-generation", "1", "--reason", "missed-window cross-key recovery")
+			revokeA := filepath.Join(exportDir, "revoke-original.json")
+			runTool("trust-plan", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--key-id", deployment.TrustID, "--state", "revoked", "--expected-generation", "2", "--reason", "original key compromise drill", "--out", revokeA)
+			revokeBytes, e := os.ReadFile(revokeA)
+			if e != nil {
+				t.Fatal(e)
+			}
+			revokeHash := sha256.Sum256(revokeBytes)
+			runTool("trust-update", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--policy", revokeA, "--policy-sha256", hex.EncodeToString(revokeHash[:]), "--expected-generation", "2", "--reason", "original key compromise drill")
+			nodeC := filepath.Join(exportDir, "node-policy-c.json")
+			runTool("trust-export", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--node", enrolled.NodeUUID, "--out", nodeC)
+			policyBytes, e := os.ReadFile(nodeC)
+			if e != nil {
+				t.Fatal(e)
+			}
+			policyHash := sha256.Sum256(policyBytes)
+			runAgent("config-trust", "--manifest", agentManifest, "--identity-dir", identity, "--server-ca-cert", serverCA, "--confirm-node", enrolled.NodeUUID, "--policy", nodeC, "--policy-sha256", hex.EncodeToString(policyHash[:]), "--expected-generation", "1", "--reason", "original key compromise drill")
+			retained, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+			if e != nil || !bytes.Equal(retained, candidateBefore) {
+				t.Fatal("offline trust update rewrote accepted revision")
+			}
+			deployment.SigningKeyFile = "configuration-c.pem"
+			deployment.ExpectedKeyID = v2.ConfigSigningKeyID(cPub)
+			manifestBytes, _ := json.Marshal(deployment)
+			write(manifest, manifestBytes)
+			hub = exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+			hub.Dir = dir
+			hub.Env = env
+			hub.Stdout = hubLog
+			hub.Stderr = hubLog
+			if e := hub.Start(); e != nil {
+				t.Fatal(e)
+			}
+			wait("Hub C signer with retired B and revoked A", func() bool {
+				res, e := client.Get(baseURL + "/ping")
+				if e != nil {
+					return false
+				}
+				res.Body.Close()
+				return res.StatusCode == 200
+			})
+			t.Log("formal trust generation 1 → 3 installed offline; A revoked, B retired, C active; revision 2 anchor retained")
+		}
 	}
-	if e = process.Process.Signal(syscall.SIGCONT); e != nil {
+	oldProcess := process
+	process = exec.CommandContext(ctx, oldProcess.Path, oldProcess.Args[1:]...)
+	process.Dir = oldProcess.Dir
+	process.Env = oldProcess.Env
+	process.Stdout = oldProcess.Stdout
+	process.Stderr = oldProcess.Stderr
+	if e := process.Start(); e != nil {
 		t.Fatal(e)
 	}
 	// The original bounded Sync endpoint still refuses the gap. Recovery is a
@@ -1061,7 +1143,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("short sync admitted history gap", status)
 	}
 	recovered := activityAt(19, "active")
-	if recovered.Report.Effective.ReportSeconds != 4 || recovered.Report.TrustGeneration != 1 {
+	if recovered.Report.Effective.ReportSeconds != 4 || recovered.Report.TrustGeneration != 3 {
 		t.Fatal("formal paginated recovery report", recovered.Report)
 	}
 	afterGap, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
@@ -1087,7 +1169,47 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("recovery did not traverse two original pages")
 	}
 	t.Log("formal Agent verified two immutable recovery pages before accepting/activating revision 19")
-	// Freeze must preserve the newly verified recovered candidate, not the pre-recovery v2 snapshot.
+	// Rollback copies old parameters into a fresh owner-reviewed revision signed
+	// by C. It never replays A's now-revoked signature or lowers a watermark.
+	rollbackContext := owner("GET", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/context", nil)
+	var contextData struct {
+		Revision uint64              `json:"revision"`
+		History  []v2.ConfigProposal `json:"history"`
+	}
+	if json.Unmarshal(rollbackContext["data"], &contextData) != nil || contextData.Revision != 19 {
+		t.Fatal("formal rollback context")
+	}
+	var rollback v2.ConfigProposal
+	for _, history := range contextData.History {
+		if history.Revision == 1 {
+			rollback = history
+		}
+	}
+	if rollback.Revision != 1 || rollback.Monitoring.ReportIntervalSeconds != 2 {
+		t.Fatal("original parameters not available for rollback")
+	}
+	rollback.BaseRevision = 19
+	rollback.Revision = 20
+	rollback.IssuedAt = time.Now().Unix() - 1
+	rollback.ExpiresAt = time.Now().Add(time.Hour).Unix()
+	rollbackPreview := owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/preview", map[string]any{"confirm_uuid": enrolled.NodeUUID, "proposal": rollback})
+	if json.Unmarshal(rollbackPreview["data"], &reviewed) != nil || reviewed.ReviewID == "" {
+		t.Fatal("formal rollback preview")
+	}
+	rollbackPublished := owner("POST", "/api/admin/config/nodes/"+enrolled.NodeUUID+"/review-publish", map[string]any{"confirm_uuid": enrolled.NodeUUID, "review_id": reviewed.ReviewID})
+	var rollbackPublication provisioning.Publication
+	if json.Unmarshal(rollbackPublished["data"], &rollbackPublication) != nil || rollbackPublication.Revision != 20 || rollbackPublication.Signed.KeyID != deployment.ExpectedKeyID {
+		t.Fatal("rollback was not a new C-signed revision")
+	}
+	activityAt(20, "active")
+	samplePeriod("rollback as new revision restores two-second cadence", 2)
+	afterGap, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Log("formal rollback of original A parameters produced C-signed revision 20, actual two-second reports observed")
+
+	// Freeze must preserve the newly verified recovered candidate, not a pre-recovery or pre-rollback snapshot.
 	candidateBefore = append([]byte{}, afterGap...)
 	// The real runtime rechecks historical public material after bootstrap.
 	// A newly introduced CA-purpose key reuse must block config traffic.
@@ -1139,6 +1261,14 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	candidateAfter, e = os.ReadFile(filepath.Join(candidate, "accepted.json"))
 	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
 		t.Fatal("freeze removed or rewrote candidate")
+	}
+	owner("POST", "/api/admin/identity/nodes/"+enrolled.NodeUUID+"/manage", map[string]any{"action": "revoke-node", "confirm_uuid": enrolled.NodeUUID, "reason": "isolated final identity revocation drill"})
+	if status := machineProbe("/api/agent/config/recovery", []byte(`{}`), false); status != 0 && status != 403 {
+		t.Fatal("revoked node admitted to recovery", status)
+	}
+	revokedCandidate, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
+	if e != nil || !bytes.Equal(candidateBefore, revokedCandidate) {
+		t.Fatal("identity revocation changed local accepted state")
 	}
 	t.Log("formal Hub/Agent: owner publication, automatic mTLS sync, durable candidate ACK, observed monitoring cadence, separate active audit/report, renewal, restart, outage and expiry executed")
 }

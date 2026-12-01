@@ -301,3 +301,19 @@ active/accepted_not_applied/expired/apply_failed/recovery_required 是状态自�
 E10 收尾复核：补版409（本地水位超前或超过16个后继）会明确标记 history_recovery_required，并通过独立活动报告告知 owner；接受水位不重置。已有活动监控若仍有效可继续作为 LKG，过期则本机基础参数。该同步恢复标记仅在完整验签、连续版本与确切 anchor 检查成功后解除，重启后由首次实际同步重新判定；不提供任意跳版或自动信任重建。真正签名/状态不可验证时的恢复代码仍为 local_state_unverifiable，优先于历史恢复提示。
 
 正式交接：[E8–E10 阶段报告](HANDOFF-P10.5-E8-E10-2026-11-30.md)。本片已停止，等待独立审查；动态监控仍为1秒粒度检查，实际周期包含调度/采样/传输开销，报告保留实际接收窗口。
+
+## 2026-12-01 · P10.5-F 实现与运维入口
+
+本节更新此前 E8–E10 的“F 尚未实现”状态：当前源码已有配置密钥生命周期、跨钥历史、长期离线分页与人工恢复、完整轻量预演发布界面及有依据的摘要分配优化。最终验证/未完成真实部署项以 [HANDOFF-P10.5-F](HANDOFF-P10.5-F.md) 为准，不能用规划或源码存在替代 CI/实机结果。
+
+配置服务仍默认关闭；初始部署须先固定独立配置公钥/完整 KeyID，Hub 离线 init 已有主库与独立 Fence，Agent 显式 config-init 确认现有 UUID 和私有状态/Fence，随后才通过受保护本地清单启用正式进程。安装步骤、离线工具隔离容器、所有参数/命令及部署假设见 [CONFIG-TOOL](CONFIG-TOOL.md)；没有自动生成配置私钥/CA 或网络 TOFU。Hub 支持已有 Docker 运行方式，新状态保持独立挂载/备份域。
+
+信任 generation 不等于配置 revision。离线本地管理员凭带外可信策略、完整摘要、理由、实例/节点及预期 generation 授权更新；配置私钥不能自行授权新键。固定原 KeyID 只标识持久域，不让已撤销旧键充当管理根。唯一 active 可签发；overlap 可当前验证/使用，retired/revoked 只核验独立授权的精确原信封历史，不凭 issued_at 接受未知历史。Hub 事务/Fence/config.trust 审计和 Agent trust.json 联合 Fence 保持单调水位，所有配置键与实际当前/历史 CA、票据、ServerAuth 及声明发布键逐次用途隔离。
+
+短 Sync 保留最多16后继的原拒绝边界；长离线恢复逐页固定 anchor/target/完整有序历史摘要/信任 generation，所有原签名通过并且末版当前有效才一次接受最终候选。4096后继/64MiB/30分钟/32累计失败，单后台最多16页60秒、HTTP15秒，进度/预算耐久防回退。中间页不应用/不回执，原 LKG 仍受有效期和当前信任约束。人工 check 逻辑只读，recover 只完成已核实向前目标，discard-progress 只放弃非接受进度且保留受保护理由/摘要审计，不能清身份或水位。
+
+Identity Center 显式读依据后 Draft→Preview→Review→Step-up→Publish：预演不签名/不持久发布，服务端短期绑定完整草稿/用户/节点/base revision/签发键与 generation/期限；最终重复授权和 CAS/期限复核。历史复制为新 revision，原 publish API 为既有受控工具保留原全部授权边界。新页面只用 reviewed-publish，不将普通发布响应当作节点应用成功。
+
+本机基础参数、活动参数及能力 mask 仅为机器身份认证的自报，可能陈旧；未知不推断成功。apply_disabled 明确表示本进程未启用参数应用，磁盘旧 active 不能当作正在生效。能力交集预演不启用任何本机特权。已撤销旧键在未带外更新的离线旧程序中无法被瞬间收回，不能承诺独立离线更新等于全网实时撤销。旧无 Fence 候选须停住等待有证据的迁移设计，本轮不提供删水位升级捷径。
+
+性能/复现与规模限制见 [2026-12-01 测量](PROVISIONING-PERFORMANCE-2026-12-01.md)。P10.5-F 结束后等待负责人及独立审查，不推进安装执行器、Executor、AppAPI/MCP、复杂拓扑或 Gateway。

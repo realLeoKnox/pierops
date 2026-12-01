@@ -106,3 +106,21 @@ Hub 通过本地 PIEROPS_PROVISIONING_MANIFEST 显式启用已初始化的受保
 Linux Agent 使用 --provisioning-manifest（或 AGENT_PROVISIONING_MANIFEST）与已确认 mTLS。清单/固定公钥/状态分别私有，活动模式另需独立外部水位，全部不得落在远程文件根内。先显式 config-init，再正常启动。配置循环串行、带抖动、有界退避，复用自动续期客户端；关闭时取消并释放锁。过期活动监控覆盖回到本次启动的本地间隔，接受水位保留；本地可信状态损坏不得删文件重试。详见 PROVISIONING 与 CONFIG-TOOL。
 
 E10 增加 owner 只读活动状态面板；候选 ACK、活动自报和签名有效期分别显示。Hub 重启后心跳未知/超过10分钟按陈旧处理，需要 Agent 重新报告。状态变更持久审计、相同状态不反复写入；最近心跳不属于可恢复的可信持久状态。50节点/较长历史建议先配置60秒以上同步周期，具体成本见 PROVISIONING-PERFORMANCE-2026-11-30；合成测量不等同生产容量。P10.4旧实机到期记录仍需负责人核查，本轮不访问节点。
+
+## 2026-12-01 · Secure Provisioning 的部署、维护与恢复
+
+以下为配置域的最新补充，不用早期数据库备份步骤重置信任或独立水位。完整命令/清单/离线容器见 [CONFIG-TOOL](CONFIG-TOOL.md)，配置服务仍默认关闭；Hub 原 Docker 方式保留，不要求 Agent 使用容器。
+
+首次启用：管理员独立准备/固定配置签名键和完整公钥 KeyID，与票据/CA/ServerAuth/发布键分开；Hub 对已有实际主库离线 init 独立 Fence，Agent 对已注册不可变 UUID 显式 config-init，确认私有目录0700/文件0600与远程文件根隔离。Hub 与 Agent 清单显式指定已有状态；正常启动不初始化/重置。先在隔离目录/端口验收，再由负责人安排真实部署。升级先 Hub 后 Agent，旧 Agent 的新增本机自报字段显示未知。
+
+日常发布：Identity Center 读发布依据/信任/有效期和机器自报 → 编辑两个监控参数 → 未签名预演/差异复核 → 完整 UUID/二次验证 → 新 revision 发布。成功后分别观察候选 ACK、活动自报/心跳、实际监控行为；单纯签名/ACK/页面成功不保证当前应用。回退复制旧参数生成新 revision，禁止回滚数据库/信任快照或重放旧签名。
+
+计划换钥：停止 Hub/目标 Agent，trust-plan 审核新公钥及旧键状态，带外确认草稿 SHA-256/实例/预期 generation/理由后 trust-update；按节点 trust-export，经独立可信渠道交付策略/摘要，Agent config-trust 确认 UUID 和旧 generation。Hub 选择新 active 私钥但保持原 trust_id，Agent 原固定公钥/UUID/接受水位不变，再启动并检查新 revision/自报信任。配置私钥不签信任策略；文件摘要不证明来源。退役/撤销键只能验证已独立登记的确切历史。
+
+密钥泄露：通过独立管理员离线更新把受影响键 revoked，选择独立新 active 并分发明确授权策略；核对原历史摘要，未知回溯签名拒绝，不能让泄露键“自签”新根。未更新的离线旧节点无法即时撤销本地已有信任，必须安排带外更新；Hub 对当前不再授权的旧活动不呈现为有效。配置、TLS/CA/票据是分开的轮换流程，互相不能替代。
+
+长离线：正式 Agent 自动进入有界分段恢复，受保护预算/进度可重启继续；中间页不接受/不应用，末版有效且完整分支通过才提交。预算耗尽、目标过期、信任改变、分叉或状态损坏时保留原水位：停 Agent，用 config-check 只读诊断；只有已核实 pending-forward 可以显式 config-recover。重新尝试非接受进度须复核其完整摘要并以 config-discard-progress 留理由记录，不能清 accepted/active/trust/Fence/identity。缺少可信 anchor/材料时停住并人工审查，不通过 --force 重建。
+
+备份分域：Hub 主库/完整配置及信任审计、受保护部署清单/配置键、独立外部 Fence，Agent 身份/原固定公钥、accepted/active/trust/recovery 原证据页、独立 Fence，都需要明确保管。私钥/DB/真实清单禁止入 Git；公开策略虽不含私钥，也必须可信交付。不要把主状态与独立 Fence 当作同一例行快照一起回退；恢复旧 SQL 不能回退外部可信点。工具输出失败可能在事务已提交后，先 check/新文件名 export 确认，不重置。root 协调回退全部状态仍无法检测。
+
+容量从单组织5–50节点、较长历史60–120秒同步周期起步，参考 [实测](PROVISIONING-PERFORMANCE-2026-12-01.md)，不要按Store合成P95承诺实际公网容量。真实环境旧验收叶证书原定2026-12-02 14:02:14（UTC+8）、Issuer/ServerAuth约12月6日到期；当前仓库未见后续实机续期证明，负责人须核查，本轮不连接服务器。

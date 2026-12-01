@@ -54,6 +54,16 @@ func (m RuntimeManifest) Open(node string) (*Receiver, error) {
 	}
 	return OpenReceiver(m.StateDirectory, node, v, time.Now().UTC())
 }
+func (m RuntimeManifest) OpenForAdministration(node string) (*Receiver, error) {
+	if m.FenceDirectory == "" {
+		return nil, errors.New("administration requires independent fence")
+	}
+	v, e := LoadVerifier(m.KeyDirectory, m.PublicKeyFile, m.ExpectedKeyID)
+	if e != nil {
+		return nil, e
+	}
+	return OpenProtectedReceiverForAdministration(m.StateDirectory, m.FenceDirectory, node, v, time.Now().UTC())
+}
 func (m RuntimeManifest) Initialize(node string) (*Receiver, error) {
 	v, err := LoadVerifier(m.KeyDirectory, m.PublicKeyFile, m.ExpectedKeyID)
 	if err != nil {

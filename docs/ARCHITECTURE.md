@@ -136,3 +136,13 @@ Hub LoadSigner 与 Agent LoadVerifier 只读取独立预置的受限目录文件
 ### E10 活动状态与新鲜度边界
 
 候选 ACK 与活动报告是独立协议。配置域复用 config.active 不可变审计记录保存状态变化，纳入相同 Fence 摘要；相同状态不增长历史。最近心跳采用有界临时缓存，重启后未知；不拿旧审计记录推断新鲜状态。Agent 只降低相同 ACK/心跳的发送频率，所有实际请求仍经原认证/验签/完整水位校验，服务端限额不放宽。监控生效行为由真实程序测试观察，认证报告本身仍是节点自报。
+
+## 2026-12-01 · P10.5-F 最终结构补充
+
+正式可选配置路径在 E8–E10 上扩展，不引入 Redis/MQ/外部库/第二套 PKI/新守护进程。配置签发权与本地管理员的离线信任变更权分离；固定初始完整配置 KeyID 绑定原持久域，独立 generation 定义当前键角色，原 revision 跨键连续。Hub config.trust 审计中的精确历史摘要由已保护的 SQL/Fence 事务授权；Agent trust.json 与 accepted/active/recovery 元数据在原外部 Fence 中联合耐久。旧键退役/撤销后只作精确历史验证材料，不能活用或授权未知回溯签名。
+
+机器恢复路由仅位于 mTLS 监听器，沿用 WithIdentity 的登记/冻结/撤销/续期并发 gate；管理员读取/预演/发布复用 WithConfigurationNode 和现有 owner/同源/step-up。短 Sync 与分段 recovery 分开，后者固定完整分支及末版；受保护进度先持久记账，完整原证据最终通过才接受候选。人工恢复不提供force-reset。
+
+预演是至多128份/120秒的进程内不可变草稿引用，包含用户/节点、proposal、信任 generation/签发键与截止；重启丢弃并重新预演，不是通用审批引擎。发布仍在受保护事务内再次 CAS/签发瞬间期限核对，普通配置不能编辑信任/身份/本地策略。能力 mask 与基础参数为有限、可比较的遥测标量，既不是授权也不是远程证明。
+
+Fence 性能优化只复用单次流式 SQL 扫描目标，保留原域/列/结构/顺序的 canonical JSON 摘要；旧编码器对照和字段覆盖测试约束兼容性。无跨请求摘要结果缓存，每次仍读取独立外部文件和完整 SQL 历史；root/same UID 同时恢复所有独立可信状态仍不在保证内。源码/测量/交接见 [配置文档](PROVISIONING.md)、[性能报告](PROVISIONING-PERFORMANCE-2026-12-01.md)、[F交接](HANDOFF-P10.5-F.md)。

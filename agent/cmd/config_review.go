@@ -24,7 +24,7 @@ func init() {
 				return rejected
 			}
 			if cmd.Name() == "config-discard-progress" {
-				r, e := m.Open(metadata.NodeUUID)
+				r, e := m.OpenForAdministration(metadata.NodeUUID)
 				if e != nil {
 					return rejected
 				}

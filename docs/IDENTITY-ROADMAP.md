@@ -295,3 +295,9 @@ P10.1–P10.6 为建议插入路线，P11 多核心/复杂拓扑与 P12 Gateway 
 - 设计参考：[RFC 8446 TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)、[RFC 5280 PKIX](https://www.rfc-editor.org/rfc/rfc5280)、[RFC 7030 EST](https://www.rfc-editor.org/rfc/rfc7030)、[Go crypto/tls](https://pkg.go.dev/crypto/tls)。仅作协议设计参考，不宣称实现这些标准的全部功能。
 
 **交付边界**：本文件为设计与验收建议；新增命令、API、目录、参数及阶段编号均尚待实现评审。本次不改仓库、不生成真实 CA 或凭证、不执行生产安装、不宣称已进行代码或实机验收。
+
+## 2026-12-01 · P10.5-F 当前实现更新
+
+在原 P10.2–P10.4 身份基础上，配置域新增独立离线信任更新、跨键精确历史、固定分支分页恢复、人工向前复核和 owner 预演发布；配置 generation/revision 与 PKI generation/serial 保持不同语义。配置更新不注册新 UUID、不替换证书或签发根，不降低现有 WithIdentity/WithConfigurationNode 的登记/续期/撤销/冻结 gate。
+
+当前代码、隔离测试、真实部署三种状态分别在 [F正式交接](HANDOFF-P10.5-F.md) 列出。旧真实环境续期尚无后续仓库证据，不能从临时 PKI CI 推断生产续期。下一步仅为负责人及独立审查；P10.6-B、Executor EX0–EX6、AppAPI/MCP、P11/P12 未获本轮执行准入。

@@ -29,4 +29,8 @@ jobs:
         env:
           GOWORK: "off"
           PIEROPS_RELEASE_PROFILE: "1"
-        run: go test -count=1 -timeout 20m -run '^TestFormalHubAgentProvisioning$' -v ./internal/provisioninge2e
+        run: |
+          go version
+          uname -srm
+          getconf _NPROCESSORS_ONLN
+          go test -count=1 -timeout 20m -run '^TestFormalHubAgentProvisioning$' -v ./internal/provisioninge2e

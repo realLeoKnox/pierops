@@ -4,7 +4,7 @@
 
 本机：macOS 27.2 / Apple M3 / 24 GiB，Go 1.26.11 darwin/arm64，普通非 race Go 测试进程、SQLite WAL/FULL + APFS 临时私有目录。每场景新建数据库/Fence，无生产节点/凭据；并非 VPS 或容器容量保证。原 10×5、50×1 测量场景保留；本轮聚焦任务要求的五场景。完整本机规模测量 578.02 秒，包含发布/读取/ACK/活动审计、五轮空闲相同状态请求、恢复页和并发请求。
 
-本报告的合成结果直接调用 **受保护 Store**，不是经过 mTLS/PKI/HTTP 限流的完整多节点 API 压测；不包含实际历史 CA/ServerAuth 用途清单读取成本。CPU 是该进程累计 CPU，RSS 是该进程生命周期累计峰值（多个子场景共享进程，不能解释为各节点增量）；主 workload 分配/CPU 在五轮空闲/恢复/并发前单独取样。每场景历史包含三类审计，成本比单纯配置行数更高。1×1 只有一个发布样本，不是稳定 P95；没有置信区间或硬实时承诺。
+本报告的合成结果直接调用 **受保护 Store**，不是经过 mTLS/PKI/HTTP 限流的完整多节点 API 压测；不包含实际历史 CA/ServerAuth 用途清单读取成本。CPU 是该进程累计 CPU，RSS 是该进程生命周期累计峰值（多个子场景共享进程，不能解释为各节点增量）；主 workload 分配/CPU 在五轮空闲/恢复/并发前单独取样。签名验证的合成时钟固定以避免长规模运行越过样本有效期，真实到期行为另由正式进程测试观察。每场景历史包含三类审计，成本比单纯配置行数更高。1×1 只有一个发布样本，不是稳定 P95；没有置信区间或硬实时承诺。
 
 复现（进入 Hub 模块，测试结果缓存禁用）：
 
@@ -60,7 +60,7 @@ P50/P95 单位 ms；CPU 单位秒；文件/RSS 单位 bytes。空闲为五轮每
 
 ## 正式 Release Agent 比较
 
-新增手动 GitHub Actions `Provisioning release profile`，在隔离 Linux 上沿用**完整正式程序验收及断言**，仅把构建切换为非 race、trimpath/stripped、Agent CGO_DISABLED 的发布方式。按 default_disabled、candidate_sync_retained_overlay_disabled、active_normal_sync、hub_unreachable 各 10 秒和 long_idle_normal_sync 60 秒取本进程 CPU/RSS；统一 2 秒 settle，200ms 采样 RSS。普通监控始终开启，不把 Agent 总 CPU 全归因配置同步。候选对照明确保留先前活动证据但本次进程未 opt-in，报告 apply_disabled 并使用基础参数。
+新增手动 GitHub Actions `Provisioning release profile`，在隔离 Linux 上沿用**完整正式程序验收及断言**，仅把构建切换为非 race、trimpath/stripped、Agent CGO_ENABLED=0 的发布方式。按 default_disabled、candidate_sync_retained_overlay_disabled、active_normal_sync、hub_unreachable 各 10 秒和 long_idle_normal_sync 60 秒取本进程 CPU/RSS；统一 2 秒 settle，200ms 采样 RSS。普通监控始终开启，不把 Agent 总 CPU 全归因配置同步。候选对照明确保留先前活动证据但本次进程未 opt-in，报告 apply_disabled 并使用基础参数。
 
 本提交时该 Linux 正式 Release 测量尚待推送后手动运行；最终结果/原始 CI 链接随后追加，不能用原 race 进程 RSS 替代。
 
