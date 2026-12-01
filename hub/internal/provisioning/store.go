@@ -66,12 +66,13 @@ type Publication struct {
 }
 
 type Store struct {
-	db          *gorm.DB
-	signer      *Signer
-	clock       func() time.Time
-	fence       *storeFence
-	insideFence bool
-	inventory   func() ([]ed25519.PublicKey, error)
+	db             *gorm.DB
+	signer         *Signer
+	clock          func() time.Time
+	fence          *storeFence
+	administrative bool
+	insideFence    bool
+	inventory      func() ([]ed25519.PublicKey, error)
 }
 
 // NewStore does not migrate or start anything. Only SQLite is supported. The
@@ -123,7 +124,7 @@ func (s *Store) checkRow(tx *gorm.DB, row configRevision) (Publication, error) {
 	if err != nil {
 		return Publication{}, ErrStoreIntegrity
 	}
-	p, err := v2.VerifyConfig(e, row.NodeUUID, row.Revision-1, time.Unix(row.IssuedAt, 0), s.signer.key.Public().(ed25519.PublicKey))
+	p, err := s.signer.verify(e, row.NodeUUID, row.Revision-1, time.Unix(row.IssuedAt, 0), true)
 	if err != nil {
 		return Publication{}, ErrStoreIntegrity
 	}
@@ -290,7 +291,7 @@ func (s *Store) current(ctx context.Context, node string) (Publication, error) {
 		if err != nil {
 			return err
 		}
-		_, err = v2.VerifyConfig(result.Signed, node, head.Revision-1, s.clock().UTC(), s.signer.key.Public().(ed25519.PublicKey))
+		_, err = s.signer.verify(result.Signed, node, head.Revision-1, s.clock().UTC(), false)
 		return err
 	})
 	if err != nil {

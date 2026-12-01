@@ -120,7 +120,7 @@ func (h *Handler) AdminActive(c *gin.Context) {
 			last = seen.at
 			stale = time.Now().Unix()-last > 600
 		}
-		valid = a.ActiveExpiresAt > time.Now().Unix() && a.Report.ActiveRevision > 0
+		valid = a.ActiveExpiresAt > time.Now().Unix() && a.Report.ActiveRevision > 0 && state.ActiveKeyAllowed
 	}
-	api.RespondSuccess(c, gin.H{"published_revision": state.PublishedRevision, "activity": state.Activity, "last_report_at": last, "report_may_be_stale": stale, "active_configuration_valid": valid})
+	api.RespondSuccess(c, gin.H{"published_revision": state.PublishedRevision, "activity": state.Activity, "last_report_at": last, "report_may_be_stale": stale, "active_configuration_valid": valid, "trust_generation": state.TrustGeneration, "trust_key_id": state.TrustKeyID, "trust_update_required": state.Activity != nil && state.Activity.Report.TrustGeneration < state.TrustGeneration})
 }

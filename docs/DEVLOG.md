@@ -1227,3 +1227,15 @@
 - 测试：本地provisioning/server/web provisioning/完整machine race通过；新增可变清单冲突阻断读/补版/发布/活动与修复无需水位重置回归。正式Hub/Agent进程追加启动后引入隔离历史CA用途冲突、实际HTTP503及移除冲突后200，Linux最终结果以本次CI为准；macOS只编译并明确跳过Linux专属进程。后续F1仅在阻塞修复通过后继续。
 - 决策：F1首版采用受控离线管理员信任更新，配置签名权不兼任信任变更权；不增加另一套PKI。具体实现与证据在后续切片记录，不以本条宣称已完成。
 - 对应提交：本次提交。
+
+### 102 · 2026-12-01 · P10.5-F1 独立离线信任生命周期与跨钥历史
+
+- 目标：在原独立配置签名/Fence 上支持显式换钥，不把普通签名权扩大成信任管理权。
+- 改动：双端 `protocol/v2/config_trust`、原 Sync 验签适配、Hub provisioning/离线 config 工具/PKI inventory gate、Agent 受保护 trust.json 与 `config-trust`、活动自报及 Identity Center 显示、Makefile 协议一致性检查、正式进程验收。
+- 决定：固定初始完整 KeyID 只绑定持久域；独立管理员带外确认完整策略 SHA-256、实例/节点、理由及预期 generation。唯一 active 签发，overlap 可当前验证，retired/revoked 仅精确已登记历史。Hub 离线事务由既有 Fence 和 config.trust 审计绑定原始历史摘要；Agent trust.json 纳入原联合外部 Fence，重新核验 retained accepted/active，不重置 revision/UUID/身份。
+- 安全验证：新增跨钥连续性、已撤销键伪造回溯时间的未知历史拒绝、单调 generation/终态不可复活、独立信任文件/数据库快照回滚拒绝、用途冲突、离线管理 scope 禁发布、旧私钥丢失后固定原公钥管理、原子写前后崩溃、无 Fence 拒绝安装。PKI shared gate 覆盖离线信任决策，已有在线 gate 保留；实际用途清单包含所有历史配置公钥。
+- 实际验证：本地双模块相关单测通过；fmt-check/protocol-check/ui-check 通过。正式 Linux 进程测试已加入真实工具计划/确认/节点导出和真实 Agent 安装、保留 A anchor 后以 B 发布下一 revision；macOS 仅编译该测试并按原 Linux 限制跳过，实际执行等待本次 CI。race/vet 结果及远端结果在后续记录追加，未执行的验收不算通过。前置 Section 0 提交 e3c52fc 的 CI #67（46564446120）四项已全部通过。
+- 限制/后续：F2 长期离线分段恢复、F3 完整预演发布页面、F4 性能及 F5 最终验收尚未完成；本条不代表 P10.5-F 完成。带外文件必须可信交付，摘要自身不认证来源；root 协调恢复全部独立状态仍不在保证内。无 Fence 的遗留候选迁移尚需有证据的运维流程，禁止删水位重建。
+- 提交：本次提交。
+
+102 本地验证补记：双端新增模块及原安全相关模块 `-count=1 -race` 均通过；Hub 相关模块 vet、Agent 相关模块 vet/Windows vet 通过。曾从仓库根直接调用跨模块 vet，因双模块边界正确拒绝，改为进入各模块执行；未修改模块布局或检查范围。活动界面补测撤销及信任落后状态。远端 Linux 正式程序换钥流程仍须以本次 CI 为准。

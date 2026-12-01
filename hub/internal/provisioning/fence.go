@@ -112,7 +112,7 @@ func fenceDigest(tx *gorm.DB) (string, error) {
 		func() error { return hashFenceRows[configRevision](tx.Order("node_uuid, revision"), h, "revisions") },
 		func() error { return hashFenceRows[configReceipt](tx.Order("node_uuid, revision"), h, "receipts") },
 		func() error {
-			return hashFenceRows[models.OperationAudit](tx.Where("action IN ?", []string{"config.publish", "config.ack", "config.active"}).Order("id"), h, "audits")
+			return hashFenceRows[models.OperationAudit](tx.Where("action IN ?", []string{"config.publish", "config.ack", "config.active", "config.trust"}).Order("id"), h, "audits")
 		},
 	} {
 		if err := step(); err != nil {
@@ -223,6 +223,12 @@ func OpenFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 	return openFencedStore(db, signer, clock, options, false)
 }
 func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, options FenceOptions, initialize bool) (*Store, error) {
+	return openFencedStoreMode(db, signer, clock, options, initialize, false)
+}
+func openFencedStoreMode(db *gorm.DB, signer *Signer, clock func() time.Time, options FenceOptions, initialize, administrative bool) (*Store, error) {
+	if initialize && (signer == nil || signer.trustID() != v2.ConfigSigningKeyID(signer.key.Public().(ed25519.PublicKey))) {
+		return nil, v2.ErrConfigTrust
+	}
 	if options.Directory == "" || !publicationID.MatchString(options.InstanceID) || len(options.InstanceID) < 8 {
 		return nil, ErrFenceIntegrity
 	}
@@ -245,7 +251,7 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 	}
 	f := &storeFence{disk: disk}
 	s.fence = f
-	keyID := v2.ConfigSigningKeyID(signer.key.Public().(ed25519.PublicKey))
+	keyID := signer.trustID()
 	if initialize {
 		directory, e := disk.root.Open(".")
 		if e != nil {
@@ -277,7 +283,7 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 				}
 			}
 			var count int64
-			if tx.Model(&models.OperationAudit{}).Where("action IN ?", []string{"config.publish", "config.ack", "config.active"}).Count(&count).Error != nil || count != 0 {
+			if tx.Model(&models.OperationAudit{}).Where("action IN ?", []string{"config.publish", "config.ack", "config.active", "config.trust"}).Count(&count).Error != nil || count != 0 {
 				return ErrFenceIntegrity
 			}
 			digest, err := fenceDigest(tx)
@@ -315,6 +321,9 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 			}
 			point := fencePoint{marker.Sequence, marker.Digest}
 			if l.Pending != nil {
+				if administrative {
+					return ErrFenceIntegrity
+				}
 				if point != *l.Pending {
 					return ErrFenceIntegrity
 				} // never abort an ambiguous old DB
@@ -330,6 +339,9 @@ func openFencedStore(db *gorm.DB, signer *Signer, clock func() time.Time, option
 	}
 	if err != nil {
 		return nil, ErrFenceIntegrity
+	}
+	if err = s.loadTrust(); err != nil {
+		return nil, err
 	}
 	success = true
 	return s, nil
@@ -382,7 +394,7 @@ func (s *Store) guard(ctx context.Context, write bool, fn func(*Store) error) er
 		if f.ledger.Pending != nil || (fencePoint{marker.Sequence, marker.Digest}) != f.ledger.Committed {
 			return ErrFenceIntegrity
 		}
-		clone := &Store{db: tx, signer: s.signer, clock: s.clock, insideFence: true}
+		clone := &Store{db: tx, signer: s.signer, clock: s.clock, insideFence: true, administrative: s.administrative, inventory: s.inventory}
 		if err = fn(clone); err != nil {
 			return err
 		}
@@ -450,6 +462,9 @@ func guardedResult[T any](s *Store, ctx context.Context, write bool, fn func(*St
 	return result, nil
 }
 func (s *Store) Publish(ctx context.Context, node, actor, requestID string, p v2.ConfigProposal) (Publication, error) {
+	if s.administrative {
+		return Publication{}, v2.ErrConfigTrust
+	}
 	return guardedResult(s, ctx, true, func(t *Store) (Publication, error) { return t.publish(ctx, node, actor, requestID, p) })
 }
 func (s *Store) Current(ctx context.Context, node string) (Publication, error) {

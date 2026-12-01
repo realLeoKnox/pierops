@@ -82,6 +82,16 @@ func (list *boundedConfigList) UnmarshalJSON(b []byte) error {
 // result. Expired historical entries are checked at signed issue time; only the
 // final head is eligible as a live candidate. No historical entry is applied.
 func VerifyConfigSync(s ConfigSync, node string, base uint64, now time.Time, pinned ed25519.PublicKey) (ConfigProposal, error) {
+	return verifyConfigSyncWith(s, node, base, now, func(e SignedConfig, revision uint64, at time.Time, historical bool) (ConfigProposal, error) {
+		return VerifyConfig(e, node, revision, at, pinned)
+	})
+}
+func VerifyConfigSyncTrust(s ConfigSync, node string, base uint64, now time.Time, trust ConfigTrustPolicy) (ConfigProposal, error) {
+	return verifyConfigSyncWith(s, node, base, now, func(e SignedConfig, revision uint64, at time.Time, historical bool) (ConfigProposal, error) {
+		return trust.Verify(e, node, revision, at, historical)
+	})
+}
+func verifyConfigSyncWith(s ConfigSync, node string, base uint64, now time.Time, verify func(SignedConfig, uint64, time.Time, bool) (ConfigProposal, error)) (ConfigProposal, error) {
 	if s.Version != ConfigSyncVersion || s.NodeUUID != node || s.BaseRevision != base || s.HeadRevision == 0 || s.HeadRevision < base || s.HeadRevision-base > MaxConfigSyncRevisions {
 		return ConfigProposal{}, ErrConfigRevision
 	}
@@ -111,7 +121,7 @@ func VerifyConfigSync(s ConfigSync, node string, base uint64, now time.Time, pin
 		}
 		// The untrusted timestamp only selects a verification context. Signature,
 		// canonical payload, time window and exact revision still have to pass.
-		final, err = VerifyConfig(e, node, revision, time.Unix(hint.IssuedAt, 0), pinned)
+		final, err = verify(e, revision, time.Unix(hint.IssuedAt, 0), true)
 		if err != nil {
 			return ConfigProposal{}, err
 		}
@@ -123,5 +133,5 @@ func VerifyConfigSync(s ConfigSync, node string, base uint64, now time.Time, pin
 	if revision != s.HeadRevision {
 		return ConfigProposal{}, ErrConfigRevision
 	}
-	return VerifyConfig(s.Configs[len(s.Configs)-1], node, s.HeadRevision-1, now, pinned)
+	return verify(s.Configs[len(s.Configs)-1], s.HeadRevision-1, now, false)
 }

@@ -11,13 +11,17 @@ import (
 // ConfigActiveReport is a machine-authenticated claim, never remote attestation.
 // Candidate ACK remains a separate unchanged protocol.
 type ConfigActiveReport struct {
-	Version          int                 `json:"version"`
-	AcceptedRevision uint64              `json:"accepted_revision"`
-	ActiveRevision   uint64              `json:"active_revision"`
-	ActiveDigest     string              `json:"active_envelope_digest"`
-	ApplyStatus      string              `json:"apply_status"`
-	Effective        EffectiveMonitoring `json:"effective_monitoring"`
-	FailureCode      string              `json:"failure_code"`
+	Version           int                 `json:"version"`
+	AcceptedRevision  uint64              `json:"accepted_revision"`
+	ActiveRevision    uint64              `json:"active_revision"`
+	ActiveDigest      string              `json:"active_envelope_digest"`
+	ApplyStatus       string              `json:"apply_status"`
+	Effective         EffectiveMonitoring `json:"effective_monitoring"`
+	FailureCode       string              `json:"failure_code"`
+	TrustGeneration   uint64              `json:"trust_generation,omitempty"`
+	TrustKeyID        string              `json:"trust_key_id,omitempty"`
+	BaseReportSeconds float64             `json:"base_report_interval_seconds,omitempty"`
+	BaseBasicMinutes  int                 `json:"base_basic_info_minutes,omitempty"`
 }
 type EffectiveMonitoring struct {
 	ReportSeconds float64 `json:"report_interval_seconds"`
@@ -37,6 +41,14 @@ func (r ConfigActiveReport) Validate() error {
 			return errors.New("invalid active digest")
 		}
 	}
+	if r.TrustGeneration > math.MaxInt64 || r.TrustGeneration > 0 && r.TrustKeyID == "" || r.TrustKeyID != "" && !ValidConfigKeyID(r.TrustKeyID) {
+		return ErrConfigTrust
+	}
+	if r.BaseReportSeconds != 0 || r.BaseBasicMinutes != 0 {
+		if r.BaseReportSeconds < 1 || math.IsNaN(r.BaseReportSeconds) || math.IsInf(r.BaseReportSeconds, 0) || r.BaseBasicMinutes < 1 {
+			return errors.New("invalid base monitoring report")
+		}
+	}
 	switch r.ApplyStatus {
 	case "active":
 		if r.ActiveRevision == 0 || r.FailureCode != "" {
@@ -53,6 +65,10 @@ func (r ConfigActiveReport) Validate() error {
 	case "apply_failed":
 		if r.FailureCode != "local_validation_failed" {
 			return errors.New("invalid apply failure")
+		}
+	case "trust_update_required":
+		if r.FailureCode != "configuration_key_untrusted" {
+			return ErrConfigTrust
 		}
 	case "recovery_required":
 		if r.FailureCode != "local_state_unverifiable" && r.FailureCode != "history_recovery_required" {

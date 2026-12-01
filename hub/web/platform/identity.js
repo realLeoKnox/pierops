@@ -63,13 +63,16 @@
   if(r.active_revision===0?(r.active_envelope_digest!==''||a.active_expires_at!==0):(!/^[0-9a-f]{64}$/.test(r.active_envelope_digest)||!positiveInteger(a.active_expires_at)))bad();
   const e=r.effective_monitoring;
   if(!e||!Number.isFinite(e.report_interval_seconds)||e.report_interval_seconds<1||!positiveInteger(e.basic_info_minutes))bad();
-  const reasons={active:'',accepted_not_applied:'',expired:'configuration_expired',apply_failed:'local_validation_failed',recovery_required:['local_state_unverifiable','history_recovery_required']};
+  const reasons={trust_update_required:'configuration_key_untrusted',active:'',accepted_not_applied:'',expired:'configuration_expired',apply_failed:'local_validation_failed',recovery_required:['local_state_unverifiable','history_recovery_required']};
   if(!Object.hasOwn(reasons,r.apply_status)||!(Array.isArray(reasons[r.apply_status])?reasons[r.apply_status].includes(r.failure_code):r.failure_code===reasons[r.apply_status])||r.apply_status==='active'&&r.active_revision===0||r.apply_status==='accepted_not_applied'&&r.active_revision!==0||r.apply_status==='expired'&&r.active_revision===0)bad();
   const expired=r.active_revision>0&&a.active_expires_at<=now;
-  let notice={active:'节点已报告应用；这是机器身份认证的自报，不是独立运行证明。',accepted_not_applied:'已接受但尚未应用；节点报告使用本机基础参数。',expired:'活动配置已过期；节点报告恢复本机基础参数。',apply_failed:'节点报告应用失败；请核查有效参数与本地日志。',recovery_required:'节点报告本地状态不可验证，需要受控恢复。'}[r.apply_status];
+  let notice={trust_update_required:'配置密钥已退役或撤销；节点报告使用本机参数，需要独立授权的信任更新或新配置。',active:'节点已报告应用；这是机器身份认证的自报，不是独立运行证明。',accepted_not_applied:'已接受但尚未应用；节点报告使用本机基础参数。',expired:'活动配置已过期；节点报告恢复本机基础参数。',apply_failed:'节点报告应用失败；请核查有效参数与本地日志。',recovery_required:'节点报告本地状态不可验证，需要受控恢复。'}[r.apply_status];
   if(expired)notice='活动配置已过期；旧报告不能证明目前已恢复基础参数。'+(r.apply_status==='expired'?' 节点已报告回退。':' '+notice);
   if(data.report_may_be_stale||data.last_report_at===0||now-data.last_report_at>600)notice='报告可能陈旧，不能确认当前运行状态。 '+notice;
   rows.push(['Agent 已接受版本',r.accepted_revision],['Agent 报告活动版本',r.active_revision||'尚未应用'],['已接受候选有效性',a.accepted_expires_at<=now?'已过期':'仍在有效期'],['报告的上报间隔',e.report_interval_seconds+' 秒'],['报告的基础信息间隔',e.basic_info_minutes+' 分钟'],['活动信封时间有效性',r.active_revision===0?'无活动信封':expired||!data.active_configuration_valid?'无效或已过期':'仍在有效期'],['最近心跳时间',data.last_report_at?date(data.last_report_at*1000):'未知（需重新报告）'],['状态变更记录时间',date(a.received_at*1000)],['应用失败代码',r.failure_code||'无'],['活动报告审计编号',a.audit_id]);
+  if(Number.isSafeInteger(data.trust_generation))rows.push(['Hub 信任版本',data.trust_generation]);
+  rows.push(['节点信任版本（自报）',Number.isSafeInteger(r.trust_generation)?r.trust_generation:'旧版未报告']);
+  if(data.trust_update_required===true)notice='节点信任版本落后，需要离线更新。 '+notice;
   return {notice,rows};
  }
  async function readActive(){

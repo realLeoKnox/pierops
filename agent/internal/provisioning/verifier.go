@@ -11,7 +11,10 @@ import (
 
 // Verifier snapshots a separately provisioned configuration trust key. It must
 // never be initialized from the envelope or an untrusted enrollment response.
-type Verifier struct{ pinned ed25519.PublicKey }
+type Verifier struct {
+	pinned ed25519.PublicKey
+	trust  verifierTrust
+}
 
 func NewVerifier(pinned ed25519.PublicKey) (*Verifier, error) {
 	if len(pinned) != ed25519.PublicKeySize {
@@ -30,7 +33,7 @@ func (v *Verifier) VerifyAndPlan(r io.Reader, node string, revision uint64, loca
 	if err != nil {
 		return Preview{}, err
 	}
-	p, err := v2.VerifyConfig(e, node, revision, now, v.pinned)
+	p, err := v.verify(e, node, revision, now, false)
 	if err != nil {
 		return Preview{}, err
 	}

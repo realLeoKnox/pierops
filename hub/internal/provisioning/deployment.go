@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/komari-monitor/komari/internal/configkey"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -37,6 +38,7 @@ type Deployment struct {
 	TicketKey         PublicKeyFile   `json:"ticket_key"`
 	CAKeys            []PublicKeyFile `json:"ca_keys"`
 	ReleaseKeys       []PublicKeyFile `json:"release_keys"`
+	TrustID           string          `json:"trust_id,omitempty"`
 	InventoryComplete bool            `json:"inventory_complete"`
 }
 
@@ -69,6 +71,9 @@ func LoadDeployment(path string) (Deployment, error) {
 	return d, nil
 }
 func (d Deployment) validate() error {
+	if d.TrustID != "" && !v2.ValidConfigKeyID(d.TrustID) {
+		return ErrDeployment
+	}
 	if d.Version != 1 || !d.InventoryComplete || !filepath.IsAbs(d.DatabasePath) || !filepath.IsAbs(d.KeyDirectory) || !filepath.IsAbs(d.FenceDirectory) || d.SigningKeyFile == "" || d.ExpectedKeyID == "" || !publicationID.MatchString(d.InstanceID) || len(d.InstanceID) < 8 || len(d.CAKeys) == 0 || len(d.CAKeys) > 32 || len(d.ReleaseKeys) > 32 {
 		return ErrDeployment
 	}
@@ -155,6 +160,7 @@ func (d Deployment) LoadSigner() (*Signer, error) {
 	if err != nil {
 		return nil, ErrDeployment
 	}
+	signer.rootID = d.TrustID
 	return signer, nil
 }
 func (d Deployment) FenceOptions() FenceOptions {

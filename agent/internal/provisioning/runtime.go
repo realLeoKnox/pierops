@@ -39,7 +39,7 @@ func LoadRuntimeManifest(path string) (RuntimeManifest, error) {
 	}
 	canonical, _ := json.Marshal(m)
 	var compact bytes.Buffer
-	if json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), canonical) || m.Version != 1 || !filepath.IsAbs(m.KeyDirectory) || !filepath.IsAbs(m.StateDirectory) || m.PollSeconds < 2 || m.PollSeconds > 300 || m.ApplyMonitoring != (m.FenceDirectory != "") || m.ApplyMonitoring && !filepath.IsAbs(m.FenceDirectory) {
+	if json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), canonical) || m.Version != 1 || !filepath.IsAbs(m.KeyDirectory) || !filepath.IsAbs(m.StateDirectory) || m.PollSeconds < 2 || m.PollSeconds > 300 || m.ApplyMonitoring && m.FenceDirectory == "" || m.FenceDirectory != "" && !filepath.IsAbs(m.FenceDirectory) {
 		return m, errors.New("invalid provisioning manifest")
 	}
 	return m, nil
@@ -49,7 +49,7 @@ func (m RuntimeManifest) Open(node string) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.ApplyMonitoring {
+	if m.FenceDirectory != "" {
 		return OpenProtectedReceiver(m.StateDirectory, m.FenceDirectory, node, v, time.Now().UTC(), false)
 	}
 	return OpenReceiver(m.StateDirectory, node, v, time.Now().UTC())
@@ -59,7 +59,7 @@ func (m RuntimeManifest) Initialize(node string) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.ApplyMonitoring {
+	if m.FenceDirectory != "" {
 		return OpenProtectedReceiver(m.StateDirectory, m.FenceDirectory, node, v, time.Now().UTC(), true)
 	}
 	return InitializeReceiver(m.StateDirectory, node, v, time.Now().UTC())

@@ -57,7 +57,7 @@ func (r *Receiver) AcceptSync(raw io.Reader, local, supported []string, now time
 	if err != nil {
 		return Preview{}, err
 	}
-	proposal, err := v2.VerifyConfigSync(batch, r.node, r.state.Revision, now, r.verifier.pinned)
+	proposal, err := r.verifier.verifySync(batch, r.node, r.state.Revision, now)
 	if err != nil {
 		return Preview{}, err
 	}

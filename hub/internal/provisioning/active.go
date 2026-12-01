@@ -3,7 +3,6 @@ package provisioning
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"time"
@@ -31,6 +30,9 @@ type activityPayload struct {
 	Fingerprint string                `json:"certificate_fingerprint"`
 }
 type ActivityState struct {
+	TrustGeneration   uint64    `json:"trust_generation"`
+	TrustKeyID        string    `json:"trust_key_id"`
+	ActiveKeyAllowed  bool      `json:"active_key_allowed"`
 	PublishedRevision uint64    `json:"published_revision"`
 	Activity          *Activity `json:"activity"`
 }
@@ -61,7 +63,7 @@ func (s *Store) validateActiveClaim(tx *gorm.DB, node string, r v2.ConfigActiveR
 		return 0, ErrAckConflict
 	}
 	// Historical claim validation uses the server's original receipt time.
-	proposal, e := v2.VerifyConfig(p.Signed, node, r.ActiveRevision-1, time.Unix(row.IssuedAt, 0), s.signer.key.Public().(ed25519.PublicKey))
+	proposal, e := s.signer.verify(p.Signed, node, r.ActiveRevision-1, time.Unix(row.IssuedAt, 0), true)
 	if e != nil {
 		return 0, e
 	}
@@ -96,7 +98,7 @@ func (s *Store) decodeActivity(tx *gorm.DB, row models.OperationAudit) (Activity
 	if e != nil {
 		return Activity{}, e
 	}
-	proposal, e := v2.VerifyConfig(publication.Signed, row.ClientUUID, accepted.Revision-1, time.Unix(accepted.IssuedAt, 0), s.signer.key.Public().(ed25519.PublicKey))
+	proposal, e := s.signer.verify(publication.Signed, row.ClientUUID, accepted.Revision-1, time.Unix(accepted.IssuedAt, 0), true)
 	if e != nil {
 		return Activity{}, e
 	}
@@ -129,6 +131,23 @@ func (s *Store) RecordActivity(ctx context.Context, node, serial, fingerprint st
 				return ErrAckConflict
 			}
 			now := s.clock().UTC()
+			if r.ApplyStatus == "active" {
+				var active configRevision
+				if tx.Where("node_uuid = ? AND revision = ?", node, r.ActiveRevision).First(&active).Error != nil {
+					return ErrAckConflict
+				}
+				envelope, e := v2.DecodeSignedConfig(bytes.NewBufferString(active.Envelope))
+				if e != nil || !s.signer.canUse(envelope.KeyID) {
+					return v2.ErrConfigTrust
+				}
+			}
+			generation := uint64(0)
+			if policy := s.signer.policy(); policy != nil {
+				generation = policy.Generation
+			}
+			if r.TrustGeneration > generation {
+				return v2.ErrConfigTrust
+			}
 			if _, e := s.validateActiveClaim(tx, node, r, now); e != nil {
 				return e
 			}
@@ -176,6 +195,11 @@ func (s *Store) Activity(ctx context.Context, node string) (ActivityState, error
 				return e
 			}
 			result.PublishedRevision = head.Revision
+			result.TrustKeyID = s.signer.trustID()
+			if p := s.signer.policy(); p != nil {
+				result.TrustGeneration = p.Generation
+				result.TrustKeyID = p.ActiveKeyID()
+			}
 			var row models.OperationAudit
 			e := tx.Where("action = ? AND client_uuid = ?", "config.active", node).Order("id DESC").First(&row).Error
 			if errors.Is(e, gorm.ErrRecordNotFound) {
@@ -187,6 +211,17 @@ func (s *Store) Activity(ctx context.Context, node string) (ActivityState, error
 			activity, e := s.decodeActivity(tx, row)
 			if e != nil {
 				return e
+			}
+			if activity.Report.ActiveRevision > 0 {
+				var active configRevision
+				if e = tx.Where("node_uuid = ? AND revision = ?", node, activity.Report.ActiveRevision).First(&active).Error; e != nil {
+					return e
+				}
+				envelope, e := v2.DecodeSignedConfig(bytes.NewBufferString(active.Envelope))
+				if e != nil {
+					return e
+				}
+				result.ActiveKeyAllowed = s.signer.canUse(envelope.KeyID)
 			}
 			result.Activity = &activity
 			return nil

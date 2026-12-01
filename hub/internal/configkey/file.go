@@ -23,6 +23,12 @@ var keyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 // It uses the same owner-only and no-link boundary as private key material.
 func Document(dir, name string) ([]byte, error) { return read(dir, name, true) }
 
+// TrustDocument retains the same private no-link boundary with an explicit
+// eight MiB cap for offline trust/history evidence, not key PEM input.
+func TrustDocument(dir, name string) ([]byte, error) {
+	return readBounded(dir, name, true, 8*1024*1024)
+}
+
 // Private requires a single canonical, unencrypted PKCS#8 Ed25519 PEM block.
 func Private(dir, name string) (ed25519.PrivateKey, error) {
 	b, err := read(dir, name, true)
@@ -79,6 +85,9 @@ func Public(dir, name string) (ed25519.PublicKey, error) {
 }
 
 func read(dir, name string, private bool) ([]byte, error) {
+	return readBounded(dir, name, private, maxKeyBytes)
+}
+func readBounded(dir, name string, private bool, limit int64) ([]byte, error) {
 	if dir == "" || !keyName.MatchString(name) {
 		return nil, ErrKeyFile
 	}
@@ -122,7 +131,7 @@ func read(dir, name string, private bool) ([]byte, error) {
 		return nil, ErrKeyFile
 	}
 	before, err := root.Lstat(name)
-	if err != nil || !validFile(before, private) {
+	if err != nil || !validFileBounded(before, private, limit) {
 		return nil, ErrKeyFile
 	}
 	f, err := root.OpenFile(name, keyReadFlags, 0)
@@ -131,11 +140,11 @@ func read(dir, name string, private bool) ([]byte, error) {
 	}
 	defer f.Close()
 	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) || !validFile(after, private) {
+	if err != nil || !os.SameFile(before, after) || !validFileBounded(after, private, limit) {
 		return nil, ErrKeyFile
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxKeyBytes+1))
-	if err != nil || len(b) > maxKeyBytes {
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(b)) > limit {
 		clear(b)
 		return nil, ErrKeyFile
 	}
@@ -143,7 +152,10 @@ func read(dir, name string, private bool) ([]byte, error) {
 }
 
 func validFile(info os.FileInfo, private bool) bool {
-	if !info.Mode().IsRegular() || !trustedOwner(info) || !singleLink(info) || info.Size() <= 0 || info.Size() > maxKeyBytes || info.Mode().Perm()&0400 == 0 {
+	return validFileBounded(info, private, maxKeyBytes)
+}
+func validFileBounded(info os.FileInfo, private bool, limit int64) bool {
+	if !info.Mode().IsRegular() || !trustedOwner(info) || !singleLink(info) || info.Size() <= 0 || info.Size() > limit || info.Mode().Perm()&0400 == 0 {
 		return false
 	}
 	mask := os.FileMode(0133) // no execute bits, group/other writes

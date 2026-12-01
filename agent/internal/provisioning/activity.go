@@ -21,7 +21,10 @@ func (r *Receiver) ActivitySnapshot(base v2.EffectiveMonitoring, local, supporte
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	protection := r.checkProtection()
-	report := v2.ConfigActiveReport{Version: 1, AcceptedRevision: r.state.Revision, ApplyStatus: "accepted_not_applied", Effective: base}
+	report := v2.ConfigActiveReport{TrustGeneration: r.verifier.epoch(), TrustKeyID: v2.ConfigSigningKeyID(r.verifier.pinned), BaseReportSeconds: base.ReportSeconds, BaseBasicMinutes: base.BasicMinutes, Version: 1, AcceptedRevision: r.state.Revision, ApplyStatus: "accepted_not_applied", Effective: base}
+	if p := r.verifier.policy(); p != nil {
+		report.TrustKeyID = p.ActiveKeyID()
+	}
 	if report.AcceptedRevision == 0 {
 		return report, errors.New("no accepted candidate")
 	}
@@ -42,22 +45,25 @@ func (r *Receiver) ActivitySnapshot(base v2.EffectiveMonitoring, local, supporte
 			envelope, e := v2.DecodeSignedConfig(bytes.NewReader(r.active.Envelope))
 			var proposal v2.ConfigProposal
 			if e == nil {
-				proposal, e = v2.VerifyConfig(envelope, r.node, r.active.Revision-1, time.Unix(r.active.ActivatedAt, 0), r.verifier.pinned)
+				proposal, e = r.verifier.verify(envelope, r.node, r.active.Revision-1, time.Unix(r.active.ActivatedAt, 0), true)
 			}
 			if e == nil && now.Unix() >= proposal.ExpiresAt {
 				report.ApplyStatus = "expired"
 				report.FailureCode = "configuration_expired"
+			} else if e == nil && !r.verifier.canUse(envelope) {
+				report.ApplyStatus = "trust_update_required"
+				report.FailureCode = "configuration_key_untrusted"
 			} else {
 				report.ApplyStatus = "recovery_required"
 				report.FailureCode = "local_state_unverifiable"
 			}
 		}
 	}
-	if protection == nil && r.applyFailed && report.ApplyStatus != "expired" && report.ApplyStatus != "recovery_required" {
+	if protection == nil && r.applyFailed && report.ApplyStatus != "expired" && report.ApplyStatus != "recovery_required" && report.ApplyStatus != "trust_update_required" {
 		report.ApplyStatus = "apply_failed"
 		report.FailureCode = "local_validation_failed"
 	}
-	if protection == nil && now.Unix() >= r.state.AcceptedAt && r.historyRecovery && report.ApplyStatus != "recovery_required" {
+	if protection == nil && now.Unix() >= r.state.AcceptedAt && r.historyRecovery && report.ApplyStatus != "recovery_required" && report.ApplyStatus != "trust_update_required" {
 		report.ApplyStatus = "recovery_required"
 		report.FailureCode = "history_recovery_required"
 	}

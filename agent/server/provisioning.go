@@ -54,7 +54,7 @@ func StartProvisioning(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	protected := []string{m.StateDirectory, m.KeyDirectory, flags.IdentityDir}
-	if m.ApplyMonitoring {
+	if m.FenceDirectory != "" {
 		protected = append(protected, m.FenceDirectory)
 	}
 	for i, path := range protected {

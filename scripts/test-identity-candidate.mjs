@@ -117,3 +117,13 @@ test('active UI rejects malformed or wrong-node reports and stale response races
  }
  let resolve;f.replies.push(()=>new Promise(r=>{resolve=r;}));const pending=f.get('readActive').click();await f.get('nodes').children[1].click();resolve(response(200,activeData()));await pending;assert.equal(activeDetails(f),'');
 });
+
+test('trust revocation and lag are explicit machine reports',async()=>{
+ const f=await fixture();const d=activeData();
+ d.trust_generation=2;d.trust_update_required=true;d.active_configuration_valid=false;
+ d.activity.report.trust_generation=1;d.activity.report.apply_status='trust_update_required';d.activity.report.failure_code='configuration_key_untrusted';
+ d.activity.report.effective_monitoring={report_interval_seconds:7,basic_info_minutes:3};
+ f.replies.push(response(200,d));await f.get('readActive').click();
+ assert.match(f.get('activeNotice').textContent,/信任版本落后/);assert.match(f.get('activeNotice').textContent,/已退役或撤销/);
+ assert.match(activeDetails(f),/Hub 信任版本 2/);assert.match(activeDetails(f),/节点信任版本（自报） 1/);
+});

@@ -3,12 +3,9 @@ package provisioning
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
-	"math"
-
-	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"gorm.io/gorm"
+	"math"
 )
 
 func decodeFenceLedger(raw []byte, options FenceOptions, keyID string) (fenceLedger, error) {
@@ -60,7 +57,7 @@ func InspectFence(ctx context.Context, db *gorm.DB, signer *Signer, options Fenc
 	if err != nil {
 		return report, ErrFenceIntegrity
 	}
-	ledger, err := decodeFenceLedger(raw, options, v2.ConfigSigningKeyID(signer.key.Public().(ed25519.PublicKey)))
+	ledger, err := decodeFenceLedger(raw, options, signer.trustID())
 	if err != nil {
 		return report, err
 	}

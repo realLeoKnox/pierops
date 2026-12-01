@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,8 +167,11 @@ func (f *agentFence) save() error {
 }
 func (r *Receiver) stateDigest(replace string, data []byte) (string, error) {
 	h := sha256.New()
-	for _, name := range []string{"accepted.json", "active.json"} {
+	for _, name := range []string{"accepted.json", "active.json", "trust.json"} {
 		b, e := r.disk.read(name)
+		if name == "trust.json" && name != replace && errors.Is(e, os.ErrNotExist) {
+			continue
+		}
 		if name == replace {
 			b = data
 			e = nil
@@ -228,6 +232,9 @@ func (r *Receiver) writeProtected(name string, data []byte) error {
 	if e != nil {
 		return e
 	}
+	if r.fence.state.Sequence == math.MaxUint64 {
+		return errors.New("agent fence sequence exhausted")
+	}
 	r.fence.state.Pending = digest
 	if e = r.fence.save(); e != nil {
 		return e
@@ -252,7 +259,15 @@ func (r *Receiver) validateActive(now time.Time, live bool, local, supported []s
 	if live {
 		at = now
 	}
-	p, e := r.verifier.VerifyAndPlan(bytes.NewReader(a.Envelope), r.node, a.Revision-1, local, supported, at)
+	envelope, e := v2.DecodeSignedConfig(bytes.NewReader(a.Envelope))
+	if e != nil {
+		return Preview{}, e
+	}
+	proposal, e := r.verifier.verify(envelope, r.node, a.Revision-1, at, !live)
+	if e != nil {
+		return Preview{}, e
+	}
+	p, e := Plan(r.node, a.Revision-1, proposal, local, supported, at)
 	if e == nil && a.Revision == r.state.Revision && !bytes.Equal(a.Envelope, r.state.Envelope) {
 		e = errors.New("active candidate mismatch")
 	}

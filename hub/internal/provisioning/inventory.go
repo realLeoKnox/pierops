@@ -80,6 +80,3 @@ func (s *Store) checkKeyInventory() error {
 	}
 	return nil
 }
-func (s *Signer) publicKeys() []ed25519.PublicKey {
-	return []ed25519.PublicKey{s.key.Public().(ed25519.PublicKey)}
-}

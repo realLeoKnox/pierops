@@ -66,7 +66,7 @@ func (a *App) configureProvisioning(pk *pki.Service, ticket ed25519.PublicKey) e
 		sql.Close()
 		return fail
 	}
-	if err = store.SetKeyInventory(inventory); err != nil {
+	if err = store.SetKeyInventory(inventory); err != nil || !signer.CanSign() {
 		store.CloseFence()
 		sql.Close()
 		return fail

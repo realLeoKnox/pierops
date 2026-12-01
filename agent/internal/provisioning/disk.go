@@ -115,6 +115,10 @@ func openDiskStore(path string) (*diskStore, error) {
 }
 func (s *diskStore) close() { s.release(); s.root.Close() }
 func (s *diskStore) read(name string) ([]byte, error) {
+	limit := int64(maxStateBytes)
+	if name == "trust.json" {
+		limit = 8 * 1024 * 1024
+	}
 	// Reject symlinks in every relative component; all directories are inside
 	// the private pinned root and cannot be replaced by other users.
 	for p := name; p != "."; p = filepath.Dir(p) {
@@ -144,13 +148,13 @@ func (s *diskStore) read(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxStateBytes || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || info.Size() > limit || info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("invalid configuration file")
 	}
 	if err := checkOwner(info); err != nil {
 		return nil, err
 	}
-	return io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
 func (s *diskStore) syncDir(name string) error {
 	f, err := s.root.Open(name)

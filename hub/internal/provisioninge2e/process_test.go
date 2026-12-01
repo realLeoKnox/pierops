@@ -77,6 +77,8 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	}
 	build(filepath.Join(root, "hub"), hubBinary)
 	build(filepath.Join(root, "agent"), agentBinary)
+	configTool := filepath.Join(dir, "pierops-config")
+	build(filepath.Join(root, "hub", "cmd", "pierops-config"), configTool)
 	write := func(path string, raw []byte) {
 		t.Helper()
 		if err := os.WriteFile(path, raw, 0600); err != nil {
@@ -847,6 +849,79 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("same revision was rewritten on restart")
 	}
 	samplePeriod("restart restores active two-second cadence", 2)
+	// Offline rotation is performed through both real CLIs with the Hub and
+	// Agent stopped. The fixed Agent root/UUID/accepted revision are unchanged.
+	process.Process.Signal(syscall.SIGTERM)
+	if e := process.Wait(); e != nil {
+		t.Fatal("stop Agent for offline trust update", e)
+	}
+	hub.Process.Signal(syscall.SIGTERM)
+	if e := hub.Wait(); e != nil {
+		t.Fatal("stop Hub for offline trust update", e)
+	}
+	rotatedPub, rotatedPrivate, _ := ed25519.GenerateKey(nil)
+	rotatedDER, _ := x509.MarshalPKCS8PrivateKey(rotatedPrivate)
+	write(filepath.Join(keys, "configuration-b.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rotatedDER}))
+	writePub("configuration-b-public.pem", rotatedPub)
+	exportDir := filepath.Join(dir, "trust-export")
+	if e := os.Mkdir(exportDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	runTool := func(args ...string) {
+		t.Helper()
+		c := exec.CommandContext(ctx, configTool, args...)
+		c.Dir = dir
+		c.Env = append(env, "HOME="+dir)
+		if out, e := c.CombinedOutput(); e != nil {
+			t.Fatalf("formal configuration tool: %v %s", e, out)
+		}
+	}
+	draftFile := filepath.Join(exportDir, "rotation-draft.json")
+	runTool("trust-plan", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--new-public-key", filepath.Join(keys, "configuration-b-public.pem"), "--expected-generation", "0", "--reason", "formal offline rotation", "--out", draftFile)
+	draftBytes, e := os.ReadFile(draftFile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	draftHash := sha256.Sum256(draftBytes)
+	runTool("trust-update", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--policy", draftFile, "--policy-sha256", hex.EncodeToString(draftHash[:]), "--expected-generation", "0", "--reason", "formal offline rotation")
+	nodePolicy := filepath.Join(exportDir, "node-policy.json")
+	runTool("trust-export", "--manifest", manifest, "--confirm-instance", deployment.InstanceID, "--node", enrolled.NodeUUID, "--out", nodePolicy)
+	policyBytes, e := os.ReadFile(nodePolicy)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policyHash := sha256.Sum256(policyBytes)
+	runAgent("config-trust", "--manifest", agentManifest, "--identity-dir", identity, "--server-ca-cert", serverCA, "--confirm-node", enrolled.NodeUUID, "--policy", nodePolicy, "--policy-sha256", hex.EncodeToString(policyHash[:]), "--expected-generation", "0", "--reason", "formal offline rotation")
+	deployment.TrustID = deployment.ExpectedKeyID
+	deployment.ExpectedKeyID = v2.ConfigSigningKeyID(rotatedPub)
+	deployment.SigningKeyFile = "configuration-b.pem"
+	updatedDeployment, _ := json.Marshal(deployment)
+	write(manifest, updatedDeployment)
+	hub = exec.CommandContext(ctx, hubBinary, "server", "--database", flags.DatabaseFile)
+	hub.Dir = dir
+	hub.Env = env
+	hub.Stdout = hubLog
+	hub.Stderr = hubLog
+	if e := hub.Start(); e != nil {
+		t.Fatal(e)
+	}
+	wait("Hub offline rotated signer ready", func() bool {
+		r, e := client.Get(baseURL + "/ping")
+		if e != nil {
+			return false
+		}
+		r.Body.Close()
+		return r.StatusCode == 200
+	})
+	process = exec.CommandContext(ctx, agentBinary, "--auth-mode", "mtls", "--endpoint", "https://"+machineAddress, "--identity-dir", identity, "--server-ca-cert", serverCA, "--provisioning-manifest", agentManifest, "--interval", "7", "--info-report-interval", "3", "--disable-auto-update", "--month-rotate", "0", "--custom-ipv4", "192.0.2.10", "--custom-ipv6", "2001:db8::10")
+	process.Dir = dir
+	process.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
+	process.Stdout = agentLog
+	process.Stderr = agentLog
+	if e := process.Start(); e != nil {
+		t.Fatal(e)
+	}
+	t.Log("formal offline trust rotation A → B complete; next revision retains exact A anchor")
 	// A subsequent live revision changes the real schedule, then expires.
 	proposal.BaseRevision = 1
 	proposal.Revision = 2

@@ -13,7 +13,12 @@ import (
 // separately validates explicitly selected file material and deployment pins.
 // The caller supplies an independent configuration key and the known
 // CA/ticket/release keys to guard against accidental reuse.
-type Signer struct{ key ed25519.PrivateKey }
+type Signer struct {
+	key       ed25519.PrivateKey
+	rootID    string
+	legacyPub ed25519.PublicKey
+	trust     signerTrust
+}
 
 func NewSigner(key ed25519.PrivateKey, prohibitedKeys ...ed25519.PublicKey) (*Signer, error) {
 	if len(key) != ed25519.PrivateKeySize || !bytes.Equal(ed25519.NewKeyFromSeed(key[:ed25519.SeedSize]), key) {
@@ -33,7 +38,7 @@ func NewSigner(key ed25519.PrivateKey, prohibitedKeys ...ed25519.PublicKey) (*Si
 
 // Sign revalidates a draft. Success is not a publication or transaction commit.
 func (s *Signer) Sign(node string, revision uint64, p v2.ConfigProposal, now time.Time) (v2.SignedConfig, error) {
-	if s == nil {
+	if s == nil || !s.CanSign() {
 		return v2.SignedConfig{}, errors.New("configuration signer unavailable")
 	}
 	return v2.SignConfig(p, node, revision, now, s.key)

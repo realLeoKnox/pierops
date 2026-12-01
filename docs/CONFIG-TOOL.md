@@ -98,3 +98,40 @@ docker run --rm --network none --read-only --cap-drop ALL \
 Hub 的 pierops-config 不操作 Agent 文件。Agent 受保护清单可显式设置 apply_monitoring=true 与 fence_directory；使用 Agent config-init，同时初始化空候选状态和独立空水位目录。两个目录均预创建0700，公钥单独固定；必须确认已注册 UUID。正常启动不做任何初始化、导入或水位重置。旧候选状态不能静默升级；pending+旧文件不能自动消除。不要将 Agent 外部水位和候选目录放入同一常规快照恢复集合。独立水位不能检测 root 协调恢复全部状态。
 
 E10 没有增加新初始化/恢复命令或数据库迁移。活动状态变更使用 config.active 独立审计域并受已有外部摘要保护；出现此类事件后不能只回退到未识别该域的旧 Hub 二进制。工具不能把 ready/已有候选回执解释为当前已应用，活动/新鲜度应通过独立 owner 查询与实际行为验收判断。
+
+## P10.5-F1：离线配置信任管理（2026-12-01）
+
+配置签名私钥不具有信任变更授权。首版由独立的本地管理员带外授权：停止 Hub 和相应 Agent，确认实例/不可变 UUID、预期 generation、变更理由、完整策略 SHA-256；通过可信带外渠道交付**公开**策略及其摘要。摘要本身不证明来源。运行中持有原状态锁，离线工具不得绕过锁。
+
+Hub 命令（占位路径，沿用 `init/check/recover` 的受保护部署文件和实际 PKI/ServerAuth/票据环境）：
+
+```sh
+pierops-config trust-plan --manifest /secure/hub/deployment.json \
+  --confirm-instance INSTANCE --new-public-key /secure/keys/config-b-public.pem \
+  --expected-generation 0 --old-state overlap --reason 'planned rotation' \
+  --out /secure/export/rotation-draft.json
+pierops-config trust-update --manifest /secure/hub/deployment.json \
+  --confirm-instance INSTANCE --policy /secure/export/rotation-draft.json \
+  --policy-sha256 FULL_DRAFT_SHA256 --expected-generation 0 --reason 'planned rotation'
+pierops-config trust-export --manifest /secure/hub/deployment.json \
+  --confirm-instance INSTANCE --node NODE_UUID --out /secure/export/node-policy.json
+```
+
+`trust-update` 不接受草稿自带历史凭证；在既有 Fence 保护的事务内，逐条复核数据库中的原始配置，绑定完整精确历史摘要，生成 `config.trust` 审计并递增 Fence。输出目录须独立且私有，文件以排他方式写入，不覆盖已有文件。`--out` 的写出失败可能发生在信任事务已提交后；保留状态，通过 `check` 及新文件名的 `trust-export` 判断/重新导出，禁止重置。未完成的 Fence 必须先通过原有显式 `recover` 处理，trust 命令不静默清理。
+
+独立生成/审核新配置私钥后，Hub 部署文件的 `signing_key_file`、`expected_key_id` 指向 B；新增 `trust_id` 固定为最初 A 的完整配置 KeyID。该标识只绑定持久域，A 退役/撤销后不是授权根。Hub 启动必须使用策略中唯一 active 键，否则拒绝启用配置服务。旧私钥丢失时，可选择新私钥，固定原 `trust_id`，通过 `--root-public-key` 提供原固定公钥；工具仍须通过原数据库和独立 Fence，不新建/重置历史。
+
+对现有非 active 键收尾，不再生成多余密钥：`trust-plan --key-id FULL_CONFIG_KEY_ID --state retired` 或 `--state revoked`，附相同实例/预期版本/理由/输出选项，再独立确认草稿摘要并 `trust-update`。retired 只能保持或撤销；revoked 不能复活；旧公钥和已登记历史不能被忘记。
+
+Agent：
+
+```sh
+pierops-agent config-trust --manifest /secure/agent/provisioning.json \
+  --identity-dir /secure/identity --server-ca-cert /secure/tls/server-ca.crt \
+  --confirm-node NODE_UUID --policy /secure/export/node-policy.json \
+  --policy-sha256 FULL_NODE_POLICY_SHA256 --expected-generation 0 --reason 'planned rotation'
+```
+
+Agent 策略须为该节点专属导出；generation 与配置 revision 独立。保留原固定配置公钥，原 UUID、accepted/active 和独立 Fence。受保护候选模式也可显式指定 `fence_directory`，但无独立 Fence 的旧候选状态不能直接安装信任更新；不能以删除状态重新初始化来迁移。两个监控参数以外的能力不会因换钥变更。
+
+overlap 键可验证/使用当前配置但不作为 Hub 签发键；retired/revoked 只能验证独立授权的精确历史，不能继续授权活动覆盖。撤销旧活动后回到本机基础参数，保留 revision 水位并报告 `trust_update_required/configuration_key_untrusted`；已过期活动仍报告过期。不能仅凭旧密钥签名的 `issued_at` 信任未知历史。旧 Agent 不理解新信任策略/新键会拒绝新配置，须先带外更新程序和信任，禁止降级签名检查。

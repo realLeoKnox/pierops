@@ -81,3 +81,17 @@ func (a *IssuingAuthority) ProvisioningKeys(now time.Time) ([]ed25519.PublicKey,
 	}
 	return keys, nil
 }
+
+// WithProvisioningInventory holds the managed PKI shared gate across an offline
+// configuration trust decision. Issuer/root changes use the exclusive gate.
+func (a *IssuingAuthority) WithProvisioningInventory(fn func() error) error {
+	if !a.Managed() {
+		return ErrInvalidConfig
+	}
+	release, err := lockPKIDirectoryShared(a.sourceConfig.PKIDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}

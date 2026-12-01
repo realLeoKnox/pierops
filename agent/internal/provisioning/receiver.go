@@ -64,7 +64,7 @@ func openReceiver(dir, node string, verifier *Verifier, now time.Time, initializ
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{disk: d, verifier: verifier, node: node}
+	r := &Receiver{disk: d, verifier: verifier.clone(), node: node}
 	ok := false
 	defer func() {
 		if !ok {
@@ -111,6 +111,9 @@ func openReceiver(dir, node string, verifier *Verifier, now time.Time, initializ
 	if r.state.Guarded != guarded {
 		return nil, errors.New("configuration external fence required")
 	}
+	if err = r.loadTrust(); err != nil {
+		return nil, err
+	}
 	if err = r.validateStored(now); err != nil {
 		return nil, err
 	}
@@ -136,7 +139,7 @@ func (r *Receiver) validateStored(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	_, err = v2.VerifyConfig(e, r.node, s.Revision-1, time.Unix(s.AcceptedAt, 0), r.verifier.pinned)
+	_, err = r.verifier.verify(e, r.node, s.Revision-1, time.Unix(s.AcceptedAt, 0), true)
 	return err
 }
 

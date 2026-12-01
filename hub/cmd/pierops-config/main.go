@@ -18,7 +18,7 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, out, errout io.Writer) int {
 	usage := func() {
-		fmt.Fprintln(errout, "Usage: pierops-config <init|check|recover> --manifest /absolute/deployment.json [--confirm-instance ID]")
+		fmt.Fprintln(errout, "Usage: pierops-config <init|check|recover|trust-plan|trust-update|trust-export> --manifest /absolute/deployment.json [--confirm-instance ID]")
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
 		usage()
@@ -29,6 +29,9 @@ func run(args []string, out, errout io.Writer) int {
 		return 2
 	}
 	command := args[0]
+	if command == "trust-plan" || command == "trust-update" || command == "trust-export" {
+		return runTrust(command, args[1:], out, errout)
+	}
 	if command != "init" && command != "check" && command != "recover" {
 		usage()
 		return 2

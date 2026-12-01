@@ -2,7 +2,6 @@ package provisioning
 
 import (
 	"context"
-	"crypto/ed25519"
 	"math"
 
 	v2 "github.com/komari-monitor/komari/protocol/v2"
@@ -61,7 +60,7 @@ func (s *Store) sync(ctx context.Context, node string, base uint64) (v2.ConfigSy
 			}
 			result.Configs = append(result.Configs, publication.Signed)
 		}
-		_, err := v2.VerifyConfigSync(result, node, base, s.clock().UTC(), s.signer.key.Public().(ed25519.PublicKey))
+		_, err := s.signer.verifySync(result, node, base, s.clock().UTC())
 		return err
 	})
 	if err != nil {
