@@ -278,7 +278,7 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	if _, err := receiver.PullSync(context.Background(), client, nil, nil); err != ErrHistoryRecoveryRequired {
 		t.Fatal("history gap not classified", err)
 	}
-	recovery, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, now)
+	recovery, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, time.Now().UTC())
 	if err != nil || recovery.ApplyStatus != "recovery_required" || recovery.FailureCode != "history_recovery_required" || recovery.AcceptedRevision != 3 {
 		t.Fatal("history recovery status", recovery, err)
 	}
@@ -286,7 +286,7 @@ func TestPullUsesRealMTLSAndPersistsOnlyVerifiedCandidate(t *testing.T) {
 	if _, err := receiver.PullSync(context.Background(), client, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, now)
+	recovered, err := receiver.ActivitySnapshot(v2.EffectiveMonitoring{ReportSeconds: 7, BasicMinutes: 3}, nil, nil, time.Now().UTC())
 	if err != nil || recovered.ApplyStatus != "accepted_not_applied" {
 		t.Fatal("verified anchor did not clear transient history gap", recovered, err)
 	}
