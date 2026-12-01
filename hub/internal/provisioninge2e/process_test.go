@@ -1037,6 +1037,8 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("recovery did not traverse two original pages")
 	}
 	t.Log("formal Agent verified two immutable recovery pages before accepting/activating revision 19")
+	// Freeze must preserve the newly verified recovered candidate, not the pre-recovery v2 snapshot.
+	candidateBefore = append([]byte{}, afterGap...)
 	// The real runtime rechecks historical public material after bootstrap.
 	// A newly introduced CA-purpose key reuse must block config traffic.
 	conflictDir := filepath.Join(pkiDir, "generations", "inventory-conflict")
