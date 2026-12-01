@@ -961,6 +961,10 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e := process.Start(); e != nil {
 		t.Fatal(e)
 	}
+	freshRotationReport := activityAt(1, "active")
+	if freshRotationReport.Report.TrustGeneration != 1 {
+		t.Fatal("rotation report not yet a fresh review basis")
+	}
 	t.Log("formal offline trust rotation A → B complete; next revision retains exact A anchor")
 	// A subsequent live revision changes the real schedule, then expires.
 	proposal.BaseRevision = 1
