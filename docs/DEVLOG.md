@@ -1286,3 +1286,5 @@
 - 提交：本次提交。
 
 104/105 验证结果补记：F3 `dec06d9` 的 CI #72（46571671387）四项全绿，含真实程序 unsigned preview→owner reviewed-publish、既有换钥/两页恢复和全部测试/race。F4 纯暂存区归档副本（不含后续F5改动）相关模块 race/vet、旧10×5/50×1手动测量复跑通过。当前macOS执行完整 make test-race 通过；make test 仍在原未改动 jsruntime 的Darwin用例失败，具体失败按最终交接记录，未降低或跳过断言。
+
+105 Release 清单复核：候选模式的 ApplyMonitoring=false 在 Agent 的 canonical/omitempty 清单中必须省略字段，不能将 true 直接替换成显式 false。测量夹具现改为移除该 opt-in 字段，保留独立 Fence；不放宽正式解析器或改变生产权限。单独提交修正，原运行不能作为最终 Release 通过证据，后续重跑；正常CI如被新提交取消亦不计成功。

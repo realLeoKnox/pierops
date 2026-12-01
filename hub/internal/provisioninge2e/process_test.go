@@ -772,7 +772,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		candidateOnly := bytes.Replace(original, []byte(`"apply_monitoring":true`), []byte(`"apply_monitoring":false`), 1)
+		candidateOnly := bytes.Replace(original, []byte(`,"apply_monitoring":true`), nil, 1)
 		if bytes.Equal(original, candidateOnly) {
 			t.Fatal("profile manifest opt-in")
 		}
