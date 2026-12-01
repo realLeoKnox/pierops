@@ -1,0 +1,25 @@
+optimized / five independent SQLite scenarios
+=== RUN   TestProvisioningSyntheticProfile
+=== RUN   TestProvisioningSyntheticProfile/nodes-1-revisions-1
+    performance_test.go:182: PROFILE_RECOVERY nodes=1 revisions_each=1 recovery_pages=0 recovery_wall_seconds=0.000000 concurrency=8 concurrent_requests=40 concurrent_failures=0 concurrent_wall_seconds=0.012
+    performance_test.go:183: PROFILE nodes=1 revisions_each=1 published=1 publish_p50_ms=18.220 publish_p95_ms=18.220 read_p50_ms=0.745 read_p95_ms=0.745 ack_p50_ms=11.236 ack_p95_ms=11.236 active_p50_ms=11.864 active_p95_ms=11.864 db_wal_growth_bytes=115360 cpu_seconds=0.009 wall_seconds=0.042 retained_heap_bytes=43960 allocated_bytes=720776 idle_rounds=5 idle_wall_seconds=0.008 idle_cpu_seconds=0.010 idle_audit_growth=0 process_lifetime_peak_rss_bytes=23330816
+=== RUN   TestProvisioningSyntheticProfile/nodes-10-revisions-10
+    performance_test.go:182: PROFILE_RECOVERY nodes=10 revisions_each=10 recovery_pages=1 recovery_wall_seconds=0.001945 concurrency=8 concurrent_requests=40 concurrent_failures=0 concurrent_wall_seconds=0.089
+    performance_test.go:183: PROFILE nodes=10 revisions_each=10 published=100 publish_p50_ms=14.963 publish_p95_ms=18.084 read_p50_ms=1.534 read_p95_ms=2.231 ack_p50_ms=14.762 ack_p95_ms=17.763 active_p50_ms=15.998 active_p95_ms=19.021 db_wal_growth_bytes=4163784 cpu_seconds=1.706 wall_seconds=4.807 retained_heap_bytes=71584 allocated_bytes=198757232 idle_rounds=5 idle_wall_seconds=0.381 idle_cpu_seconds=0.418 idle_audit_growth=0 process_lifetime_peak_rss_bytes=27426816
+=== RUN   TestProvisioningSyntheticProfile/nodes-50-revisions-10
+    performance_test.go:182: PROFILE_RECOVERY nodes=50 revisions_each=10 recovery_pages=1 recovery_wall_seconds=0.006629 concurrency=8 concurrent_requests=40 concurrent_failures=0 concurrent_wall_seconds=0.388
+    performance_test.go:183: PROFILE nodes=50 revisions_each=10 published=500 publish_p50_ms=20.002 publish_p95_ms=24.927 read_p50_ms=3.710 read_p95_ms=5.749 ack_p50_ms=19.934 ack_p95_ms=24.526 active_p50_ms=21.007 active_p95_ms=24.967 db_wal_growth_bytes=4898232 cpu_seconds=15.687 wall_seconds=31.777 retained_heap_bytes=39608 allocated_bytes=3562650872 idle_rounds=5 idle_wall_seconds=7.663 idle_cpu_seconds=8.494 idle_audit_growth=0 process_lifetime_peak_rss_bytes=30638080
+=== RUN   TestProvisioningSyntheticProfile/nodes-50-revisions-50
+    performance_test.go:182: PROFILE_RECOVERY nodes=50 revisions_each=50 recovery_pages=4 recovery_wall_seconds=0.128978 concurrency=8 concurrent_requests=40 concurrent_failures=0 concurrent_wall_seconds=1.898
+    performance_test.go:183: PROFILE nodes=50 revisions_each=50 published=2500 publish_p50_ms=44.832 publish_p95_ms=72.829 read_p50_ms=15.757 read_p95_ms=28.958 ack_p50_ms=44.340 ack_p95_ms=71.960 active_p50_ms=45.044 active_p95_ms=73.154 db_wal_growth_bytes=10870200 cpu_seconds=305.091 wall_seconds=374.049 retained_heap_bytes=65312 allocated_bytes=81729359840 idle_rounds=5 idle_wall_seconds=41.305 idle_cpu_seconds=44.538 idle_audit_growth=0 process_lifetime_peak_rss_bytes=36241408
+=== RUN   TestProvisioningSyntheticProfile/nodes-100-revisions-10
+    performance_test.go:182: PROFILE_RECOVERY nodes=100 revisions_each=10 recovery_pages=1 recovery_wall_seconds=0.020204 concurrency=8 concurrent_requests=40 concurrent_failures=0 concurrent_wall_seconds=0.858
+    performance_test.go:183: PROFILE nodes=100 revisions_each=10 published=1000 publish_p50_ms=24.032 publish_p95_ms=35.060 read_p50_ms=6.136 read_p95_ms=11.543 ack_p50_ms=24.403 ack_p95_ms=35.420 active_p50_ms=24.985 active_p95_ms=36.048 db_wal_growth_bytes=5754528 cpu_seconds=53.364 wall_seconds=83.929 retained_heap_bytes=119824 allocated_bytes=13557793032 idle_rounds=5 idle_wall_seconds=30.535 idle_cpu_seconds=33.319 idle_audit_growth=0 process_lifetime_peak_rss_bytes=36241408
+--- PASS: TestProvisioningSyntheticProfile (578.02s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-1-revisions-1 (0.09s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-10-revisions-10 (5.29s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-50-revisions-10 (39.86s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-50-revisions-50 (417.41s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-100-revisions-10 (115.37s)
+PASS
+ok  	github.com/komari-monitor/komari/internal/provisioning	578.748s

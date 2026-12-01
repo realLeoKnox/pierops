@@ -1273,3 +1273,16 @@
 104 交付前补记：为排除未提交性能优化对本切片验证的影响，已将暂存区源码归档到独立临时目录，按双模块分别执行核心 race、Agent vet/Windows vet；Hub provisioning、HTTP/机器、enrollment、router、协议及 Agent provisioning/server/protocol 全部通过。新增 apply_disabled 与策略遥测检查后 UI 共 12 项。未将临时源码、模拟状态、构建二进制或剖析文件加入仓库。
 
 103 最终远端结果：时钟修复提交 `8047112` 的 CI #71（46570650467）四项全部通过，正式 Hub/Agent 两页恢复、冻结保持和完整 test/race/vet/公开检查、netns/容器/漏洞检查均通过。#69/#70 的失败作为诊断记录保留，不作为成功证据。104 的纯暂存区版本（尚不包含性能扫描优化及后续 F5）已在独立副本完成核心 race/vet/Windows vet，发布前检查覆盖签名瞬间的预演截止。
+
+### 105 · 2026-12-01 · P10.5-F4 有依据的流式摘要优化与规模/Release 测量
+
+- 目标：定位完整历史校验开销，保持每次外部持久状态复核，不扩大运行架构。
+- 依据：50×10 原 workload CPU pprof 的完整摘要路径采样 8.00s、GORM ScanRows 2.59s，内存 pprof 显示逐行扫描反射分配显著；不是凭直觉删除安全检查。
+- 改动：Fence 原四类表显式全部列、复用单次查询的扫描目标、仍原流式 canonical JSON/SHA-256；新增旧 ORM 编码器对照、所有 owned 字段覆盖和持久改动不被缓存遮盖验证。所有原 Fence/签名/用途/CAS/审计/WAL/FULL/崩溃恢复检查保留，无结果缓存、新服务/依赖/新存储框架。
+- 实测：50×10 同 workload 主分配 5,939,173,720→3,565,265,784 bytes，CPU 20.992→16.644s，读取 P95 8.220→6.143ms，发布 P95 28.043→25.891ms；发布 P50 20.108→20.937ms 没有改善。完整五场景 1×1/10×10/50×10/50×50/100×10 本机实际执行 578.02s，全部通过；每场景八并发四十请求失败数0、相同状态审计增长0。原10×5/50×1手动测量场景保留，未删除测试。
+- 边界：Store 合成测试不含真实 HTTP/mTLS/动态 PKI 材料读取，不是生产容量承诺；RSS 为进程累计峰值。50×50 读取 P95 28.958ms、五轮空闲合成 CPU 44.538s 显示完整历史仍随规模增长，建议较长历史从60–120秒同步起步，不保证无限缩短轮询。
+- 产物：`docs/PROVISIONING-PERFORMANCE-2026-12-01.md` 及三份纯合成原始记录。私有 DB/CA/配置、pprof/二进制不提交。新增手动 `Provisioning release profile` workflow，实际非race/trimpath/stripped/Agent CGO=0 构建，保留完整正式程序断言；五模式本进程CPU/RSS测量推送后执行并追加结果，不拿旧race RSS当Release数据。
+- 实际验证：本地 fence/trust/recovery/review race、兼容摘要/字段覆盖、相关 vet/格式检查执行；正式 Linux Release 对比及四项 CI 尚待本次提交后核验。F5完整跨退役键窗口/撤销/新revision回退与最终文档随后独立完成。
+- 提交：本次提交。
+
+104/105 验证结果补记：F3 `dec06d9` 的 CI #72（46571671387）四项全绿，含真实程序 unsigned preview→owner reviewed-publish、既有换钥/两页恢复和全部测试/race。F4 纯暂存区归档副本（不含后续F5改动）相关模块 race/vet、旧10×5/50×1手动测量复跑通过。当前macOS执行完整 make test-race 通过；make test 仍在原未改动 jsruntime 的Darwin用例失败，具体失败按最终交接记录，未降低或跳过断言。

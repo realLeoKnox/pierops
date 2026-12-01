@@ -81,20 +81,41 @@ func (s *Store) admit(tx *gorm.DB) error {
 	return nil
 }
 
+// Explicit columns keep streaming canonical hashing independent of SQL column
+// layout. Destinations are allocated once per scan, rather than rebuilding a
+// GORM statement/reflection plan for each historical row. No result is cached.
+func fenceScanDest(item any) ([]string, []any) {
+	switch v := item.(type) {
+	case *configHead:
+		return []string{"node_uuid", "revision", "receipt_revision"}, []any{&v.NodeUUID, &v.Revision, &v.ReceiptRevision}
+	case *configRevision:
+		return []string{"node_uuid", "revision", "request_id", "actor", "proposal_digest", "envelope_digest", "envelope", "issued_at", "audit_id"}, []any{&v.NodeUUID, &v.Revision, &v.RequestID, &v.Actor, &v.ProposalDigest, &v.EnvelopeDigest, &v.Envelope, &v.IssuedAt, &v.AuditID}
+	case *configReceipt:
+		return []string{"node_uuid", "revision", "digest", "serial", "fingerprint", "received_at", "publication_audit_id", "audit_id"}, []any{&v.NodeUUID, &v.Revision, &v.Digest, &v.Serial, &v.Fingerprint, &v.ReceivedAt, &v.PublicationAuditID, &v.AuditID}
+	case *models.OperationAudit:
+		return []string{"id", "actor", "action", "client_uuid", "outcome", "reason", "details", "time"}, []any{&v.ID, &v.Actor, &v.Action, &v.ClientUUID, &v.Outcome, &v.Reason, &v.Details, &v.Time}
+	default:
+		return nil, nil
+	}
+}
 func hashFenceRows[T any](query *gorm.DB, h hash.Hash, label string) error {
 	h.Write([]byte(label + "\x00"))
-	rows, err := query.Model(new(T)).Rows()
+	var item T
+	columns, dest := fenceScanDest(&item)
+	if columns == nil {
+		return ErrFenceIntegrity
+	}
+	rows, err := query.Model(new(T)).Select(columns).Rows()
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	encoder := json.NewEncoder(h)
 	for rows.Next() {
-		var item T
-		if err := query.ScanRows(rows, &item); err != nil {
+		if err = rows.Scan(dest...); err != nil {
 			return err
 		}
-		if err := encoder.Encode(item); err != nil {
+		if err = encoder.Encode(item); err != nil {
 			return err
 		}
 	}

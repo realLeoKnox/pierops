@@ -1,0 +1,8 @@
+50x10 / original ORM per-row streaming scan
+=== RUN   TestProvisioningSyntheticProfile
+=== RUN   TestProvisioningSyntheticProfile/nodes-50-revisions-10
+    performance_test.go:136: PROFILE nodes=50 revisions_each=10 published=500 publish_p50_ms=20.108 publish_p95_ms=28.043 read_p50_ms=4.519 read_p95_ms=8.220 ack_p50_ms=20.065 ack_p95_ms=28.237 active_p50_ms=20.987 active_p95_ms=28.136 db_wal_growth_bytes=4898232 cpu_seconds=20.992 wall_seconds=33.972 retained_heap_bytes=421120 allocated_bytes=5939173720 idle_rounds=5 idle_wall_seconds=11.586 idle_cpu_seconds=12.645 idle_audit_growth=0 process_lifetime_peak_rss_bytes=30638080
+--- PASS: TestProvisioningSyntheticProfile (45.59s)
+    --- PASS: TestProvisioningSyntheticProfile/nodes-50-revisions-10 (45.59s)
+PASS
+ok  	github.com/komari-monitor/komari/internal/provisioning	46.238s

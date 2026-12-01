@@ -1,0 +1,32 @@
+name: Provisioning release profile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-release:
+    name: Non-race formal Agent mode comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache-dependency-path: |
+            hub/go.sum
+            agent/go.sum
+      - name: Prepare embedded frontend placeholder
+        run: make stub-frontend
+      - name: Profile actual non-race release Agent with all process assertions
+        working-directory: hub
+        env:
+          GOWORK: "off"
+          PIEROPS_RELEASE_PROFILE: "1"
+        run: go test -count=1 -timeout 20m -run '^TestFormalHubAgentProvisioning$' -v ./internal/provisioninge2e

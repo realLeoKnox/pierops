@@ -8,6 +8,8 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ func TestProvisioningSyntheticProfile(t *testing.T) {
 	if os.Getenv("PIEROPS_PERF") != "1" {
 		t.Skip("manual isolated profile: PIEROPS_PERF=1")
 	}
-	for _, scenario := range []struct{ nodes, revisions int }{{1, 1}, {10, 5}, {50, 1}, {50, 10}} {
+	for _, scenario := range []struct{ nodes, revisions int }{{1, 1}, {10, 5}, {50, 1}, {10, 10}, {50, 10}, {50, 50}, {100, 10}} {
 		t.Run(fmt.Sprintf("nodes-%d-revisions-%d", scenario.nodes, scenario.revisions), func(t *testing.T) {
 			s, _, _, path := fenceFixture(t)
 			ctx := context.Background()
@@ -133,6 +135,51 @@ func TestProvisioningSyntheticProfile(t *testing.T) {
 			if countAfter != countBefore {
 				t.Fatal("idle reports appended audit history")
 			}
+
+			recoveryStarted := time.Now()
+			recoveryPages := 0
+			if scenario.revisions > 1 {
+				var anchor configRevision
+				if e := s.db.Where("node_uuid = ? AND revision = ?", nodes[0], 1).First(&anchor).Error; e != nil {
+					t.Fatal(e)
+				}
+				q := v2.ConfigRecoveryRequest{Version: 1, BaseRevision: 1, AnchorDigest: anchor.EnvelopeDigest, Cursor: 1, CursorDigest: anchor.EnvelopeDigest}
+				for {
+					page, e := s.Recovery(ctx, nodes[0], q)
+					if e != nil {
+						t.Fatal(e)
+					}
+					recoveryPages++
+					if page.Page.HeadRevision == page.TargetRevision {
+						break
+					}
+					q.TargetRevision = page.TargetRevision
+					q.TargetDigest = page.TargetDigest
+					q.HistoryDigest = page.HistoryDigest
+					q.Cursor = page.Page.HeadRevision
+					q.CursorDigest = v2.ConfigEnvelopeDigest(page.Page.Configs[len(page.Page.Configs)-1])
+				}
+			}
+			recoveryElapsed := time.Since(recoveryStarted)
+			var failures atomic.Int64
+			var workers sync.WaitGroup
+			concurrentStart := time.Now()
+			for worker := 0; worker < 8; worker++ {
+				workers.Add(1)
+				go func(worker int) {
+					defer workers.Done()
+					for round := 0; round < 5; round++ {
+						call, cancel := context.WithTimeout(ctx, 15*time.Second)
+						_, e := s.Current(call, nodes[(worker+round)%len(nodes)])
+						cancel()
+						if e != nil {
+							failures.Add(1)
+						}
+					}
+				}(worker)
+			}
+			workers.Wait()
+			t.Logf("PROFILE_RECOVERY nodes=%d revisions_each=%d recovery_pages=%d recovery_wall_seconds=%.6f concurrency=8 concurrent_requests=40 concurrent_failures=%d concurrent_wall_seconds=%.3f", scenario.nodes, scenario.revisions, recoveryPages, recoveryElapsed.Seconds(), failures.Load(), time.Since(concurrentStart).Seconds())
 			t.Logf("PROFILE nodes=%d revisions_each=%d published=%d publish_p50_ms=%.3f publish_p95_ms=%.3f read_p50_ms=%.3f read_p95_ms=%.3f ack_p50_ms=%.3f ack_p95_ms=%.3f active_p50_ms=%.3f active_p95_ms=%.3f db_wal_growth_bytes=%d cpu_seconds=%.3f wall_seconds=%.3f retained_heap_bytes=%d allocated_bytes=%d idle_rounds=5 idle_wall_seconds=%.3f idle_cpu_seconds=%.3f idle_audit_growth=%d process_lifetime_peak_rss_bytes=%d", scenario.nodes, scenario.revisions, len(pub), p50, p95, r50, r95, a50, a95, x50, x95, profileFiles(path)-size, cpuUsed, elapsed.Seconds(), int64(after.HeapAlloc)-int64(before.HeapAlloc), after.TotalAlloc-before.TotalAlloc, idleElapsed.Seconds(), idleUsed, countAfter-countBefore, profilePeakRSS())
 		})
 	}

@@ -46,7 +46,11 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("optional provisioning runtime first release is Linux; process acceptance runs in Linux CI")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	budget := 8 * time.Minute
+	if releaseProfileEnabled() {
+		budget = 12 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
@@ -68,9 +72,16 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	hubBinary, agentBinary := filepath.Join(dir, "hub"), filepath.Join(dir, "agent")
 	build := func(source, output string) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, "go", "build", "-race", "-o", output, ".")
+		args := []string{"build", "-race", "-o", output, "."}
+		if releaseProfileEnabled() {
+			args = []string{"build", "-trimpath", "-ldflags=-s -w", "-o", output, "."}
+		}
+		cmd := exec.CommandContext(ctx, "go", args...)
 		cmd.Dir = source
 		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if releaseProfileEnabled() && output == agentBinary {
+			cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
+		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("formal binary build: %v %s", err, out)
 		}
@@ -568,6 +579,11 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		})
 	}
 	samplePeriod("local base seven-second cadence", 7)
+	if releaseProfileEnabled() {
+		switchProfileAgent(t, ctx, &process, "")
+		sampleReleaseAgent(t, ctx, process, "default_disabled", 10*time.Second)
+		switchProfileAgent(t, ctx, &process, agentManifest)
+	}
 	var initialBasic models.Client
 	db.Where("uuid = ?", enrolled.NodeUUID).First(&initialBasic)
 	proposal := v2.ConfigProposal{SchemaVersion: 1, NodeUUID: enrolled.NodeUUID, Revision: 1, IssuedAt: time.Now().Add(-time.Second).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(), Monitoring: v2.MonitoringConfig{ReportIntervalSeconds: 2, BasicInfoMinutes: 1}}
@@ -750,6 +766,24 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 		t.Fatal("actual one-minute basic-info overlay not observed")
 	}
 	t.Logf("actual basic-info refresh gap=%s", refreshed.UpdatedAt.Sub(initialBasic.UpdatedAt))
+	if releaseProfileEnabled() {
+		candidateManifest := filepath.Join(agentKeys, "candidate-profile.json")
+		original, e := os.ReadFile(agentManifest)
+		if e != nil {
+			t.Fatal(e)
+		}
+		candidateOnly := bytes.Replace(original, []byte(`"apply_monitoring":true`), []byte(`"apply_monitoring":false`), 1)
+		if bytes.Equal(original, candidateOnly) {
+			t.Fatal("profile manifest opt-in")
+		}
+		write(candidateManifest, candidateOnly)
+		switchProfileAgent(t, ctx, &process, candidateManifest)
+		sampleReleaseAgent(t, ctx, process, "candidate_sync_retained_overlay_disabled", 10*time.Second)
+		switchProfileAgent(t, ctx, &process, agentManifest)
+		activityAt(1, "active")
+		sampleReleaseAgent(t, ctx, process, "active_normal_sync", 10*time.Second)
+	}
+
 	agentCPU := func() (uint64, string) {
 		raw, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", process.Process.Pid))
 		if e != nil {
@@ -797,7 +831,12 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e != nil || hz <= 0 {
 		t.Fatal("clock tick conversion")
 	}
-	t.Logf("AGENT_IDLE wall_seconds=%.3f total_agent_cpu_seconds=%.3f rss=%s activity_audit_growth=0 (includes ordinary monitoring; isolated Linux race binary)", time.Since(idleStart).Seconds(), float64(cpuAfter-cpuBefore)/hz, rss)
+	binaryMode := "race"
+	if releaseProfileEnabled() {
+		binaryMode = "release_nonrace"
+	}
+	t.Logf("AGENT_IDLE wall_seconds=%.3f total_agent_cpu_seconds=%.3f rss=%s activity_audit_growth=0 (includes ordinary monitoring; isolated Linux %s binary)", time.Since(idleStart).Seconds(), float64(cpuAfter-cpuBefore)/hz, rss, binaryMode)
+	sampleReleaseAgent(t, ctx, process, "long_idle_normal_sync", 60*time.Second)
 	// Loss of Hub connectivity preserves the durable candidate. The same live
 	// Agent resumes its bounded polling after the real Hub process restarts.
 	candidateBefore, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
@@ -808,6 +847,7 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if e := hub.Wait(); e != nil {
 		t.Fatal("Hub did not shut down cleanly", e)
 	}
+	sampleReleaseAgent(t, ctx, process, "hub_unreachable", 10*time.Second)
 	time.Sleep(3 * time.Second)
 	candidateAfter, e := os.ReadFile(filepath.Join(candidate, "accepted.json"))
 	if e != nil || !bytes.Equal(candidateBefore, candidateAfter) {
