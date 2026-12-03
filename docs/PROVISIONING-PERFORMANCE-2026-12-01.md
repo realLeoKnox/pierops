@@ -62,8 +62,22 @@ P50/P95 单位 ms；CPU 单位秒；文件/RSS 单位 bytes。空闲为五轮每
 
 新增手动 GitHub Actions `Provisioning release profile`，在隔离 Linux 上沿用**完整正式程序验收及断言**，仅把构建切换为非 race、trimpath/stripped、Agent CGO_ENABLED=0 的发布方式。按 default_disabled、candidate_sync_retained_overlay_disabled、active_normal_sync、hub_unreachable 各 10 秒和 long_idle_normal_sync 60 秒取本进程 CPU/RSS；统一 2 秒 settle，200ms 采样 RSS。普通监控始终开启，不把 Agent 总 CPU 全归因配置同步。候选对照明确保留先前活动证据但本次进程未 opt-in，报告 apply_disabled 并使用基础参数。
 
-本提交时该 Linux 正式 Release 测量尚待推送后手动运行；最终结果/原始 CI 链接随后追加，不能用原 race 进程 RSS 替代。
+最终采用 [正式 Release 运行3](https://github.com/realLeoKnox/pierops/actions/runs/46575120289)，实际完整进程验收361.98秒通过（含A撤销/B退役/C签发、两页恢复、新revision回退）。环境为Ubuntu24.04 hosted runner / Go1.26.11 linux/amd64 / Linux7.0.0-1020-azure x86_64 / 4个online CPU，CPU型号未记录。源码371f6bb的Agent目录与最终1ed3733字节一致；后两次提交只改Hub预演已知状态绑定及用例等待新报告。实际普通race CI另行核验最终Hub，不能把本测量当作额外Hub改动的替代验证。
+
+| 正式Agent模式 | wall秒 | 本进程CPU秒 | 末次RSS KiB | 200ms采样峰值RSS KiB |
+|---|---:|---:|---:|---:|
+| 默认关闭 | 10.025 | 0.010 | 14688 | 14688 |
+| 候选同步（保留旧overlay但本进程不应用） | 10.025 | 0.020 | 13852 | 14120 |
+| 活动参数与正常同步 | 10.024 | 0.040 | 16252 | 16252 |
+| Hub暂不可达 | 10.024 | 0.000 | 17196 | 17196 |
+| 较长空闲/正常同步 | 60.143 | 0.180 | 17196 | 17724 |
+
+这是同一隔离运行中的实际进程总量，包含普通监控、不同报告间隔和基础信息刷新；不能推断为配置功能净增CPU/RSS或证明断网CPU为零。CPU以实际CLK_TCK计数采样、存在时钟量化，10秒窗口很短；RSS峰值为200ms离散样本，可能漏瞬态，不是VmHWM。统一2秒settle尽量排除启动，不承诺长期稳态/公网/生产性能。原始 [Release记录](measurements/provisioning-release-f5-2026-12-01.txt) 保留真实时窗和模式。
+
+[前置运行2](https://github.com/realLeoKnox/pierops/actions/runs/46573301165) 亦通过359.83秒；运行1的非规范候选清单失败已修正，不作通过证据。不使用原race进程约54MiB的RSS替代以上非race数据。
 
 ## 建议与限制
 
 5–50 节点可保留现有安全结构。较长历史下宜从 60–120 秒同步周期起步（支持范围 2–300 秒），结合真实部署观察 CPU、请求排队及 UI 延迟；50×50 的读取 P95 28.958ms、相同状态合成 CPU 44.538 秒/五轮显示完整历史仍会线性增长，不能无限缩短周期或承诺大型集群容量。性能问题记录为后续容量提案，不引入第二套分布式体系。恢复预算仍固定，不因性能调整跳过原始证据或降低水位。
+
+2026-12-03 交接核验：最终Hub代码1ed3733的[CI #77](https://github.com/realLeoKnox/pierops/actions/runs/46575820370)四项通过，正式进程282.05秒，包含机器自报依据变化拒绝。以上12月1日Release/合成测量为当时原始结果，未改写成12月3日重新测量，也不代表真实VPS。

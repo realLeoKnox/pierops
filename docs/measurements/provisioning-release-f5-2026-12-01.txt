@@ -1,0 +1,23 @@
+# Source: Provisioning release profile #3, 371f6bb
+# https://github.com/realLeoKnox/pierops/actions/runs/46575120289
+# Ubuntu 24.04 hosted runner, Go 1.26.11 linux/amd64, Linux 7.0.0-1020-azure x86_64, 4 online CPUs.
+# Agent sources are byte-identical between 371f6bb and 1ed3733; subsequent changes are Hub review binding and test synchronization.
+2026-12-01T04:21:23.7322610Z go version go1.26.11 linux/amd64
+2026-12-01T04:21:26.2519601Z go version go1.26.11 linux/amd64
+2026-12-01T04:21:26.2532254Z Linux 7.0.0-1020-azure x86_64
+2026-12-01T04:23:27.3944937Z     process_test.go:577: local base seven-second cadence: 4 actual reports, receive window=23.995921352s
+2026-12-01T04:23:39.4242595Z     process_test.go:584: RELEASE_AGENT_PROFILE mode=default_disabled wall_seconds=10.025 cpu_seconds=0.010000 rss_last_kib=14688 rss_sample_peak_kib=14688 sample_interval_ms=200 build=nonrace_trimpath_stripped_agent_cgo_disabled
+2026-12-01T04:23:48.5366164Z     process_test.go:577: signed two-second cadence: 4 actual reports, receive window=7.995715841s
+2026-12-01T04:24:40.5584986Z     process_test.go:768: actual basic-info refresh gap=1m13.034902551s
+2026-12-01T04:24:52.5877670Z     process_test.go:781: RELEASE_AGENT_PROFILE mode=candidate_sync_retained_overlay_disabled wall_seconds=10.025 cpu_seconds=0.020000 rss_last_kib=13852 rss_sample_peak_kib=14120 sample_interval_ms=200 build=nonrace_trimpath_stripped_agent_cgo_disabled
+2026-12-01T04:25:07.6325511Z     process_test.go:784: RELEASE_AGENT_PROFILE mode=active_normal_sync wall_seconds=10.024 cpu_seconds=0.040000 rss_last_kib=16252 rss_sample_peak_kib=16252 sample_interval_ms=200 build=nonrace_trimpath_stripped_agent_cgo_disabled
+2026-12-01T04:26:19.7826556Z     process_test.go:839: RELEASE_AGENT_PROFILE mode=long_idle_normal_sync wall_seconds=60.143 cpu_seconds=0.180000 rss_last_kib=17196 rss_sample_peak_kib=17724 sample_interval_ms=200 build=nonrace_trimpath_stripped_agent_cgo_disabled
+2026-12-01T04:26:31.8162116Z     process_test.go:850: RELEASE_AGENT_PROFILE mode=hub_unreachable wall_seconds=10.024 cpu_seconds=0.000000 rss_last_kib=17196 rss_sample_peak_kib=17196 sample_interval_ms=200 build=nonrace_trimpath_stripped_agent_cgo_disabled
+2026-12-01T04:26:47.2966831Z     process_test.go:577: restart restores active two-second cadence: 4 actual reports, receive window=7.999968505s
+2026-12-01T04:27:02.1184679Z     process_test.go:577: second signed four-second cadence: 4 actual reports, receive window=12.995764114s
+2026-12-01T04:27:45.1336789Z     process_test.go:577: expiration restores seven-second local base: 4 actual reports, receive window=22.999718429s
+2026-12-01T04:27:48.5244946Z     process_test.go:1128: formal trust generation 1 → 3 installed offline; A revoked, B retired, C active; revision 2 anchor retained
+2026-12-01T04:28:06.1119223Z     process_test.go:577: rollback as new revision restores two-second cadence: 4 actual reports, receive window=7.000332394s
+2026-12-01T04:28:06.1121510Z     process_test.go:1210: formal rollback of original A parameters produced C-signed revision 20, actual two-second reports observed
+2026-12-01T04:28:08.1617553Z --- PASS: TestFormalHubAgentProvisioning (361.98s)
+
