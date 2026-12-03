@@ -20,4 +20,3 @@
 2026-12-01T04:28:06.1119223Z     process_test.go:577: rollback as new revision restores two-second cadence: 4 actual reports, receive window=7.000332394s
 2026-12-01T04:28:06.1121510Z     process_test.go:1210: formal rollback of original A parameters produced C-signed revision 20, actual two-second reports observed
 2026-12-01T04:28:08.1617553Z --- PASS: TestFormalHubAgentProvisioning (361.98s)
-
