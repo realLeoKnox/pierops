@@ -1346,3 +1346,5 @@
 110 本地结果补记：相关Hub七包及Agent cmd/terminal的-count=1 -race通过；相关Hub/Agent vet、Windows cmd/terminal vet通过；Linux Agent cmd测试二进制交叉编译通过（仅编译，Linux实际执行待CI）。同原公开检查规则对全部跟踪树及114个可达提交、1787个唯一blob、1834个blob-path组合去重扫描零发现，未修改原规则；原完整检查仍由CI执行。最终提交新增的Hub镜像及Linux全套测试/漏洞/netns以对应远端Run为准，未伪称本机Docker运行或实机复验完成。
 
 110 收尾复核：换钥同样复用启用时的敏感二次验证；成员删除在等待编排锁后重新核对owner与OTP，已取消请求不提交。新增无OTP换钥401回归；最终Fabric/路由race与vet再次通过。
+
+110 远端结果：修复代码a231fddcfad724a2e1b2b28274e945bd2898c78d的CI #81（47323365729）五项全部成功：原完整Linux检查/测试/race、三节点netns、漏洞、独立配置工具容器，新增实际Hub镜像构建与同镜像内非root/无网络/只读工具启动。源码关口已通过；本次只把该结果补入指南和日志，无服务器访问或源码变化，实机复验仍待执行。
