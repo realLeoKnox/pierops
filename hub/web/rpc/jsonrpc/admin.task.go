@@ -25,6 +25,7 @@ func projectTaskResults(results []models.TaskResult) []map[string]any {
 	for _, r := range results {
 		out = append(out, map[string]any{
 			"client":      r.Client,
+			"client_info": r.ClientInfo,
 			"result":      r.Result,
 			"exit_code":   r.ExitCode,
 			"finished_at": r.FinishedAt,

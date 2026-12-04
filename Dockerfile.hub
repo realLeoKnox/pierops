@@ -13,6 +13,7 @@ RUN go mod download
 COPY hub/ ./
 COPY --from=frontend-build /src/hub/web/public/defaultTheme/ ./web/public/defaultTheme/
 RUN CGO_ENABLED=1 GOWORK=off go build -trimpath -o /out/pierops-hub .
+RUN CGO_ENABLED=1 GOWORK=off go build -trimpath -o /out/pierops-config ./cmd/pierops-config
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata && \
@@ -20,6 +21,7 @@ RUN apk add --no-cache ca-certificates tzdata && \
     mkdir -p /app/data /app/cache && chown -R pierops:pierops /app
 WORKDIR /app
 COPY --from=hub-build --chown=pierops:pierops /out/pierops-hub /app/pierops-hub
+COPY --from=hub-build --chown=pierops:pierops /out/pierops-config /app/pierops-config
 ENV GIN_MODE=release \
     KOMARI_LISTEN=0.0.0.0:25774 \
     GODEBUG=disablethp=1

@@ -33,6 +33,8 @@ func HandleListACLs(c *gin.Context) {
 }
 
 func HandleCreateACL(c *gin.Context) {
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
 	netID, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || netID == 0 {
 		api.RespondError(c, http.StatusBadRequest, "invalid network id")
@@ -67,6 +69,8 @@ func HandleCreateACL(c *gin.Context) {
 }
 
 func HandleDeleteACL(c *gin.Context) {
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
 	netID, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || netID == 0 {
 		api.RespondError(c, http.StatusBadRequest, "invalid network id")
@@ -122,7 +126,21 @@ func HandleNodeRotateKey(c *gin.Context) {
 		api.RespondError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	raw, err := Call(c.Request.Context(), uuid, "rotate_key", map[string]any{"interface": iface})
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	if err := api.VerifySensitive2FA(c); err != nil {
+		api.RespondError(c, http.StatusUnauthorized, "sensitive verification required")
+		return
+	}
+	store, err := fabricstore.Default()
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "fabric store unavailable")
+		return
+	}
+	raw, err := changeNodeKey(c.Request.Context(), store, uuid, iface, "rotate_key", req.NetworkID, Call)
 	if err != nil {
 		respondFabricError(c, err)
 		return
@@ -137,11 +155,6 @@ func HandleNodeRotateKey(c *gin.Context) {
 	if err := json.Unmarshal(raw, &rot); err != nil || rot.PublicKey == "" {
 		api.RespondError(c, http.StatusBadGateway, "invalid rotate_key response from node helper")
 		return
-	}
-	if req.NetworkID > 0 {
-		if store, sErr := fabricstore.Default(); sErr == nil {
-			_ = store.RecordNodePublicKey(req.NetworkID, uuid, rot.PublicKey)
-		}
 	}
 	api.RespondSuccess(c, rot)
 }

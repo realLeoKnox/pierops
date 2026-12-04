@@ -28,6 +28,8 @@ func HandleListNetworks(c *gin.Context) {
 }
 
 func HandleCreateNetwork(c *gin.Context) {
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
 	var req struct {
 		Name          string `json:"name"`
 		CIDR          string `json:"cidr"`
@@ -75,6 +77,8 @@ func HandleListAllocations(c *gin.Context) {
 }
 
 func HandleAllocateNodeIP(c *gin.Context) {
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
 	netID, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || netID == 0 {
 		api.RespondError(c, http.StatusBadRequest, "invalid network id")
@@ -136,7 +140,14 @@ func HandleNodeKeygen(c *gin.Context) {
 		api.RespondError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	raw, err := Call(c.Request.Context(), uuid, "keygen", map[string]any{"interface": iface})
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
+	store, err := fabricstore.Default()
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "fabric store unavailable")
+		return
+	}
+	raw, err := changeNodeKey(c.Request.Context(), store, uuid, iface, "keygen", req.NetworkID, Call)
 	if err != nil {
 		respondFabricError(c, err)
 		return
@@ -150,11 +161,6 @@ func HandleNodeKeygen(c *gin.Context) {
 	if err := json.Unmarshal(raw, &keyInfo); err != nil || keyInfo.PublicKey == "" {
 		api.RespondError(c, http.StatusBadGateway, "invalid keygen response from node helper")
 		return
-	}
-	if req.NetworkID > 0 {
-		if store, sErr := fabricstore.Default(); sErr == nil {
-			_ = store.RecordNodePublicKey(req.NetworkID, uuid, keyInfo.PublicKey)
-		}
 	}
 	api.RespondSuccess(c, keyInfo)
 }

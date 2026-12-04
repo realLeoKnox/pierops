@@ -128,6 +128,7 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	g.GET("/fabric/networks/:id/allocations", fabric_relay.HandleListAllocations)
 	g.POST("/fabric/networks/:id/allocate", fabric_relay.HandleAllocateNodeIP)
 	g.PUT("/fabric/networks/:id/members/:uuid", fabric_relay.HandleConfigureMember)
+	g.DELETE("/fabric/networks/:id/members/:uuid", fabric_relay.HandleDeleteMember)
 	g.GET("/fabric/networks/:id/acls", fabric_relay.HandleListACLs)
 	g.POST("/fabric/networks/:id/acls", fabric_relay.HandleCreateACL)
 	g.DELETE("/fabric/networks/:id/acls/:rule_id", fabric_relay.HandleDeleteACL)

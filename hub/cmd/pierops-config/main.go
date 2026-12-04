@@ -44,9 +44,10 @@ func run(args []string, out, errout io.Writer) int {
 		usage()
 		return 2
 	}
+	stage := "manifest"
 	deployment, err := provisioning.LoadDeployment(*manifest)
 	fail := func() int {
-		fmt.Fprintln(errout, "configuration tool rejected input or state; no trust reset performed")
+		fmt.Fprintf(errout, "configuration tool rejected input or state; stage=%s; no trust reset performed\n", stage)
 		return 1
 	}
 	if err != nil {
@@ -56,10 +57,12 @@ func run(args []string, out, errout io.Writer) int {
 		fmt.Fprintln(errout, "write operation requires matching --confirm-instance")
 		return 2
 	}
+	stage = "signer_and_key_inventory"
 	signer, err := deployment.LoadSigner()
 	if err != nil {
 		return fail()
 	}
+	stage = "database_open"
 	db, err := deployment.OpenDatabase(command == "check")
 	if err != nil {
 		return fail()
@@ -73,9 +76,11 @@ func run(args []string, out, errout io.Writer) int {
 	defer cancel()
 	db = db.WithContext(ctx)
 	if command == "init" {
+		stage = "existing_schema"
 		if !db.Migrator().HasTable(&models.Client{}) {
 			return fail()
 		}
+		stage = "configuration_schema"
 		base, err := provisioning.NewStore(db, signer, nil)
 		if err != nil {
 			return fail()
@@ -83,12 +88,14 @@ func run(args []string, out, errout io.Writer) int {
 		if err = base.Migrate(ctx); err != nil {
 			return fail()
 		}
+		stage = "fence_initialize"
 		store, err := provisioning.InitializeFencedStore(db, signer, nil, deployment.FenceOptions())
 		if err != nil {
 			return fail()
 		}
 		store.CloseFence()
 	} else if command == "recover" {
+		stage = "fence_recover"
 		store, err := provisioning.OpenFencedStore(db, signer, nil, deployment.FenceOptions())
 		if err != nil {
 			return fail()

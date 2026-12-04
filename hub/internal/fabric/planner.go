@@ -130,6 +130,7 @@ func (s *Store) BuildStarPlan(networkID uint) (*CanonicalPlan, error) {
 		BaseRevision:   netItem.Revision,
 		TargetRevision: netItem.Revision + 1,
 		Nodes:          []NodePlan{},
+		Warnings:       []string{"核心节点宿主防火墙必须另行允许本 Fabric 接口之间的转发（例如 Docker FORWARD DROP）；PierOps 不修改宿主规则。committed 不证明端到端可达，须实测放行与拒绝路径。"},
 		CreatedAt:      time.Now().UTC(),
 	}
 

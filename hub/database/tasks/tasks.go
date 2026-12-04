@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"gorm.io/gorm"
 	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
@@ -50,9 +51,15 @@ func GetTasksByClientId(clientId string) ([]models.Task, error) {
 	return tasks, nil
 }
 
+// Never preload the whole Client: task readers must not receive Agent tokens,
+// private remarks, billing fields or other owner-managed metadata.
+func taskClientInfo(db *gorm.DB) *gorm.DB {
+	return db.Select("uuid", "name", "cpu_name", "cpu_cores", "arch", "os", "kernel_version", "mem_total", "disk_total", "version")
+}
+
 func GetSpecificTaskResult(taskId, clientId string) (*models.TaskResult, error) {
 	var result models.TaskResult
-	if err := dbcore.GetDBInstance().Where("task_id = ? AND client = ?", taskId, clientId).First(&result).Error; err != nil {
+	if err := dbcore.GetDBInstance().Preload("ClientInfo", taskClientInfo).Where("task_id = ? AND client = ?", taskId, clientId).First(&result).Error; err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -68,7 +75,7 @@ func GetAllTasks() ([]models.Task, error) {
 
 func GetTaskResultsByTaskId(taskId string) ([]models.TaskResult, error) {
 	var results []models.TaskResult
-	if err := dbcore.GetDBInstance().Where("task_id = ?", taskId).Find(&results).Error; err != nil {
+	if err := dbcore.GetDBInstance().Preload("ClientInfo", taskClientInfo).Where("task_id = ?", taskId).Find(&results).Error; err != nil {
 		return nil, err
 	}
 	return results, nil

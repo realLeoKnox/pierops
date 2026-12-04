@@ -1,5 +1,7 @@
 # 配置初始化与离线诊断工具
 
+2026-12-04 修复版：`Dockerfile.hub` 同时打包匹配运行时的 `/app/pierops-config`。优先停止 Hub 后用相同 Compose 挂载与非 root UID 运行离线工具，不直接访问 Docker 私有存储目录或放宽其祖先权限；具体步骤及固定错误阶段码见 [复验指南 §1](ACCEPTANCE-RETEST-2026-12-04.md#1-修复版-hub-容器及-provisioning-工具)。旧章节描述此前版本的实际情况，不表示旧镜像中已经包含工具。
+
 状态：2026-11-30，工具源自 P10.5-E7，正式可选接线见本文末及 PROVISIONING E8–E10。`pierops-config` 只管理配置域的独立水位，不启动 Hub/Agent，不监听端口，不生成密钥或 CA，不应用配置，也不重置信任。正式 Hub 可通过本地 PIEROPS_PROVISIONING_MANIFEST 显式启用已有受保护状态；compose.yaml 默认不启用。首次使用应针对独立验收环境，尚不能据此宣布配置服务生产可用。
 
 ## 构建与命令

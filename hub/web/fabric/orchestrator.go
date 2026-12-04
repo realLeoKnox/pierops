@@ -170,6 +170,8 @@ func specToMap(spec fabricstore.NodePlanSpec) (map[string]any, error) {
 }
 
 func HandleConfigureMember(c *gin.Context) {
+	networkApplyMu.Lock()
+	defer networkApplyMu.Unlock()
 	netID, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || netID == 0 {
 		api.RespondError(c, http.StatusBadRequest, "invalid network id")

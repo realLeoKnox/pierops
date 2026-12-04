@@ -32,7 +32,7 @@ func newSecurityWarning(endpoint, runAsUser string) securityWarning {
 }
 
 func (w securityWarning) message() string {
-	return fmt.Sprintf("%s can execute commands and read or modify files on this device as %s.\n\n%s\n%s\n\nUninstall Komari Agent: %s",
+	return fmt.Sprintf("%s can request remote operations enabled by local policy. Agent service account: %s. Commands and terminals require the configured non-root execution user; file operations are restricted to configured roots.\n\n%s\n%s\n\nUninstall Komari Agent: %s",
 		w.PanelHost, w.RunAsUser, warningAdvice, warningCompromise, warningUninstallURL)
 }
 

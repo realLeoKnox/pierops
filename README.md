@@ -1,5 +1,7 @@
 # 栈桥 · PierOps
 
+2026-12-04 实机发现的后续修复与复验要求见 [下一轮验收指南](docs/ACCEPTANCE-RETEST-2026-12-04.md)。修复版仍须重新构建并按指南实测，原报告不自动改判。
+
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
 2026-12-04 已完成基于 `940abe8` 的公网五节点实机部署与联合验收，结论为**有条件通过**：身份与 mTLS、运维操作、Fabric 组网、Provisioning 签名配置下发与故障恢复五大主流程在真实公网节点上实测通过，安全边界未被负面测试绕过；两项中高发现（`F-FABRIC-02` 密钥轮换后 IPAM 公钥不更新、`F-FABRIC-03` 成员/分配无删除路径）需在 Fabric 用于生产组网前处理。报告与逐项证据见 [验收报告](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-ACCEPTANCE-REPORT.pdf)、[测试矩阵](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-TEST-MATRIX.md)、[发现清单](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-FINDINGS.md) 与 [性能记录](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-PERFORMANCE.md)。未测与受阻项如实保留：管理 UI 浏览器实测（`T-DEP-06`）、允许根外上传的完成阶段（`T-OPS-09`）、Fabric 吞吐（`T-FAB-14`）、证书 72 小时自动续期观察（`T-ID-11`），以及部署前快照的程序性欠账。本轮为受控测试环境验收，不代表生产部署已获批准。

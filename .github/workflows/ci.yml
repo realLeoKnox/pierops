@@ -113,3 +113,18 @@ jobs:
           result=$?
           set -e
           test "$result" -eq 1
+
+  hub-container:
+    name: Hub image and bundled offline tool
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build actual Hub image with matching offline tool
+        run: docker build -f Dockerfile.hub -t pierops-hub:test .
+      - name: Verify bundled tool links and runs without privileges
+        run: |
+          test "$(docker image inspect pierops-hub:test --format '{{.Config.User}}')" = pierops
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /app/pierops-config pierops-hub:test --help

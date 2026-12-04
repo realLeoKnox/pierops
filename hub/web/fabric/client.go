@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/internal/access"
+	fabricstore "github.com/komari-monitor/komari/internal/fabric"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
@@ -44,10 +45,11 @@ type pendingCall struct {
 // planned-state metadata so the UI always distinguishes planned, observed,
 // and unknown states.
 type NodeStatusResponse struct {
-	NodeUUID     string          `json:"node_uuid"`
-	PlannedState string          `json:"planned_state"`
-	PlannedNote  string          `json:"planned_note"`
-	Observed     json.RawMessage `json:"observed"`
+	NodeUUID     string                      `json:"node_uuid"`
+	PlannedState string                      `json:"planned_state"`
+	PlannedNote  string                      `json:"planned_note"`
+	Observed     json.RawMessage             `json:"observed"`
+	Networks     []fabricstore.FabricNetwork `json:"networks,omitempty"`
 }
 
 func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMessage, error) {
@@ -167,17 +169,26 @@ func HandleNodeStatus(c *gin.Context) {
 		api.RespondError(c, http.StatusBadGateway, "invalid fabric response from agent")
 		return
 	}
-	api.RespondSuccess(c, NodeStatusResponse{
-		NodeUUID:     uuid,
-		PlannedState: "unconfigured",
-		PlannedNote:  "P7 仅提供只读发现，尚未启用声明式组网计划（P8/P9）。",
-		Observed:     raw,
-	})
+	status := NodeStatusResponse{NodeUUID: uuid, PlannedState: "unknown", PlannedNote: "期望成员状态未知；只读发现不代表 Helper 内核收敛。", Observed: raw}
+	if store, err := fabricstore.Default(); err == nil {
+		if networks, err := store.NodeMemberships(uuid); err == nil {
+			status.PlannedState = "unconfigured"
+			status.PlannedNote = "没有期望成员分配；不证明节点上没有残留接口。"
+			if len(networks) > 0 {
+				status.PlannedState = "configured"
+				status.PlannedNote = "已登记期望成员；不证明计划已下发或内核收敛。请另查计划运行记录及本机 Helper 状态。"
+				status.Networks = networks
+			}
+		}
+	}
+	api.RespondSuccess(c, status)
 }
 
 func respondFabricError(c *gin.Context, err error) {
 	status := http.StatusBadGateway
 	switch {
+	case errors.Is(err, fabricstore.ErrNotFound):
+		status = http.StatusNotFound
 	case errors.Is(err, access.ErrDenied), errors.Is(err, ErrLocalPolicy):
 		status = http.StatusForbidden
 	case errors.Is(err, ErrOffline), errors.Is(err, ErrUnsupported):

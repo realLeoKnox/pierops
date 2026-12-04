@@ -23,6 +23,25 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+func TestFailureStageDoesNotExposeInput(t *testing.T) {
+	var out, errs bytes.Buffer
+	privatePath := filepath.Join(t.TempDir(), "private-test-manifest.json")
+	if code := run([]string{"check", "--manifest", privatePath}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "stage=manifest") || strings.Contains(errs.String(), privatePath) {
+		t.Fatal("unsafe manifest diagnosis", code, errs.String())
+	}
+	manifest, d := cliFixture(t)
+	d.ExpectedKeyID = "config-ed25519-sha256:" + strings.Repeat("0", 64)
+	raw, _ := json.Marshal(d)
+	if err := os.WriteFile(manifest, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errs.Reset()
+	if code := run([]string{"check", "--manifest", manifest}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "stage=signer_and_key_inventory") || strings.Contains(errs.String(), d.KeyDirectory) || strings.Contains(errs.String(), d.ExpectedKeyID) {
+		t.Fatal("unsafe signer diagnosis", code, errs.String())
+	}
+}
+
 func cliFixture(t *testing.T) (string, provisioning.Deployment) {
 	t.Helper()
 	dir := t.TempDir()

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
+	"github.com/komari-monitor/komari/database/models"
 	"gorm.io/gorm"
 )
 
@@ -75,6 +76,14 @@ type FabricAllocation struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// Released addresses remain quarantined: an offline peer may still hold its
+// old routes/ACLs until every surviving node has received a new plan.
+type FabricReleasedAddress struct {
+	ID        uint   `gorm:"primaryKey"`
+	NetworkID uint   `gorm:"uniqueIndex:idx_fab_released_ip;not null"`
+	Address   string `gorm:"type:varchar(32);uniqueIndex:idx_fab_released_ip;not null"`
+}
+
 // Store serializes IPAM mutations and revision CAS on top of SQLite/GORM.
 type Store struct {
 	db *gorm.DB
@@ -106,7 +115,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("nil database")
 	}
-	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricACLRule{}, &FabricPlanRun{}, &FabricPlanNodeRun{}); err != nil {
+	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricReleasedAddress{}, &FabricACLRule{}, &FabricPlanRun{}, &FabricPlanNodeRun{}); err != nil {
 		return nil, err
 	}
 	return &Store{db: db}, nil
@@ -294,6 +303,13 @@ func (s *Store) AllocateNodeIP(networkID uint, nodeUUID, preferredIP string) (*F
 		for _, a := range allocated {
 			used[a.Address] = struct{}{}
 		}
+		var released []FabricReleasedAddress
+		if err := tx.Where("network_id = ?", networkID).Find(&released).Error; err != nil {
+			return err
+		}
+		for _, a := range released {
+			used[a.Address] = struct{}{}
+		}
 
 		firstHost, lastHost := usableHostRange(prefix)
 		var chosen netip.Addr
@@ -349,9 +365,43 @@ func (s *Store) AllocateNodeIP(networkID uint, nodeUUID, preferredIP string) (*F
 }
 
 func (s *Store) ReleaseNodeIP(networkID uint, nodeUUID string) error {
+	return s.releaseNodeIP(networkID, nodeUUID, 0, "")
+}
+
+func (s *Store) ReleaseNodeIPReviewed(networkID uint, nodeUUID string, revision int64, actor string) error {
+	if revision <= 0 || actor == "" {
+		return ErrInvalidNetwork
+	}
+	return s.releaseNodeIP(networkID, nodeUUID, revision, actor)
+}
+
+func (s *Store) releaseNodeIP(networkID uint, nodeUUID string, revision int64, actor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		var network FabricNetwork
+		if err := tx.First(&network, networkID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if revision > 0 && revision != network.Revision {
+			return ErrRevisionConflict
+		}
+		var member FabricAllocation
+		if err := tx.Where("network_id = ? AND node_uuid = ?", networkID, strings.TrimSpace(nodeUUID)).First(&member).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if err := tx.Create(&FabricReleasedAddress{NetworkID: networkID, Address: member.Address}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("network_id = ? AND (src_node_uuid = ? OR dst_node_uuid = ?)", networkID, member.NodeUUID, member.NodeUUID).Delete(&FabricACLRule{}).Error; err != nil {
+			return err
+		}
 		res := tx.Where("network_id = ? AND node_uuid = ?", networkID, strings.TrimSpace(nodeUUID)).Delete(&FabricAllocation{})
 		if res.Error != nil {
 			return res.Error
@@ -359,9 +409,12 @@ func (s *Store) ReleaseNodeIP(networkID uint, nodeUUID string) error {
 		if res.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		return tx.Model(&FabricNetwork{}).
-			Where("id = ?", networkID).
-			Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
+		if actor != "" {
+			if err := tx.Create(&models.OperationAudit{Actor: actor, Action: "network.member.remove", ClientUUID: member.NodeUUID, Outcome: "ok", Reason: "desired_member_removed_reapply_required", Time: time.Now().UTC()}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&FabricNetwork{}).Where("id = ?", networkID).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
 	})
 }
 

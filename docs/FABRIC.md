@@ -2,6 +2,8 @@
 
 > 启动基线：`main` 提交 `d23c251`（P0–P6 Debian 13 实机验收完成后）。完整长期规划见 [Fabric 开发规划](FABRIC-ROADMAP.md)。
 
+2026-12-04 后续修复：换钥/成员移除接口及重新验收步骤见 [五节点修复复验指南](ACCEPTANCE-RETEST-2026-12-04.md)。下方 §9 保留的是 `940abe8` 的历史实测发现，不代表修复版已经通过实机复验。新 DELETE members 接口只改变期望成员，须重新 apply、核查全部存活 Peer；释放地址隔离，不自动复用。keygen/rotate-key 省略 network_id 时也会登记实际关联接口的公钥，Hub 登记失败明确报错。
+
 ## 1. 当前阶段范围（P7 — Fabric Discovery）
 
 P7 仅实现 **WireGuard 只读发现**，不包含任何接口创建、Peer 修改、路由变更、防火墙配置或密钥生成/轮换能力：

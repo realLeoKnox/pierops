@@ -166,7 +166,8 @@ func installMOTDWarning(path string, warning securityWarning) (func(), error) {
 
 func renderMOTDWarning(warning securityWarning) string {
 	return fmt.Sprintf("%s\n"+
-		"\x1b[33m%s\x1b[0m can \x1b[31mexecute commands\x1b[0m and read or \x1b[31mmodify files\x1b[0m on this device as \x1b[33m%s\x1b[0m.\n"+
+		"\x1b[33m%s\x1b[0m can request locally enabled \x1b[31mexecute commands\x1b[0m and read/\x1b[31mmodify files\x1b[0m operations. Agent service account: \x1b[33m%s\x1b[0m.\n"+
+		"Commands and terminals require the configured non-root execution user; file access is restricted to configured roots.\n"+
 		"%s\n%s\n\nUninstall Komari Agent: %s\n",
 		motdWarningStart, warning.PanelHost, warning.RunAsUser, warningAdvice, warningCompromise, warningUninstallURL)
 }
