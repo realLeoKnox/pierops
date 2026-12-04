@@ -123,7 +123,8 @@ P9 在 P8 基础上交付声明式 IPv4 星型（`hub-spoke`）自动组网、�
 - **反欺骗校验**：`net-helper` 拒绝任何 Peer 的 `/32` `AllowedIPs` 冒充本接口 IP，并拒绝同一接口上不同 Peer 的 `AllowedIPs` 重叠。
 - **本地密钥轮换（`network.key.rotate`）**：
   - 需本机独立开启 `enable_network_key_rotate: true`，Hub 接口 `POST /api/admin/fabric/nodes/:uuid/rotate-key` 要求显式 `confirm: "ROTATE"`。
-  - `net-helper` 先以 `0600` 备份旧私钥至 `<iface>.key.prev`，再原子生成新 X25519 私钥（`0600`），返回新公钥并递增 `network.revision`；因 WireGuard 单接口仅持一把本地私钥，轮换后须重新执行一次星型计划将新公钥分发给对端 Peer（存在短暂切换中断窗口）。
+  - `net-helper` 先以 `0600` 备份旧私钥至 `<iface>.key.prev`，再原子生成新 X25519 私钥（`0600`），返回新公钥（原设计会同时递增 `network.revision`；实机验收发现该递增与 Hub IPAM 公钥同步均未发生，见 §9.2）；因 WireGuard 单接口仅持一把本地私钥，轮换后须重新执行一次星型计划将新公钥分发给对端 Peer（存在短暂切换中断窗口）。
+  - ⚠ 在 §9.2 的缺陷修复前，请勿只按本节流程直接 `plan + apply`：这会使轮换节点失联且旧公钥继续受信任。实测有效的恢复路径是对轮换节点重跑一次 `keygen` 后再 `plan + apply`。
 
 ---
 
@@ -137,3 +138,31 @@ P9 在 P8 基础上交付声明式 IPv4 星型（`hub-spoke`）自动组网、�
   - 每次 `ApplyFirewall`/`ApplyInterface` 完成后重读内核实际状态，逐项核验：网卡 `UP` 状态与所有权 `alias`、监听端口、Peer 集合及精确 `AllowedIPs` 前缀、接口 IPv4 地址/掩码长度与 `noprefixroute`（以及 `main` 表零残留）、专用路由表条目、策略路由 `ip rule` 优先级与目标、按接口 `forwarding` sysctl 值，以及 nftables 三链规则与默认 `drop`。
   - `pierops-net-helper` 启动时先回滚过期 `pending_confirm` 事务，再自动恢复已 `committed` 接口配置；防重放 nonce 缓存原子持久化至 `<state_dir>/replay.json`（`0600`）。
 - **自动化 3 节点 Linux Network Namespace 集成测试**：[scripts/test-fabric-netns.sh](file:///Users/leoknox/Documents/Antigravity/Project/PierOps/scripts/test-fabric-netns.sh) 与 `agent/internal/nethelper/linux_netns_integration_test.go`（`//go:build linux && integration`）在 3 个隔离 netns（1 `hub` + 2 `spoke`）中实测既有未纳管 `pf1` 接口拒绝接管保护、WireGuard 真握手、策略路由、ICMP/TCP/UDP ACL 放行、真实监听端口（TCP `18082`）下 ACL 拒绝→放行→撤权→重授权完整闭环、边缘节点经核心转发、Peer 撤权、密钥轮换及 helper 崩溃+确认超时本地自动回滚，并纳入 GitHub Actions `fabric-linux-integration` CI 任务。
+
+---
+
+## 9. 实机验收发现的运维前置条件与已知限制（2026-12-04）
+
+2026-12-04 基于 `940abe8` 的公网五节点联合验收在真实 VPS 上复验了前述行为：三节点星型网（1 Core + 2 Spoke）的计划预览、摘要二次确认与三阶段 apply 一次成功，拓扑编译、策略路由与 ACL 语义均符合预期；另发现以下运维前置条件与缺陷，Fabric 用于生产组网前须先处理。完整证据见 [验收报告](acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-ACCEPTANCE-REPORT.pdf)、[测试矩阵](acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-TEST-MATRIX.md) 与 [发现清单](acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-FINDINGS.md)。
+
+### 9.1 `F-FABRIC-01`（中）核心节点宿主的 FORWARD 策略会静默阻断 Fabric 转发
+
+- **现象：** 星型网络 apply/commit 全部成功、WireGuard 握手正常、spoke↔hub 互通，但 spoke↔spoke 经核心转发 100% 丢包；核心节点抓包可见去程包进入 `pf0` 却从不发出，宿主策略丢弃计数与测试包数吻合。
+- **归因：** Core 节点若跑在 Docker 宿主机上，Docker 会默认把宿主 `FORWARD` 链策略设为 `DROP`。PierOps 只管理自有 `inet pierops_fabric_<iface>` 表、设计上不改宿主防火墙，因此该阻断发生在自有表之外。
+- **运维前置条件：** 管理员需按需显式放行 `pf*` 转发，例如临时插入 `-i pf0 -o pf0 -j ACCEPT`；放行后转发立即恢复，PierOps ACL 仍按规则放行/拒绝，删除该规则即恢复宿主原状。
+- **当前边界：** Stage 阶段尚未检测宿主 `FORWARD` 策略，本节即为其前置条件声明；非 Docker 宿主同样应确认不会丢弃 `pf*` 间转发。
+
+### 9.2 `F-FABRIC-02`（中高，待修）执行 `rotate-key` 后 Hub IPAM 未同步新公钥
+
+- **已知缺陷：** 对节点执行 `rotate-key`（`confirm="ROTATE"`）后，Hub 当前计划中该节点 Peer 公钥仍为旧值，网络 `revision` 未递增（与 §7 原述不符）；按原流程重新 `plan + apply` 会返回 committed，但核心节点实际仍使用旧公钥——轮换节点离线，且旧（可能已泄露的）公钥继续受信任。
+- **实测恢复路径：** 对轮换节点重跑一次 `keygen`（返回 `created:false` 并把现有公钥登记回 IPAM），再重新 `plan + apply`，连接恢复。
+- **建议修复：** 在同一事务内更新该节点全部分配的公钥并递增 `revision`；或在轮换响应中明确要求随后执行 `keygen` 并同步更新本文档。密钥轮换是节点私钥泄露时的标准恢复手段，在其修复前不应把轮换当作可用的应急流程。
+
+### 9.3 `F-FABRIC-03`（中高，待修）成员/分配无删除路径，且无公钥的分配会阻断全网计划
+
+- **已知限制：** API 路由面无 `DELETE` 成员/分配接口。一个节点未启用、尚未生成本地公钥时产生的 IPAM 分配，会进入此后全部计划预览并成为 blocker（“尚未生成本地 WireGuard 公钥”），任何 ACL 或成员变更都无法再 apply。
+- **影响：** 误分配、节点退役、失联节点撤权（`FABRIC-SECURITY.md` §6 建议的带外流程第一步即“从成员列表移除”）在当前 API 上均无对应操作；一张残留分配即可冻结全网变更。
+- **处置预案：** 改动成员/ACL 前先确认全网 `plan` 可 apply；避免为未启用节点创建分配；撤权目前只能通过冻结/撤销机器身份实现。
+- **建议：** 提供带二次确认的成员/分配删除接口，或允许计划显式排除未就绪成员并明确标注风险。
+
+其余低级别发现（`F-FABRIC-04` 状态端点仍返回 P7 时代 `planned_state` 文案等）见上述发现清单。

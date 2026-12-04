@@ -2,6 +2,8 @@
 
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
+2026-12-04 已完成基于 `940abe8` 的公网五节点实机部署与联合验收，结论为**有条件通过**：身份与 mTLS、运维操作、Fabric 组网、Provisioning 签名配置下发与故障恢复五大主流程在真实公网节点上实测通过，安全边界未被负面测试绕过；两项中高发现（`F-FABRIC-02` 密钥轮换后 IPAM 公钥不更新、`F-FABRIC-03` 成员/分配无删除路径）需在 Fabric 用于生产组网前处理。报告与逐项证据见 [验收报告](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-ACCEPTANCE-REPORT.pdf)、[测试矩阵](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-TEST-MATRIX.md)、[发现清单](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-FINDINGS.md) 与 [性能记录](docs/acceptance/2026-12-04-5node-940abe8/PIEROPS-LIVE-PERFORMANCE.md)。未测与受阻项如实保留：管理 UI 浏览器实测（`T-DEP-06`）、允许根外上传的完成阶段（`T-OPS-09`）、Fabric 吞吐（`T-FAB-14`）、证书 72 小时自动续期观察（`T-ID-11`），以及部署前快照的程序性欠账。本轮为受控测试环境验收，不代表生产部署已获批准。
+
 后续框架从 [P10.5 期望配置](docs/PROVISIONING.md) 接到 [P10.6 安装交付](docs/DELIVERY.md)。目前已有签名配置、事务存储、mTLS 候选接收/补版/回执闭环、候选与活动观察面板，以及显式密钥装载、外部水位框架和 [离线配置工具](docs/CONFIG-TOOL.md)。配置服务默认关闭，可通过本地受保护清单接入正式 Hub/Agent；Linux Agent 可选应用两项监控参数，独立报告候选与活动状态；P10.6 仅提供 `plan-install` 计划预演，尚无自动安装。
 
 2026-12-01 · P10.5-F 开发收尾：新增独立离线配置信任更新（active/overlap/retired/revoked）、精确跨钥历史、有界长期离线恢复、人工向前复核及 Identity Center 草稿→预演→二次验证→发布。历史参数回退会生成新 revision，两个监控参数以外的本机能力保持不变。使用前阅读 [运维流程](docs/CONFIG-TOOL.md)、[性能与边界](docs/PROVISIONING-PERFORMANCE-2026-12-01.md)；最终实现、CI 和真实部署边界统一列入 [F 阶段交接](docs/HANDOFF-P10.5-F.md)。默认关闭，生产部署须先完成独立审查；本轮不访问真实 VPS，不推进 P10.6-B/Executor/P11/P12。
@@ -63,7 +65,7 @@ PIEROPS_PORT=25785 docker compose -p pierops-test down
 AGENT_TOKEN='从 Hub 创建的节点 token' ./scripts/dev-agent.sh
 ```
 
-Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，设置 `AGENT_DISABLE_WEB_SSH=0` 后仍需按本机策略单独开启。开启时必须填写节点 UUID；文件能力需配置允许目录，终端/命令需指定非 root 执行用户。见 [Agent 本地策略](docs/AGENT-POLICY.md)。其他机器连接需设置 `PIEROPS_LISTEN`、`AGENT_ENDPOINT` 并使用 HTTPS/WSS。完整会话审计与真实部署验收待后续完成。
+Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，设置 `AGENT_DISABLE_WEB_SSH=0` 后仍需按本机策略单独开启。开启时必须填写节点 UUID；文件能力需配置允许目录，终端/命令需指定非 root 执行用户。见 [Agent 本地策略](docs/AGENT-POLICY.md)。其他机器连接需设置 `PIEROPS_LISTEN`、`AGENT_ENDPOINT` 并使用 HTTPS/WSS。完整会话审计与 Legacy token 路径的实机验收待后续完成（mTLS 路径见上方五节点验收）。
 
 ## 当前状态与下一步
 
@@ -83,6 +85,7 @@ Agent 禁止上游自动更新/远程版本替换；运维能力默认关闭，�
 - 已实现 **P10.3（PierOps Identity 节点注册 Enrollment）**：新增 256-bit 一次性注册凭证 Grant（数据库仅存 SHA-256 摘要、原始凭证仅展示一次）、管理端自研控制台 `/api/admin/enrollment/ui`、受限 HTTPS 注册与断点恢复接口 `/api/enrollment/v1/{bootstrap,redeem,recover/challenge,recover/complete}`（单事务签发登记并原子消费 Grant，丢失响应需 Ed25519 挑战签名恢复）及 Agent 最小注册命令 `pierops-agent enroll`（stdin 读凭证、`0600` 本地生成密钥与断点恢复）。详见 [Enrollment 文档](docs/ENROLLMENT.md)。
 - 已实现 **P10.4（TLS 1.3 mTLS Transport）**：独立机器 Listener、统一正式 Agent HTTP/WSS 身份、自动证书续期与本地换钥、有界旧证书退役、主动断连、旧 Token 保留 UUID 受控迁移及 owner Identity Center `/api/admin/identity/ui`。默认不启用 mTLS；Legacy 收缩为监控/诊断，敏感运维要求已确认机器身份，Ed25519 票据、本地策略和 Net-helper 边界继续保留。部署、故障恢复与验证限制见 [mTLS 文档](docs/MTLS.md) 和 [阶段交接](docs/P10.4-HANDOFF.md)。
 - P10.5 已实现签名/存储及默认关闭的接口与 Agent 候选接收框架，显式活动模式仅应用两项监控间隔，密钥轮换/长期恢复/生产验收仍未完成；P10.6 仅有安装计划预演，自动安装器尚未实现；见 [Identity 开发规划](docs/IDENTITY-ROADMAP.md)。
+- **2026-12-04 公网五节点联合验收（基线 `940abe8`）**：五台公网服务器完成 Hub + 四 Agent 部署、四节点 mTLS 注册、受控运维、三节点 Fabric 组网、签名配置候选/活动/回退与故障注入，结论为有条件通过。中高发现 `F-FABRIC-02`、`F-FABRIC-03` 待修；`T-DEP-06` 管理 UI 浏览器验收、`T-OPS-09` 根外上传完成阶段、`T-FAB-14` Fabric 吞吐、`T-ID-11` 证书续期观察仍未完成。记录见 [验收归档](docs/acceptance/2026-12-04-5node-940abe8/)。
 - 2026-11-11 起的执行顺序：P0 接手基线 → P1 M2 实机验收 → P2 票据改 Ed25519 → P3 裁剪攻击面 → P4 Docker 只读（原 M3）→ P5 审计与交付。见 [开发路线](docs/ROADMAP.md)。
 - 开发时先阅读 [架构与边界](docs/ARCHITECTURE.md) 和 [阶段计划](docs/ROADMAP.md)。
 
@@ -98,8 +101,8 @@ make agent-linux
 
 ### 2026-11-29 安全审计修复
 
-密码新写统一 Argon2id、旧密码正确登录后迁移；登录/RPC 增加有界配额，上传状态限制固定根，敏感操作补齐二次验证，浏览器写操作与诊断脱敏同步加固。升级/回滚及内存预算见 [运维说明](docs/OPERATIONS.md)，逐项状态与未关闭事项见 [审计响应](docs/audit/2026-11-29-security-audit-response.md)。Fabric 平台管理保持 owner 门禁，三节点 CI 保留；后续 P10.5 框架进度见上方说明，正式 VPS 验收仍未完成。
+密码新写统一 Argon2id、旧密码正确登录后迁移；登录/RPC 增加有界配额，上传状态限制固定根，敏感操作补齐二次验证，浏览器写操作与诊断脱敏同步加固。升级/回滚及内存预算见 [运维说明](docs/OPERATIONS.md)，逐项状态与未关闭事项见 [审计响应](docs/audit/2026-11-29-security-audit-response.md)。Fabric 平台管理保持 owner 门禁，三节点 CI 保留；后续 P10.5 框架进度见上方说明。真实 VPS 的公网多节点验收已于 2026-12-04 完成（有条件通过，见 [五节点验收归档](docs/acceptance/2026-12-04-5node-940abe8/)），生产部署仍待独立审查。
 
-P10.5 运行时进展：E8 可选正式接线已通过 CI #62。Hub/Agent 默认关闭 provisioning，显式清单启用；E9 活动模式仅覆盖两项监控间隔，另需预初始化 Agent 独立水位。详见 [配置安全边界](docs/PROVISIONING.md) 与 [部署工具](docs/CONFIG-TOOL.md)。候选 ACK 不能作为已应用证明，后续密钥轮换及生产部署验收未完成。
+P10.5 运行时进展：E8 可选正式接线已通过 CI #62。Hub/Agent 默认关闭 provisioning，显式清单启用；E9 活动模式仅覆盖两项监控间隔，另需预初始化 Agent 独立水位。详见 [配置安全边界](docs/PROVISIONING.md) 与 [部署工具](docs/CONFIG-TOOL.md)。候选 ACK 不能作为已应用证明；Fabric 密钥轮换已在 2026-12-04 实机验收中执行，并发现待修缺陷（`F-FABRIC-02`）；生产部署验收仍未完成。
 
-E9 已通过 [CI #63](https://github.com/realLeoKnox/pierops/actions/runs/46431318936)。E10 新增独立活动报告与 Identity Center 状态卡片，始终按节点自报展示；未知/陈旧/过期不能当成当前成功。合成性能数据见 [测量报告](docs/PROVISIONING-PERFORMANCE-2026-11-30.md)，50节点长历史建议先用60秒以上同步周期。E10 d812562 已通过 [CI #65](https://github.com/realLeoKnox/pierops/actions/runs/46436663794)，正式程序执行249.13秒。见 [阶段交接](docs/HANDOFF-P10.5-E8-E10-2026-11-30.md)；目前停止推进，等待独立审查，真实部署验收仍未完成。
+E9 已通过 [CI #63](https://github.com/realLeoKnox/pierops/actions/runs/46431318936)。E10 新增独立活动报告与 Identity Center 状态卡片，始终按节点自报展示；未知/陈旧/过期不能当成当前成功。合成性能数据见 [测量报告](docs/PROVISIONING-PERFORMANCE-2026-11-30.md)，50节点长历史建议先用60秒以上同步周期。E10 d812562 已通过 [CI #65](https://github.com/realLeoKnox/pierops/actions/runs/46436663794)，正式程序执行249.13秒。见 [阶段交接](docs/HANDOFF-P10.5-E8-E10-2026-11-30.md)；目前停止推进，等待独立审查。受控环境下的真实部署验收已在 2026-12-04 五节点实机完成（活动模式 rev3 生效并观测），生产部署仍待审查。
