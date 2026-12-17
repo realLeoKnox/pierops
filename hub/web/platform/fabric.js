@@ -395,6 +395,7 @@ function closeReview() {
 
 let inspectionEpoch = 0;
 function clearInspection() {
+  topology.clearSamples();
   clearBatch();
   clearDetail();
 }
@@ -424,9 +425,23 @@ async function inspectMember(net, member, epoch) {
   byId('inspectionBox').hidden = false;
   try {
     const data = await readInspection(net, uuid);
-    if (current === inspectionEpoch) showInspection(net, data);
+    if (current !== inspectionEpoch) return;
+    // Keep individual differences visible even when the sample cannot be
+    // classified as a whole (e.g. only an unexpected peer was reported).
+    let summary;
+    try {
+      summary = summarizeInspection(net, data);
+    } catch {
+      summary = {state:'unknown', flags:['incomplete']};
+    }
+    topology.samples(net, [{uuid, data, summary}]);
+    showInspection(net, data);
   } catch (err) {
     if (current !== inspectionEpoch) return;
+    clearDetail();
+    if ([401,403,404,409].includes(err.status)) topology.reset();
+    else topology.samples(net, [{uuid, summary:{state:'unknown', flags:['unavailable']}}]);
+    byId('inspectionBox').hidden = false;
     note.textContent = err.status === 409 ? '版本已变化，请刷新网络后重新核对。' :
       '观测未知。请核对计划是否就绪、节点在线状态、时钟、network.read、Helper 版本和 allow_inspection 设置。';
   }
@@ -560,25 +575,31 @@ function summarizeInspection(net, data) {
   };
 }
 
-function displayBatchRow(run, item, data) {
-  const {summary, row} = item;
-  const labels = {aligned:'核对项一致', drift:'有差异', review:'待核实', unknown:'未知'};
+const inspectionStates = {aligned:'核对项一致', drift:'有差异', review:'待核实', unknown:'未知'};
+const inspectionTones = {aligned:'ok', drift:'off', review:'warn', unknown:'warn'};
+
+function inspectionNotes(summary) {
   const reasons = {
     revision:'版本不同', key:'本机公钥不同', forwarding:'接口转发不同',
     forwarding_unknown:'接口转发未知', forward_drop:'宿主默认 DROP', policy_unknown:'宿主策略未知',
-    unavailable:'未取得有效观测', timeout:'观测超时'
+    incomplete:'采样信息不完整，请查看详情', unavailable:'未取得有效观测', timeout:'观测超时'
   };
   const notes = summary.flags.map(flag => reasons[flag]);
   for (const [state, count] of Object.entries(summary.counts || {})) {
     if (state !== 'match' && count) notes.push(peerStates[state] + ' × ' + count);
   }
+  return notes;
+}
+
+function displayBatchRow(run, item, data) {
+  const {summary, row} = item;
+  const notes = inspectionNotes(summary);
   row.replaceChildren();
   row.appendChild(el('td', item.label));
   row.appendChild(el('td', summary.observed_at ? fmtTime(summary.observed_at) : '—'));
   row.appendChild(el('td', summary.committed_revision || '—'));
   const status = el('td');
-  const tone = {aligned:'ok', drift:'off', review:'warn', unknown:'warn'};
-  status.appendChild(el('span', labels[summary.state], 'pill ' + tone[summary.state]));
+  status.appendChild(el('span', inspectionStates[summary.state], 'pill ' + inspectionTones[summary.state]));
   row.appendChild(status);
   row.appendChild(el('td', notes.join(' · ') || '—'));
   const action = el('td');
@@ -661,11 +682,13 @@ async function inspectNetwork(net, members, epoch) {
       } catch (err) {
         if (batch !== run) return;
         if ([401,403,404,409].includes(err.status)) {
+          topology.reset();
           stopBatch('账号权限、网络成员或版本已变化，本批结果已清除，请刷新后重试。');
           return;
         }
         item.summary = {state:'unknown', flags:[err.name === 'AbortError' ? 'timeout' : 'unavailable']};
       }
+      item.data = data;
       run.totals[item.summary.state]++;
       displayBatchRow(run, item, data);
       reportProgress(run);
@@ -680,12 +703,16 @@ async function inspectNetwork(net, members, epoch) {
       throw Error();
     }
     run.finished = new Date().toISOString();
+    topology.samples(net, run.items);
     reportProgress(run);
     byId('batchStop').hidden = true;
     byId('batchExport').disabled = false;
     byId('batchStart').disabled = false;
   } catch {
-    if (batch === run) stopBatch('未能完成核对或确认网络版本，本批结果已清除，请刷新后重试。');
+    if (batch === run) {
+      topology.reset();
+      stopBatch('未能完成核对或确认网络版本，本批结果已清除，请刷新后重试。');
+    }
   }
 }
 
@@ -705,7 +732,230 @@ byId('batchExport').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+// Only draw the selected network's saved assignments. Samples belong to
+// individual nodes, never to a link or an ACL decision.
+const topology = (() => {
+  const box = byId('topologyBox');
+  const mode = byId('topologyMode');
+  const focus = byId('topologyFocus');
+  const graph = byId('topologyGraph');
+  const info = byId('topologyInfo');
+  const pageSize = 6;
+  let view = null;
+
+  function reset() {
+    view = null;
+    box.hidden = true;
+    for (const container of [focus, graph, info]) container.replaceChildren();
+    byId('topologyTitle').textContent = '网络拓扑';
+    byId('topologyWarning').textContent = '';
+  }
+
+  function open(net, members, rules) {
+    reset();
+    if (!isOwnerAccount || selectedNetID !== net.id || !members.length) return;
+    const nodes = new Map(summaryNodes.map(n => [n.uuid, n]));
+    const byUUID = new Map(members.map(m => [m.node_uuid, m]));
+    if (byUUID.size !== members.length || members.some(m => !m.node_uuid ||
+        (m.network_id != null && m.network_id !== net.id))) {
+      setOrchMsg('成员与网络不匹配，无法绘制拓扑，请刷新网络。', true);
+      return;
+    }
+    const hubs = members.filter(m => m.role === 'hub');
+    const hub = hubs.length === 1 ? hubs[0] : null;
+    const links = new Map(members.map(m => [m.node_uuid, new Map()]));
+    function connect(from, to, field, rule) {
+      const peers = links.get(from);
+      if (!peers.has(to)) peers.set(to, {inbound:[], outbound:[]});
+      peers.get(to)[field].push(rule);
+    }
+    let orphaned = 0;
+    for (const rule of rules) {
+      const {src_node_uuid:src, dst_node_uuid:dst} = rule;
+      if (!links.has(src) || !links.has(dst) || src === dst ||
+          (rule.network_id != null && rule.network_id !== net.id) ||
+          !['tcp','udp','icmp'].includes(rule.protocol)) {
+        orphaned++;
+        continue;
+      }
+      connect(src, dst, 'outbound', rule);
+      connect(dst, src, 'inbound', rule);
+    }
+    const warnings = [];
+    if (!hub) warnings.push(hubs.length ? '存在多个核心，无法确定星型关系。' : '尚未指定核心，暂不画 Peer 连线。');
+    else if (!hub.endpoint) warnings.push('核心尚未配置端点。');
+    const missing = members.filter(m => !m.public_key).length;
+    if (missing) warnings.push(missing + ' 个成员尚未登记公钥。');
+    if (orphaned) warnings.push(orphaned + ' 条 ACL 信息无效，已从图中排除。');
+    const warning = byId('topologyWarning');
+    warning.hidden = warnings.length === 0;
+    warning.textContent = warnings.join(' ');
+    view = {net, nodes, byUUID, members, hub, links, samples:new Map(),
+      selected:hub || members[0], page:0};
+    mode.value = 'peer';
+    for (const m of members) {
+      const option = el('option', label(m) + ' · ' + m.address);
+      option.value = m.node_uuid;
+      focus.appendChild(option);
+    }
+    byId('topologyTitle').textContent = net.name + ' · rev ' + net.revision +
+      ' · ' + members.length + ' 个成员 · ' + rules.length + ' 条 ACL';
+    box.hidden = false;
+    render();
+  }
+
+  function label(m) {
+    return view.nodes.get(m.node_uuid)?.name || m.node_uuid;
+  }
+
+  function select(m, returnFocus = false) {
+    if (!view || view.byUUID.get(m.node_uuid) !== m) return;
+    view.selected = m;
+    const index = mode.value === 'acl' ? 0 : view.members.filter(node => node !== view.hub).indexOf(m);
+    view.page = Math.floor(Math.max(0, index) / pageSize);
+    render();
+    if (returnFocus) graph.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  }
+
+  function card(m) {
+    const node = view.nodes.get(m.node_uuid);
+    const button = el('button', null, 'topology-node');
+    button.type = 'button';
+    button.ariaPressed = String(m === view.selected);
+    button.title = label(m) + ' · ' + m.node_uuid + ' · ' + m.address;
+    const summary = view.samples.get(m.node_uuid)?.summary;
+    const role = m.role === 'hub' ? '核心' : '边缘';
+    const status = node?.online === true ? '在线' : node?.online === false ? '离线' : '未知';
+    button.appendChild(el('strong', label(m)));
+    button.appendChild(el('small', m.address, 'mono'));
+    button.appendChild(el('small', role + ' · Agent ' + status));
+    button.appendChild(el('span', inspectionStates[summary?.state] || '未核对',
+      'pill ' + (inspectionTones[summary?.state] || '')));
+    button.addEventListener('click', () => select(m, true));
+    return button;
+  }
+
+  function render() {
+    if (!view) return;
+    const {hub, selected, members, links} = view;
+    const acl = mode.value === 'acl';
+    const root = acl ? selected : hub;
+    const relations = links.get(selected.node_uuid);
+    focus.value = selected.node_uuid;
+    const mates = members.filter(m => m !== root && (!acl || relations.has(m.node_uuid)));
+    view.mates = mates;
+    const start = pageSize * view.page;
+    const page = mates.slice(start, start + pageSize);
+    graph.replaceChildren();
+    if (!root || !mates.length) {
+      graph.className = 'flat';
+      if (root) graph.appendChild(card(root));
+      for (const m of page) graph.appendChild(card(m));
+      if (root) graph.appendChild(el('span', acl ? '没有关联的放行规则' : '没有边缘成员', 'muted'));
+    } else {
+      graph.className = acl ? 'acl' : '';
+      const left = el('div', null, 'topology-root');
+      left.appendChild(card(root));
+      graph.appendChild(left);
+      const list = el('div');
+      for (const m of page) {
+        const branch = el('div', null, 'topology-branch');
+        const wire = el('div', null, 'topology-wire');
+        if (acl) {
+          const {inbound, outbound} = relations.get(m.node_uuid);
+          const arrows = [];
+          if (outbound.length) arrows.push('→ ' + outbound.length);
+          if (inbound.length) arrows.push('← ' + inbound.length);
+          wire.appendChild(el('span', arrows.join(' ')));
+        } else if (!root.public_key || !m.public_key) {
+          wire.appendChild(el('span', '缺钥'));
+        }
+        branch.appendChild(wire);
+        branch.appendChild(card(m));
+        list.appendChild(branch);
+      }
+      graph.appendChild(list);
+    }
+    byId('topologyPages').hidden = mates.length <= pageSize;
+    byId('topologyRange').textContent = (start + 1) + '–' + (start + page.length) + ' / ' + mates.length;
+    byId('topologyPrev').disabled = start === 0;
+    byId('topologyNext').disabled = start + pageSize >= mates.length;
+    byId('topologyLegend').textContent = acl ?
+      '紫线表示已配置的放行规则。→ 从左侧发出，← 向左侧发起，数字为规则数。边缘之间仍经核心转发。' :
+      '蓝线按已保存角色绘制期望 Peer。节点标记来自各自的采样，不代表链路可达。';
+    renderInfo(selected, relations);
+  }
+
+  function renderInfo(m, relations) {
+    info.replaceChildren();
+    info.appendChild(el('strong', label(m)));
+    info.appendChild(el('p', m.node_uuid, 'mono muted'));
+    info.appendChild(el('p', m.address + ' · ' + (m.public_key ? '已登记公钥' : '未登记公钥')));
+    const sample = view.samples.get(m.node_uuid);
+    if (sample) {
+      const {summary, data} = sample;
+      const notes = inspectionNotes(summary);
+      const time = summary.observed_at ? fmtTime(summary.observed_at) : '';
+      info.appendChild(el('p', [inspectionStates[summary.state], time, ...notes].filter(Boolean).join(' · ')));
+      if (data) {
+        const detail = el('button', '查看本次 Peer 采样');
+        detail.type = 'button';
+        detail.addEventListener('click', () => {
+          if (view?.samples.get(m.node_uuid) !== sample) return;
+          showInspection(view.net, data);
+          byId('inspectionBox').scrollIntoView({block:'nearest'});
+        });
+        info.appendChild(detail);
+      }
+    } else {
+      info.appendChild(el('p', '可使用「核对全网 Peer」或成员行的「核对 Peer」更新标记。', 'muted'));
+    }
+    info.appendChild(el('strong', '关联 ACL · ' + relations.size + ' 个对端'));
+    for (const [uuid, pair] of relations) {
+      const other = view.byUUID.get(uuid);
+      for (const direction of ['outbound','inbound']) {
+        if (!pair[direction].length) continue;
+        const rules = pair[direction].map(r => r.protocol.toUpperCase() + (r.ports ? ' ' + r.ports : ''));
+        const prefix = direction === 'outbound' ? '发往 ' : '来自 ';
+        const button = el('button', prefix + label(other) + ' · ' + rules.join(' / '));
+        button.type = 'button';
+        button.addEventListener('click', () => select(other, true));
+        info.appendChild(button);
+      }
+    }
+  }
+
+  function samples(net, entries) {
+    if (!view || view.net !== net || !isOwnerAccount || net.id !== selectedNetID) return;
+    view.samples = new Map(entries.map(item => [item.uuid, item]));
+    render();
+  }
+
+  function clearSamples() {
+    if (!view?.samples.size) return;
+    view.samples.clear();
+    render();
+  }
+
+  mode.addEventListener('change', () => {
+    if (!view) return;
+    select(view.selected);
+  });
+  focus.addEventListener('change', () => {
+    const m = view?.byUUID.get(focus.value);
+    if (m) select(m);
+  });
+  byId('topologyPrev').addEventListener('click', () => {
+    if (view && view.page > 0) { view.page--; render(); }
+  });
+  byId('topologyNext').addEventListener('click', () => {
+    if (view && (view.page + 1) * pageSize < view.mates.length) { view.page++; render(); }
+  });
+  return {open, reset, samples, clearSamples};
+})();
+
 function resetNetworkView() {
+  topology.reset();
   clearInspection();
   byId('batchStart').disabled = true;
   byId('batchStart').onclick = null;
@@ -969,6 +1219,7 @@ async function loadSelectedNetworkDetails() {
     }
 
     if (allocs?.length) {
+      topology.open(net, allocs, acls || []);
       byId('batchStart').disabled = false;
       byId('batchStart').onclick = () => inspectNetwork(net, allocs, epoch);
     }

@@ -46,6 +46,45 @@
     dialog input { display:block; width:100%; box-sizing:border-box; margin:5px 0 14px; }
     dialog h2 { margin-top:0; }
     .danger { color:#ff938a; margin-left:6px; }
+    main > * { min-width:0; }
+    #topologyBox { margin-bottom:16px; }
+    #topologyBox [hidden] { display:none; }
+    .topology-head { justify-content:space-between; }
+    #topologyFocus { max-width:min(300px,68vw); }
+    .topology-layout { margin-top:12px; display:grid; grid-template-columns:minmax(0,1fr) minmax(240px,30%); gap:12px; }
+    .topology-canvas { min-width:0; display:grid; align-content:center; padding:16px; border:1px solid var(--border); border-radius:8px; background:radial-gradient(#30363d88 1px,transparent 1px) 0 0 / 16px 16px; }
+    #topologyGraph { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); align-items:center; }
+    #topologyGraph.flat { grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:8px; }
+    .topology-node { width:100%; min-width:0; padding:10px; text-align:left; background:var(--card); border-radius:9px; }
+    .topology-node:focus-visible, .topology-node[aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:2px; }
+    .topology-node strong, .topology-node small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .topology-node small { color:var(--muted); margin:3px 0; font-size:12px; }
+    .topology-node .pill { font-size:11px; }
+    .topology-root { display:grid; grid-template-columns:minmax(0,1fr) 18%; align-items:center; }
+    .topology-root::after { content:""; border-top:2px solid var(--wire); }
+    #topologyGraph { --wire:#448fc9; }
+    #topologyGraph.acl { --wire:#aa89eb; }
+    .topology-branch { position:relative; padding:6px 0; display:grid; grid-template-columns:34% minmax(0,1fr); align-items:center; }
+    .topology-branch::before { content:""; position:absolute; left:0; top:0; bottom:0; border-left:2px solid var(--wire); }
+    .topology-branch:first-child::before { top:50%; }
+    .topology-branch:last-child::before { bottom:50%; }
+    .topology-wire { position:relative; display:flex; justify-content:center; align-items:center; }
+    .topology-wire::before { content:""; position:absolute; width:100%; border-top:2px solid var(--wire); }
+    .topology-wire span { position:relative; color:var(--wire); padding:1px 4px; border-radius:4px; background:var(--bg); font-size:12px; text-align:center; }
+    #topologyInfo { overflow-wrap:anywhere; padding:12px; background:var(--card); border-radius:8px; max-height:480px; overflow:auto; }
+    #topologyInfo p { margin:6px 0 10px; }
+    #topologyInfo button { width:100%; margin-top:5px; text-align:left; overflow-wrap:anywhere; }
+    #topologyLegend { margin:10px 0 0; font-size:12px; }
+    #topologyPages { margin-top:12px; }
+    @media(max-width:900px) { .topology-layout { grid-template-columns:minmax(0,1fr); } }
+    @media(max-width:560px) {
+      main { padding:8px; }
+      .card, #topologyBox, .topology-canvas { padding:8px; }
+      .topology-node { padding:6px; font-size:12px; }
+      .topology-root { grid-template-columns:minmax(0,1fr) 10%; }
+      .topology-wire span { font-size:11px; padding:1px; }
+      #orchCard input, #orchCard select { max-width:100%; }
+    }
   </style>
 </head>
 <body>
@@ -138,6 +177,32 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <section id="topologyBox" class="iface-card" aria-labelledby="topologyTitle" hidden>
+        <div class="row topology-head">
+          <strong id="topologyTitle">网络拓扑</strong>
+          <div class="row">
+            <select id="topologyMode" aria-label="拓扑视图">
+              <option value="peer">星型 Peer</option>
+              <option value="acl">定向 ACL</option>
+            </select>
+            <select id="topologyFocus" aria-label="选择成员"></select>
+          </div>
+        </div>
+        <p id="topologyWarning" class="err" hidden></p>
+        <div class="topology-layout">
+          <div class="topology-canvas">
+            <div id="topologyGraph" role="group" aria-label="成员关系"></div>
+            <div class="row topology-head" id="topologyPages" hidden>
+              <button type="button" id="topologyPrev">上一页</button>
+              <span id="topologyRange" class="muted"></span>
+              <button type="button" id="topologyNext">下一页</button>
+            </div>
+          </div>
+          <aside id="topologyInfo" aria-live="polite"></aside>
+        </div>
+        <p id="topologyLegend" class="muted"></p>
+      </section>
 
       <div style="overflow-x:auto;margin-bottom:12px">
         <table>
