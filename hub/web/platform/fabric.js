@@ -38,6 +38,7 @@ async function apiGet(path) {
 }
 
 async function apiSend(path, method, payload, otp) {
+  if (!path.endsWith('/inspection')) clearInspection();
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
@@ -269,7 +270,7 @@ function renderDetail() {
 
   const ifaces = Array.isArray(report.interfaces) ? report.interfaces : [];
   if (!ifaces.length) {
-    ifaceList.appendChild(el('p', '当前未发现活动 WireGuard 接口。', 'muted'));
+    ifaceList.appendChild(el('p', report.status === 'no_interfaces' ? '当前未发现活动 WireGuard 接口。' : '无可用接口观测数据。', 'muted'));
     return;
   }
 
@@ -392,7 +393,82 @@ function closeReview() {
   if (byId('memberDialog').open) byId('memberDialog').close();
 }
 
+let inspectionEpoch = 0;
+function clearInspection() {
+  inspectionEpoch++;
+  byId('inspectionBox').hidden = true;
+  byId('inspectionDetails').hidden = true;
+  byId('inspectionRows').replaceChildren();
+  byId('inspectionFacts').replaceChildren();
+}
+
+function inspectionLabel(key) {
+  const label = el('span', key.slice(0, 16) + '…', 'mono');
+  label.title = key;
+  return label;
+}
+
+async function inspectMember(net, member, epoch) {
+  if (!isOwnerAccount || submitting || epoch !== networkEpoch || net.id !== selectedNetID) return;
+  clearInspection();
+  const current = inspectionEpoch;
+  const uuid = member.node_uuid;
+  byId('inspectionTitle').textContent = '受管接口核对 · ' + nodeLabel(uuid) + ' · ' + net.interface_name;
+  const note = byId('inspectionNote');
+  note.textContent = '正在请求 Helper 只读观测…';
+  byId('inspectionBox').hidden = false;
+  try {
+    const data = await apiSend('/api/admin/fabric/networks/' + net.id + '/members/' +
+      encodeURIComponent(uuid) + '/inspection', 'POST', {base_revision: net.revision});
+    if (current !== inspectionEpoch) return;
+    const obs = data.observed;
+    if (data.network_id !== net.id || data.node_uuid !== uuid || obs?.interface !== net.interface_name ||
+        data.desired_revision !== net.revision || !Array.isArray(data.peers) || !data.peers.length ||
+        !obs.fingerprint || !data.expected_fingerprint || !obs.committed_revision || !obs.observed_at) throw Error();
+    const facts = byId('inspectionFacts');
+    const sameRevision = obs.committed_revision === net.revision;
+    facts.appendChild(el('span', 'Hub rev ' + net.revision + ' · Helper rev ' + obs.committed_revision,
+      sameRevision ? 'pill ok' : 'pill warn'));
+    const sameKey = obs.fingerprint === data.expected_fingerprint;
+    facts.appendChild(el('span', sameKey ? '本机公钥一致' : '本机公钥不一致', sameKey ? 'pill ok' : 'pill warn'));
+    if (!sameKey) {
+      facts.appendChild(el('span', '期望'));
+      facts.appendChild(inspectionLabel(data.expected_fingerprint));
+      facts.appendChild(el('span', '实际'));
+      facts.appendChild(inspectionLabel(obs.fingerprint));
+    }
+    const fwd = byId('inspectionForward');
+    const known = typeof obs.forwarding === 'boolean';
+    const drop = data.expected_forwarding && obs.forward_policy === 'drop';
+    fwd.className = !known || obs.forwarding !== data.expected_forwarding || drop ? 'err' : 'muted';
+    fwd.textContent = '接口转发 · 期望' + (data.expected_forwarding ? '开启' : '关闭') +
+      ' / 实际' + (known ? (obs.forwarding ? '开启' : '关闭') : '未知') +
+      ' · nft ip filter FORWARD 默认策略 ' + ({drop:'DROP',accept:'ACCEPT'}[obs.forward_policy] || '未知') +
+      (drop ? '，请核对宿主放行规则。默认策略无法单独判定连通性。' : '');
+    const labels = {match:'一致', missing:'缺少 Peer', extra:'多余 Peer',
+      removed_key:'多余 Peer · 命中已移除公钥', allowed_ips_changed:'AllowedIPs 不一致'};
+    for (const peer of data.peers) {
+      const row = el('tr');
+      const key = el('td');
+      key.appendChild(inspectionLabel(peer.fingerprint));
+      row.appendChild(key);
+      for (const ips of [peer.expected, peer.observed]) {
+        row.appendChild(el('td', ips ? (ips.join(', ') || '空集合') : '无此 Peer', 'mono'));
+      }
+      row.appendChild(el('td', labels[peer.state] || '未知', peer.state === 'match' ? 'muted' : 'err'));
+      byId('inspectionRows').appendChild(row);
+    }
+    note.textContent = '观测于 ' + fmtTime(obs.observed_at) + ' · 指纹悬停查看完整值';
+    byId('inspectionDetails').hidden = false;
+  } catch (err) {
+    if (current !== inspectionEpoch) return;
+    note.textContent = err.status === 409 ? '版本已变化，请刷新网络后重新核对。' :
+      '观测未知。请核对计划是否就绪、节点在线状态、时钟、network.read、Helper 版本和 allow_inspection 设置。';
+  }
+}
+
 function resetNetworkView() {
+  clearInspection();
   networkEpoch++;
   clearPreview();
   closeReview();
@@ -643,6 +719,10 @@ async function loadSelectedNetworkDetails() {
         tdAct.appendChild(kgBtn);
         tdAct.appendChild(rotBtn);
         tdAct.appendChild(removeBtn);
+        const inspectBtn = el('button', '核对 Peer');
+        inspectBtn.type = 'button';
+        inspectBtn.addEventListener('click', () => inspectMember(net, m, epoch));
+        tdAct.appendChild(inspectBtn);
         tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }

@@ -146,3 +146,42 @@ test('rotation rejects missing verification and mismatched replies without retri
     assert.match(get('orchMsg').textContent, message);
   }
 });
+
+function inspection() {
+  return {
+    network_id:1, node_uuid:uuid, desired_revision:7, expected_fingerprint:'a'.repeat(64), expected_forwarding:true,
+    observed:{interface:'pf1', committed_revision:6, fingerprint:'b'.repeat(64), forwarding:false,
+      forward_policy:'drop', observed_at:'2026-12-17T10:00:00Z'},
+    peers:[{fingerprint:'c'.repeat(64), expected:null, observed:['10.0.0.2/32'], state:'removed_key'}]
+  };
+}
+
+test('member inspection separates key, peer, forwarding and revision differences', async () => {
+  const {get,action,writes} = await page({write:() => ok(inspection())});
+  await action('核对 Peer');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, '/api/admin/fabric/networks/1/members/'+uuid+'/inspection');
+  assert.deepEqual(JSON.parse(writes[0].body), {base_revision:7});
+  assert.equal(get('inspectionDetails').hidden, false);
+  assert.match(get('inspectionFacts').children[0].textContent, /Hub rev 7 · Helper rev 6/);
+  assert.match(get('inspectionFacts').children[1].textContent, /不一致/);
+  assert.match(get('inspectionForward').textContent, /实际关闭.*DROP/);
+  assert.match(get('inspectionRows').children[0].children[3].textContent, /已移除公钥/);
+});
+
+test('wrong target, unavailable and late inspection never show old evidence', async () => {
+  for (const response of [ok({...inspection(),node_uuid:'other'}), {ok:false,status:502,json:async()=>({})}]) {
+    const {get,action} = await page({write:() => response});
+    await action('核对 Peer');
+    assert.ok(get('inspectionDetails').hidden);
+    assert.match(get('inspectionNote').textContent,/未知/);
+  }
+  let finish;
+  const {get,action} = await page({write:() => new Promise(resolve => { finish=resolve; })});
+  const pending=action('核对 Peer');
+  get('netSelect').listeners.change({target:{value:'2'}});
+  finish(ok(inspection()));
+  await pending;
+  assert.ok(get('inspectionBox').hidden);
+  assert.equal(get('inspectionRows').children.length,0);
+});

@@ -140,6 +140,21 @@
           <tbody id="memberRows"></tbody>
         </table>
       </div>
+      <section id="inspectionBox" class="iface-card" aria-live="polite" hidden>
+        <strong id="inspectionTitle"></strong>
+        <p id="inspectionNote" class="muted"></p>
+        <div id="inspectionDetails" hidden>
+          <div id="inspectionFacts" class="row"></div>
+          <p id="inspectionForward"></p>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Peer 指纹 · SHA-256</th><th>期望 AllowedIPs</th><th>实际 AllowedIPs</th><th>对比</th></tr></thead>
+              <tbody id="inspectionRows"></tbody>
+            </table>
+          </div>
+          <p class="muted">仅为单次只读采样。版本来自 Helper 日志，Peer 来自内核。请另验 ACL、路由和端到端连通性。</p>
+        </div>
+      </section>
 
       <div class="iface-card" style="margin-bottom:12px">
         <strong style="font-size:13px">细粒度 ACL 放行规则（P10 · 默认拒绝，仅限同网络成员）</strong>

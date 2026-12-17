@@ -81,6 +81,7 @@ func TestPierOpsRESTAndRPCScope(t *testing.T) {
 		{"GET", "/api/admin/client/node-b/terminal"}, {"POST", "/api/admin/client/node-a/file/upload"},
 		{"GET", "/api/admin/client/node-b/file/download?path=/test-only"}, {"GET", "/api/admin/settings/"},
 		{"GET", "/api/admin/access/users"}, {"GET", "/api/admin/task/all"},
+		{"POST", "/api/admin/fabric/networks/1/members/node-a/inspection"},
 	} {
 		if w := operatorRequest(r, p.method, p.path, nil); w.Code != http.StatusForbidden {
 			t.Errorf("%s %s: status=%d", p.method, p.path, w.Code)

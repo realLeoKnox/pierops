@@ -1388,3 +1388,10 @@
 - 依据复验中普通 Agent 观测权限不足的记录，在两端 protocol/v2、Agent server、nethelper 和示例配置增加 inspect_managed。复用 network.read 和独立验签、防重放，Helper 必须显式允许 allow_inspection。普通 status 不转发，默认关闭，不提升 Agent 权限。
 - 只检查已提交且仍有所有权标记的 UP 接口，固定读取公钥、AllowedIPs 和接口转发设置，尝试读取 nft ip filter FORWARD 的默认策略。仅返回指纹、前缀及状态，不传原始命令输出。超时、超限、缺少所有权或未完成提交时不报告匹配。宿主策略摘要不代表最终包处理结果。
 - Go 1.26.12 Agent nethelper、server、protocol/v2 测试和 make protocol-check 通过。新增签名、重放、隔离及解析测试。Linux amd64 集成测试交叉编译通过，撤权前后真实观测断言待远端 Linux 执行。未操作 VPS。对应提交为本次提交。
+
+### 117 · 2026-12-17 · Fabric 成员核对与撤权证据
+
+- Hub internal/fabric、web/fabric、router、platform 与界面测试增加 owner 主动核对。以当前计划和成员为准，派发前后核对版本，拒绝无效和过期采样。成员移除时在隔离表同事务保留公钥指纹；只对当前计划以外的历史命中键显示移除提示，原记录不推断。
+- 页面分别展示发布版本、Helper 已提交版本、本机公钥、Peer、AllowedIPs、接口转发及 nft ip filter FORWARD 默认策略。无结果保留未知，切换网络或发出变更请求时丢弃旧结果。补充 FABRIC 与复验指南。
+- 初始编排测试库缺少 operation_audits，按真实移除事务要求补建测试表。Go 1.26.12 下 Hub 四包和 Agent 三包 race、vet 通过；fmt-check、protocol-check 和 20 项 UI 通过。隔离 Chrome 模拟页首次在数据就绪前点击，等待加载后核对残留键、版本、本机键与 DROP 提示通过。
+- 未连接实机。读数为时间点样本，不能独立证明完整 ACL 或转发通路收敛。远端 netns、完整 CI 和验收包以对应 Actions 为准。对应提交为本次提交。

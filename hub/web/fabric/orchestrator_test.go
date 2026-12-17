@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/komari-monitor/komari/database/models"
 	fabricstore "github.com/komari-monitor/komari/internal/fabric"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -24,6 +25,9 @@ func testOrchestratorStore(t *testing.T) (*fabricstore.Store, uint) {
 	}
 	conn, _ := db.DB()
 	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&models.OperationAudit{}); err != nil {
+		t.Fatal(err)
+	}
 	s, err := fabricstore.NewStore(db)
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"gorm.io/gorm"
 )
 
@@ -79,9 +80,10 @@ type FabricAllocation struct {
 // Released addresses remain quarantined: an offline peer may still hold its
 // old routes/ACLs until every surviving node has received a new plan.
 type FabricReleasedAddress struct {
-	ID        uint   `gorm:"primaryKey"`
-	NetworkID uint   `gorm:"uniqueIndex:idx_fab_released_ip;not null"`
-	Address   string `gorm:"type:varchar(32);uniqueIndex:idx_fab_released_ip;not null"`
+	Fingerprint string `gorm:"type:varchar(64)" json:"-"`
+	ID          uint   `gorm:"primaryKey"`
+	NetworkID   uint   `gorm:"uniqueIndex:idx_fab_released_ip;not null"`
+	Address     string `gorm:"type:varchar(32);uniqueIndex:idx_fab_released_ip;not null"`
 }
 
 // Store serializes IPAM mutations and revision CAS on top of SQLite/GORM.
@@ -396,7 +398,7 @@ func (s *Store) releaseNodeIP(networkID uint, nodeUUID string, revision int64, a
 			}
 			return err
 		}
-		if err := tx.Create(&FabricReleasedAddress{NetworkID: networkID, Address: member.Address}).Error; err != nil {
+		if err := tx.Create(&FabricReleasedAddress{NetworkID: networkID, Address: member.Address, Fingerprint: v2.WireGuardFingerprint(member.PublicKey)}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("network_id = ? AND (src_node_uuid = ? OR dst_node_uuid = ?)", networkID, member.NodeUUID, member.NodeUUID).Delete(&FabricACLRule{}).Error; err != nil {
