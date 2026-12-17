@@ -42,6 +42,9 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 
 	switch action {
 	case "network.read":
+		if op.Op == "inspect_managed" {
+			return forwardFabricOperation(ctx, op)
+		}
 		report := wireguard.Discover(ctx)
 		encoded, err := json.Marshal(report)
 		if err != nil {
@@ -55,18 +58,23 @@ func executeFabricOperation(op v2.FabricOperation) v2.FabricResult {
 		// Forward the original Hub-signed FabricOperation verbatim so
 		// pierops-net-helper performs independent Ed25519 verification,
 		// local allowlist validation, and transactional rollback management.
-		helperRes, err := nethelper.ForwardToHelper(ctx, flags.FabricHelperSocket, op)
-		if err != nil {
-			res.Error = err.Error()
-			return res
-		}
-		helperRes.UUID = op.UUID
-		helperRes.RequestID = op.RequestID
-		return helperRes
+		return forwardFabricOperation(ctx, op)
 	default:
 		res.Error = "unsupported fabric action"
 		return res
 	}
+}
+
+func forwardFabricOperation(ctx context.Context, op v2.FabricOperation) v2.FabricResult {
+	res := v2.FabricResult{UUID: op.UUID, RequestID: op.RequestID}
+	helperRes, err := nethelper.ForwardToHelper(ctx, flags.FabricHelperSocket, op)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	helperRes.UUID = op.UUID
+	helperRes.RequestID = op.RequestID
+	return helperRes
 }
 
 func postFabricResult(result v2.FabricResult) {

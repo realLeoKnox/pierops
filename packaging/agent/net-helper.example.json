@@ -3,6 +3,7 @@
   "hub_public_key": "ed25519:REPLACE_WITH_HUB_PUBLIC_KEY",
   "socket_path": "/run/pierops/net-helper.sock",
   "state_dir": "/var/lib/pierops-net-helper",
+  "allow_inspection": false,
   "allowed_interfaces": ["pf0"],
   "allowed_cidrs": ["10.66.0.0/16"],
   "min_route_table": 51800,

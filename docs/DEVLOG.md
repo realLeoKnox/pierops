@@ -1382,3 +1382,9 @@
 - 现有 v 标签工作流已编译 Agent 和 Helper，手动运行不留下载件，本地包仅有 Agent。更新 release-agent.yml 和 scripts/package-agent.sh，main 与手动任务只读构建、验证并上传 14 天 Artifact，标签发布单独保留写权限。每包包含同架构两项程序、限定模板、源码提交、工具链及内外清单。构建使用 git archive 隔离本地文件。
 - 更新 README、packaging/agent/README、OPERATIONS。Go 1.26.12 对 c504049 构建两个架构成功，核对 ELF 类型、两个归档及包内摘要、提交号和程序执行位，YAML 解析通过。随后统一包名为 pierops-acceptance 前缀并更新包内说明，提交后重建复核。远端上传另查 Actions。
 - 未发布正式版本或部署，交叉编译未覆盖 ARM64 运行。对应提交为本次提交。
+
+### 116 · 2026-12-17 · 受管接口只读观测
+
+- 依据复验中普通 Agent 观测权限不足的记录，在两端 protocol/v2、Agent server、nethelper 和示例配置增加 inspect_managed。复用 network.read 和独立验签、防重放，Helper 必须显式允许 allow_inspection。普通 status 不转发，默认关闭，不提升 Agent 权限。
+- 只检查已提交且仍有所有权标记的 UP 接口，固定读取公钥、AllowedIPs 和接口转发设置，尝试读取 nft ip filter FORWARD 的默认策略。仅返回指纹、前缀及状态，不传原始命令输出。超时、超限、缺少所有权或未完成提交时不报告匹配。宿主策略摘要不代表最终包处理结果。
+- Go 1.26.12 Agent nethelper、server、protocol/v2 测试和 make protocol-check 通过。新增签名、重放、隔离及解析测试。Linux amd64 集成测试交叉编译通过，撤权前后真实观测断言待远端 Linux 执行。未操作 VPS。对应提交为本次提交。

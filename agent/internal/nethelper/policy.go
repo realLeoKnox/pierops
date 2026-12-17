@@ -42,6 +42,7 @@ var (
 // Policy defines the host-local security boundaries enforced independently by
 // pierops-net-helper. Hub can never widen these limits remotely.
 type Policy struct {
+	AllowInspection   bool     `json:"allow_inspection,omitempty"`
 	NodeUUID          string   `json:"node_uuid"`
 	HubPublicKey      string   `json:"hub_public_key"`
 	SocketPath        string   `json:"socket_path"`

@@ -40,7 +40,7 @@ func TestExecuteFabricOperationPolicyAndFailClosed(t *testing.T) {
 
 	pkg_flags.GlobalConfig.DisableWebSsh = true
 	pkg_flags.GlobalConfig.EnableNetworkWrite = true
-	for _, op := range []string{"discover", "keygen", "apply"} {
+	for _, op := range []string{"discover", "inspect_managed", "keygen", "apply"} {
 		res = executeFabricOperation(v2.FabricOperation{UUID: "node-a", RequestID: "fab-kill", Op: op})
 		if res.OK || res.Error == "" {
 			t.Fatalf("expected DisableWebSsh kill switch to reject %q, got %+v", op, res)

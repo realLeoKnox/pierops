@@ -181,6 +181,13 @@ func (s *Server) HandleOperation(ctx context.Context, op v2.FabricOperation) v2.
 		err     error
 	)
 	switch op.Op {
+	case "inspect_managed":
+		iface, _ := op.Args["interface"].(string)
+		if len(op.Args) != 1 {
+			err = errors.New("managed inspection disabled or invalid")
+		} else {
+			payload, err = s.manager.inspect(ctx, iface)
+		}
 	case "keygen":
 		iface, _ := op.Args["interface"].(string)
 		payload, err = s.manager.Keygen(iface)
@@ -244,7 +251,11 @@ func (s *Server) verifyAndConsumeTicket(op v2.FabricOperation) error {
 	if err != nil {
 		return err
 	}
-	if t.Action != "network.interface.write" && t.Action != "network.key.rotate" {
+	if t.Action == "network.read" {
+		if op.Op != "inspect_managed" || !s.policy.AllowInspection {
+			return errors.New("managed inspection disabled or invalid")
+		}
+	} else if t.Action != "network.interface.write" && t.Action != "network.key.rotate" {
 		return errors.New("ticket action is not permitted by net-helper")
 	}
 	if op.Op == "rotate_key" && t.Action != "network.key.rotate" {

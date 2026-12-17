@@ -64,6 +64,7 @@ fmt-check:
 # The ticket format is security-critical and duplicated on purpose (see
 # docs/ARCHITECTURE.md). The two copies must not drift.
 protocol-check:
+	cmp hub/protocol/v2/inspection.go agent/protocol/v2/inspection.go
 	cmp hub/protocol/v2/config_recovery_test.go agent/protocol/v2/config_recovery_test.go
 	cmp hub/protocol/v2/config_recovery.go agent/protocol/v2/config_recovery.go
 	cmp hub/protocol/v2/config_trust.go agent/protocol/v2/config_trust.go

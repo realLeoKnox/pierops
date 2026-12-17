@@ -117,7 +117,7 @@ func DockerAction(op string) string {
 // network.key.rotate. Unknown operations fail closed.
 func FabricAction(op string) string {
 	switch op {
-	case "discover", "status":
+	case "discover", "status", "inspect_managed":
 		return "network.read"
 	case "keygen", "stage", "apply", "commit", "rollback":
 		return "network.interface.write"

@@ -179,6 +179,7 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 		n.stateDir = filepath.Join(tmpDir, "state-"+n.name)
 		n.cfgPath = filepath.Join(tmpDir, n.name+".json")
 		pol := Policy{
+			AllowInspection:   true,
 			NodeUUID:          n.name,
 			HubPublicKey:      pubEncoded,
 			SocketPath:        n.sockPath,
@@ -318,6 +319,18 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 	// 2. Apply rev=1 with empty ACLs (default deny) and verify policy routing + no main-table pollution.
 	applyAll(1, nil, nil, nil, true)
 
+	checkInspection := func(rev int64, count int) {
+		t.Helper()
+		r := sendSignedOp(t, priv, hub, fmt.Sprintf("inspect-%d", rev), "inspect_managed", map[string]any{"interface": "pf0"})
+		var obs v2.ManagedInspection
+		if !r.OK || json.Unmarshal(r.Result, &obs) != nil || obs.CommittedRevision != rev || obs.Fingerprint != v2.WireGuardFingerprint(hub.pubKey) || len(obs.Peers) != count || obs.Forwarding == nil || !*obs.Forwarding {
+			t.Fatalf("managed inspection rev %d failed: %s", rev, r.Error)
+		}
+		if count == 1 && (obs.Peers[0].Fingerprint != v2.WireGuardFingerprint(sp1.pubKey) || len(obs.Peers[0].AllowedIPs) != 1 || obs.Peers[0].AllowedIPs[0] != sp1.fabricIP+"/32") {
+			t.Fatal("unexpected remaining peer after revocation")
+		}
+	}
+	checkInspection(1, 2)
 	mainRoutes := mustRun(t, "ip", "netns", "exec", hub.ns, "ip", "route", "show", "table", "main")
 	if strings.Contains(mainRoutes, "10.66.0.0/24") {
 		t.Fatalf("main routing table was polluted by Fabric subnet:\n%s", mainRoutes)
@@ -435,6 +448,7 @@ func TestLinuxNetnsThreeNodeStarFabric(t *testing.T) {
 
 	// 4. Peer revocation: remove sp2 from hub (rev=6) -> verify sp2 removed and sp1->sp2 ICMP blocked.
 	applyAll(6, allowAll, nil, allowAll[1:], false)
+	checkInspection(6, 1)
 	hubPeersAfterRevoke := mustRun(t, "ip", "netns", "exec", hub.ns, "wg", "show", "pf0", "peers")
 	if strings.Contains(hubPeersAfterRevoke, sp2.pubKey) {
 		t.Fatalf("revoked peer sp2 still present on hub:\n%s", hubPeersAfterRevoke)
