@@ -1356,3 +1356,11 @@
 - Makefile 将 scripts/test-fabric-lifecycle.mjs 接入 ui-check。docs/ACCEPTANCE-RETEST-2026-12-04.md 补充浏览器复验，保留原始报告。
 - 本地 make ui-check 18 项通过，含 6 项 Fabric 回归。首次 Go 检查受缓存写入权限限制，允许使用本机缓存后以 -count=1 复测，Hub web/router、web/fabric 通过，web/platform 编译通过且无独立测试。无头 Chrome 临时配置加载本地页面，模拟 API 验证原生模态框、核心提示、取消清空和单次 DELETE 通过。
 - 未连接 VPS，真实 2FA、换钥、撤权、下发和内核收敛待实机复验。没有改变后端权限或推进其他阶段。对应提交为本次提交。
+
+### 112 · 2026-12-17 · 修复 CI #84 的依赖扫描告警
+
+- 步骤 111 提交 a268741，CI #84 的 Known vulnerabilities 失败。公开检查注释涉及 IDNA 和 HTTP/2。本地 Go 1.26.11 执行 make vuln 在 Hub 阶段复现 x/net v0.63.0 及标准库告警，因首个模块失败，该次未扫描 Agent。
+- Hub 和 Agent 的 go.mod、go.sum 同步更新 x/net 至 v0.64.0，Hub 按依赖要求更新 x/crypto 至 v0.60.0。核对 tidy 差异后移除旧校验和。保留 CI 的 1.26.x 最新补丁策略、语言版本和原扫描门槛。
+- 使用 GOTOOLCHAIN=go1.26.12 执行 make vuln，两个模块均返回 No vulnerabilities found。相同工具链下 -count=1 测试 Hub web/router、web/fabric 和 Agent server/... 通过。
+- 构建验收产物时使用 Go 1.26.12 或该系列更新补丁并核对实际构建版本。依赖升级不会修复旧二进制内的标准库。本轮未部署。远端全套结果以本次提交对应的 Actions 为准。
+- 对应提交为本次提交。
