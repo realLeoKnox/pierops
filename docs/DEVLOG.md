@@ -1364,3 +1364,9 @@
 - 使用 GOTOOLCHAIN=go1.26.12 执行 make vuln，两个模块均返回 No vulnerabilities found。相同工具链下 -count=1 测试 Hub web/router、web/fabric 和 Agent server/... 通过。
 - 构建验收产物时使用 Go 1.26.12 或该系列更新补丁并核对实际构建版本。依赖升级不会修复旧二进制内的标准库。本轮未部署。远端全套结果以本次提交对应的 Actions 为准。
 - 对应提交为本次提交。
+
+### 113 · 2026-12-17 · 五节点复验归档
+
+- docs/acceptance、ROADMAP 分开记录 47f62a2 生命周期验证和 18dac64 部分升级抽查。依据现场两轮报告脱敏整理，未登录服务器。
+- 核对本地和远端 main 均为 18dac64，GitHub CI #85 五项成功。未把既有阻断计为撤权证明，未把单次有效期计为续期证据。05、浏览器及 OTP 等待补验。
+- 对应提交为本次提交。
