@@ -89,6 +89,7 @@ protocol-check:
 
 ui-check:
 	node --check hub/web/platform/identity.js
+	node --check hub/web/platform/dashboard.js
 	node --check hub/web/platform/fabric.js
 	node --test scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
 

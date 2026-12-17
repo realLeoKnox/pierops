@@ -205,7 +205,9 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	// 2FA 含二维码 PNG / 敏感操作，保留 REST handler。
 	twoFactor := g.Group("/2fa")
 	{
-		twoFactor.GET("/generate", admin.Generate2FA)
+		twoFactor.GET("/status", admin.TwoFactorStatus)
+		twoFactor.POST("/generate", admin.Generate2FA)
+		twoFactor.POST("/cancel", admin.Cancel2FA)
 		twoFactor.POST("/enable", admin.Enable2FA)
 		twoFactor.POST("/disable", api.RequireSensitive2FA(), admin.Disable2FA)
 	}

@@ -32,6 +32,10 @@ func AuthorizeOperation(c *gin.Context, action, node string) bool {
 // Each listed handler performs its own node/action check before doing any work.
 func RequirePlatformAccess() gin.HandlerFunc {
 	operations := map[string]bool{
+		"GET /api/admin/2fa/status":                                  true,
+		"POST /api/admin/2fa/generate":                               true,
+		"POST /api/admin/2fa/enable":                                 true,
+		"POST /api/admin/2fa/cancel":                                 true,
 		"GET /api/admin/client/:uuid/terminal":                       true,
 		"POST /api/admin/client/:uuid/file/upload":                   true,
 		"GET /api/admin/client/:uuid/file/download":                  true,

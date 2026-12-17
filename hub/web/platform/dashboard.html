@@ -32,6 +32,11 @@
     .bar > span { display:block; height:100%; background:var(--accent); }
     .muted { color:var(--muted); }
     .err { color:var(--err); }
+  dialog { background:var(--card); color:var(--fg); width:min(390px,88vw); border:1px solid var(--border); border-radius:12px; padding:20px; }
+    dialog::backdrop { background:#000a; }
+    dialog input { display:block; width:100%; margin:6px 0 12px; background:var(--bg); color:var(--fg); border:1px solid var(--border); padding:9px; border-radius:6px; font:inherit; }
+    dialog img { max-width:100%; }
+    #factorMessage { overflow-wrap:anywhere; }
   </style>
 </head>
 <body>
@@ -46,6 +51,7 @@
       <a href="/api/admin/ops/ui">运维工作台</a>
       <a href="/api/admin/docker/ui">Docker</a>
       <a href="/api/admin/fabric/ui">Fabric</a>
+      <button id="factorOpen" type="button">账号安全</button>
       <a id="navAccess" href="/api/admin/access/ui" hidden>授权管理</a>
       <a id="navAudit" href="/api/admin/audit/ui" hidden>审计与回放</a>
       <label class="muted" style="margin-left:6px"><input type="checkbox" id="autoRefresh" checked> 5s 自动刷新</label>
@@ -70,6 +76,22 @@
       </div>
     </section>
   </main>
+  <dialog id="factorDialog" aria-labelledby="factorTitle">
+    <strong id="factorTitle">账号安全 · 双重验证</strong>
+    <p id="factorAccount"></p>
+    <p id="factorMessage" role="status"></p>
+    <div id="factorStart" hidden>
+      <label>当前账号密码<input type="password" id="factorPassword" autocomplete="current-password"></label>
+      <button id="factorGenerate" type="button">验证并生成二维码</button>
+    </div>
+    <div id="factorVerify" hidden>
+      <p>用验证器扫码，妥善保管验证器备份。二维码 5 分钟内有效，请勿分享或截图。</p>
+      <img id="factorImage" alt="仅供本人验证器扫描的绑定二维码">
+      <label>六位验证码<input id="factorCode" type="password" maxlength="6" autocomplete="one-time-code" inputmode="numeric"></label>
+      <button id="factorEnable" type="button">确认启用</button>
+    </div>
+    <p><button id="factorClose" type="button">关闭</button></p>
+  </dialog>
   <script src="/api/admin/dashboard/ui.js"></script>
 </body>
 </html>

@@ -155,3 +155,113 @@
   loadSummary();
   schedule();
 })();
+
+(() => {
+  const el = name => document.getElementById('factor' + name);
+  const dialog = el('Dialog');
+  const message = text => { el('Message').textContent = text; };
+  let generation = 0, binding = '', url = '', timer;
+  const request = (path, headers = {}, body = {}) => fetch('/api/admin/2fa/' + path, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body)
+  });
+  function cancel(id) {
+    if (id) request('cancel', {'X-Binding-ID': id}).catch(() => {});
+  }
+  function clear() {
+    generation++;
+    clearTimeout(timer);
+    cancel(binding);
+    binding = '';
+    el('Image').removeAttribute('src');
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+    el('Password').value = el('Code').value = '';
+    el('Start').hidden = el('Verify').hidden = true;
+    el('Generate').disabled = el('Enable').disabled = false;
+    el('Account').textContent = '';
+    message('');
+  }
+  function close() {
+    clear();
+    dialog.close();
+  }
+  el('Close').onclick = close;
+  dialog.oncancel = close;
+  window.addEventListener('pagehide', close);
+  el('Open').onclick = async () => {
+    clear();
+    const current = generation;
+    dialog.showModal();
+    message('正在核对账号…');
+    try {
+      const res = await fetch('/api/admin/2fa/status', {cache:'no-store'});
+      const {data} = await res.json();
+      if (generation !== current) return;
+      if (!res.ok || typeof data?.enabled !== 'boolean') throw Error();
+      el('Account').textContent = data.username;
+      message(data.enabled ? '已启用双重验证。已有绑定受保护。' : '尚未启用。绑定需要本地账号密码。');
+      el('Start').hidden = data.enabled;
+    } catch {
+      if (generation === current) message('无法核对账号，请重新登录。');
+    }
+  };
+  el('Generate').onclick = async () => {
+    const password = el('Password').value;
+    el('Password').value = '';
+    if (!password) return message('请输入当前密码。');
+    const current = generation;
+    el('Generate').disabled = true;
+    try {
+      const res = await request('generate', {}, {password});
+      const id = res.headers.get('X-Binding-ID');
+      if (!res.ok || !id || res.headers.get('Content-Type') !== 'image/png') {
+        throw Error(res.status === 429 ? '尝试过多，请稍后重试。' : '验证未通过，请核对密码与绑定状态。');
+      }
+      const image = await res.blob();
+      if (current !== generation) return cancel(id);
+      binding = id;
+      url = URL.createObjectURL(image);
+      el('Image').src = url;
+      el('Start').hidden = true;
+      el('Verify').hidden = false;
+      message('等待验证器确认');
+      timer = setTimeout(() => {
+        clear();
+        message('二维码已过期，请关闭后重新开始。');
+      }, 300000);
+    } catch (err) {
+      if (current === generation) message(err.message);
+    } finally {
+      if (current === generation) el('Generate').disabled = false;
+    }
+  };
+  el('Enable').onclick = async () => {
+    const code = el('Code').value.trim();
+    el('Code').value = '';
+    if (!binding || !/^\d{6}$/.test(code)) return message('请输入六位验证码。');
+    const current = generation;
+    el('Enable').disabled = true;
+    try {
+      const res = await request('enable', {'X-Binding-ID':binding, 'X-2FA-Code':code});
+      const result = await res.json();
+      if (generation !== current) return;
+      if (res.status === 401) {
+        message('验证码无效或已过期。连续失败五次请重新绑定。');
+        return;
+      }
+      if (!res.ok || result.status !== 'success') throw Error();
+      binding = '';
+      clear();
+      message('已启用双重验证。请保留验证器，下次密码登录时需要验证码。');
+    } catch {
+      if (generation === current) {
+        clear();
+        message('绑定结果未确认，请关闭后重新核对状态。');
+      }
+    } finally {
+      if (generation === current) el('Enable').disabled = false;
+    }
+  };
+})();

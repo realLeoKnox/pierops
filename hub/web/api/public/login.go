@@ -89,7 +89,11 @@ func Login(c *gin.Context) {
 		return
 	}
 	// 2FA
-	user, _ := accounts.GetUserByUUID(uuid)
+	user, err := accounts.GetUserByUUID(uuid)
+	if err != nil || user.AccessRole == "disabled" {
+		api.RespondError(c, http.StatusUnauthorized, "Invalid credentials")
+		return
+	}
 	if user.TwoFactor != "" { // 开启了2FA
 		if data.TwoFa == "" {
 			api.RespondError(c, http.StatusUnauthorized, "Invalid credentials")

@@ -106,3 +106,14 @@ owner 登录后可访问 `/api/admin/access/ui`，使用账户授权管理页创
 ### 2026-11-30 配置候选 ACK 与回执
 
 `POST /api/agent/config/ack` 仅机器 mTLS 入口，4 KiB/10 秒实际读取上限，真实证书身份/模式/撤销 gate 下核对已发布摘要，拒绝自报节点与 applied。`GET /api/admin/config/nodes/:uuid/receipt` 只允许 owner 用户会话，经目标身份 gate 返回发布/回执版本，不接收 query 或 API Key。未显式注入 Store 时禁用；ACK 不是执行权限或远程证明。
+
+## 个人账号双重验证 · 2026-12-17
+
+在可信 HTTPS 下打开总览 → 账号安全。使用本地密码重新验证，在验证器中添加 PierOps 条目后填入六位动态码。先确认团队有受控恢复途径并保管验证器备份。本期没有恢复码或普通用户自助解绑，纯 SSO 且无本地密码的账号不可用该绑定流程。绑定不改变 RBAC，不强制注销其他会话，也未改变 API Key 的其他权限。
+
+- 以下路径均以 /api/admin/2fa 为前缀。仅本人有效浏览器会话可用，拒绝 API Key、查询参数。GET /status 仅返回用户名和启用状态。
+- POST /generate 接收 JSON password，返回不可缓存的 PNG 和 X-Binding-ID。旧 GET 和 2fa_secret Cookie 流程已移除，旧调用方须同步升级。不要在日志里记录请求体、响应图片或验证头。
+- POST /enable 使用 X-Binding-ID 与 X-2FA-Code，POST /cancel 仅用 X-Binding-ID。请求使用 application/json 和同源保护。二维码有效期五分钟，五次错误后失效，同一用户重新生成会替换旧请求。关闭时尽力取消，未成功取消的请求按时失效。待绑定信息仅存在单进程内存，重启需重试，多实例须保持会话粘性。
+- 绑定与审计同事务。账号禁用、密码变化、已有绑定均拒绝写入。POST /disable 仍限 owner 本人会话，必须有当前 X-2FA-Code。以上约束优先于上节其他敏感接口的兼容说明。
+
+验收时先使用隔离的 operator 账号，确认无权访问全局编排和解绑。绑定后用新会话测试密码登录缺码、错码、正确码。仅授权单个测试节点的 network.key.rotate 后，以该账号从 API 测试缺码与错码均返回 401，核对未派发且版本不动，再正确提交一次并按 Fabric 指南恢复。未授权节点仍须 403。浏览器编排弹窗另用隔离 owner 验收。不要修改生产 owner 的安全设置。
