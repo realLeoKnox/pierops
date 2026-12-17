@@ -14,6 +14,10 @@
     nav a, button, select, input { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; text-decoration:none; }
     pre { margin:8px 0 0; background:#090c10; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; max-height:280px; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
     button { cursor:pointer; }
+    button:disabled { opacity:.55; cursor:default; }
+    #batchProgress { width:100%; height:6px; accent-color:var(--accent); }
+    #batchBox { margin-bottom:12px; }
+    #batchRows td { vertical-align:middle; }
     button:hover, nav a:hover { border-color:var(--accent); }
     nav a.active { border-color:var(--accent); color:var(--accent); }
     main { max-width:1360px; margin:0 auto; padding:16px 20px; display:grid; gap:16px; }
@@ -131,6 +135,7 @@
         <select id="allocNodeSelect" aria-label="选择加入节点"></select>
         <input id="allocPrefIp" placeholder="可选指定 IP（留空自动分配）" style="width:180px">
         <button id="allocBtn" type="button">分配 IP 加入网络</button>
+        <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
 
@@ -140,6 +145,25 @@
           <tbody id="memberRows"></tbody>
         </table>
       </div>
+      <section id="batchBox" class="iface-card" hidden>
+        <div class="row" style="justify-content:space-between">
+          <strong id="batchTitle">全网 Peer 核对</strong>
+          <div class="row">
+            <label><input id="batchFilter" type="checkbox"> 只看需关注项</label>
+            <button id="batchStop" type="button">停止核对</button>
+            <button id="batchExport" type="button" disabled>导出脱敏摘要</button>
+          </div>
+        </div>
+        <progress id="batchProgress" aria-label="已核对成员"></progress>
+        <p id="batchStatus" role="status"></p>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>成员</th><th>观测时间</th><th>Helper 配置版本</th><th>结果</th><th>需关注项</th><th>采样详情</th></tr></thead>
+            <tbody id="batchRows"></tbody>
+          </table>
+        </div>
+        <p class="muted">成员分批采样，未检查端到端连通性。导出仅含成员序号、时间、版本和分类计数，不含节点标识、地址或指纹。</p>
+      </section>
       <section id="inspectionBox" class="iface-card" aria-live="polite" hidden>
         <strong id="inspectionTitle"></strong>
         <p id="inspectionNote" class="muted"></p>

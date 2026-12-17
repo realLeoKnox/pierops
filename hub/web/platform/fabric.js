@@ -28,8 +28,8 @@ function setStatus(msg, isErr) {
   box.textContent = msg;
 }
 
-async function apiGet(path) {
-  const res = await fetch(path, { credentials: 'same-origin' });
+async function apiGet(path, signal) {
+  const res = await fetch(path, { credentials: 'same-origin', signal });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.status === 'error') {
     throw new Error(body.message || body.error || ('HTTP ' + res.status));
@@ -37,10 +37,10 @@ async function apiGet(path) {
   return body.status === 'success' ? body.data : body;
 }
 
-async function apiSend(path, method, payload, otp) {
+async function apiSend(path, method, payload, otp, signal) {
   if (!path.endsWith('/inspection')) clearInspection();
   const res = await fetch(path, {
-    method,
+    method, signal,
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(otp ? { 'X-2FA-Code': otp } : {}) },
     body: JSON.stringify(payload || {}),
@@ -395,6 +395,11 @@ function closeReview() {
 
 let inspectionEpoch = 0;
 function clearInspection() {
+  clearBatch();
+  clearDetail();
+}
+
+function clearDetail() {
   inspectionEpoch++;
   byId('inspectionBox').hidden = true;
   byId('inspectionDetails').hidden = true;
@@ -418,48 +423,8 @@ async function inspectMember(net, member, epoch) {
   note.textContent = '正在请求 Helper 只读观测…';
   byId('inspectionBox').hidden = false;
   try {
-    const data = await apiSend('/api/admin/fabric/networks/' + net.id + '/members/' +
-      encodeURIComponent(uuid) + '/inspection', 'POST', {base_revision: net.revision});
-    if (current !== inspectionEpoch) return;
-    const obs = data.observed;
-    if (data.network_id !== net.id || data.node_uuid !== uuid || obs?.interface !== net.interface_name ||
-        data.desired_revision !== net.revision || !Array.isArray(data.peers) || !data.peers.length ||
-        !obs.fingerprint || !data.expected_fingerprint || !obs.committed_revision || !obs.observed_at) throw Error();
-    const facts = byId('inspectionFacts');
-    const sameRevision = obs.committed_revision === net.revision;
-    facts.appendChild(el('span', 'Hub rev ' + net.revision + ' · Helper rev ' + obs.committed_revision,
-      sameRevision ? 'pill ok' : 'pill warn'));
-    const sameKey = obs.fingerprint === data.expected_fingerprint;
-    facts.appendChild(el('span', sameKey ? '本机公钥一致' : '本机公钥不一致', sameKey ? 'pill ok' : 'pill warn'));
-    if (!sameKey) {
-      facts.appendChild(el('span', '期望'));
-      facts.appendChild(inspectionLabel(data.expected_fingerprint));
-      facts.appendChild(el('span', '实际'));
-      facts.appendChild(inspectionLabel(obs.fingerprint));
-    }
-    const fwd = byId('inspectionForward');
-    const known = typeof obs.forwarding === 'boolean';
-    const drop = data.expected_forwarding && obs.forward_policy === 'drop';
-    fwd.className = !known || obs.forwarding !== data.expected_forwarding || drop ? 'err' : 'muted';
-    fwd.textContent = '接口转发 · 期望' + (data.expected_forwarding ? '开启' : '关闭') +
-      ' / 实际' + (known ? (obs.forwarding ? '开启' : '关闭') : '未知') +
-      ' · nft ip filter FORWARD 默认策略 ' + ({drop:'DROP',accept:'ACCEPT'}[obs.forward_policy] || '未知') +
-      (drop ? '，请核对宿主放行规则。默认策略无法单独判定连通性。' : '');
-    const labels = {match:'一致', missing:'缺少 Peer', extra:'多余 Peer',
-      removed_key:'多余 Peer · 命中已移除公钥', allowed_ips_changed:'AllowedIPs 不一致'};
-    for (const peer of data.peers) {
-      const row = el('tr');
-      const key = el('td');
-      key.appendChild(inspectionLabel(peer.fingerprint));
-      row.appendChild(key);
-      for (const ips of [peer.expected, peer.observed]) {
-        row.appendChild(el('td', ips ? (ips.join(', ') || '空集合') : '无此 Peer', 'mono'));
-      }
-      row.appendChild(el('td', labels[peer.state] || '未知', peer.state === 'match' ? 'muted' : 'err'));
-      byId('inspectionRows').appendChild(row);
-    }
-    note.textContent = '观测于 ' + fmtTime(obs.observed_at) + ' · 指纹悬停查看完整值';
-    byId('inspectionDetails').hidden = false;
+    const data = await readInspection(net, uuid);
+    if (current === inspectionEpoch) showInspection(net, data);
   } catch (err) {
     if (current !== inspectionEpoch) return;
     note.textContent = err.status === 409 ? '版本已变化，请刷新网络后重新核对。' :
@@ -467,8 +432,283 @@ async function inspectMember(net, member, epoch) {
   }
 }
 
+async function readInspection(net, uuid, signal) {
+  const data = await apiSend('/api/admin/fabric/networks/' + net.id + '/members/' +
+    encodeURIComponent(uuid) + '/inspection', 'POST', {base_revision: net.revision}, undefined, signal);
+  const obs = data.observed;
+  if (data.network_id !== net.id || data.node_uuid !== uuid || obs?.interface !== net.interface_name ||
+      data.desired_revision !== net.revision || !Array.isArray(data.peers) || !data.peers.length ||
+      !obs.fingerprint || !data.expected_fingerprint || !obs.committed_revision || !obs.observed_at) throw Error();
+  return data;
+}
+
+function showInspection(net, data) {
+  clearDetail();
+  byId('inspectionBox').hidden = false;
+  byId('inspectionTitle').textContent = '受管接口核对 · ' + nodeLabel(data.node_uuid) + ' · ' + net.interface_name;
+  const note = byId('inspectionNote');
+  const obs = data.observed;
+  const facts = byId('inspectionFacts');
+  const sameRevision = obs.committed_revision === net.revision;
+  facts.appendChild(el('span', 'Hub rev ' + net.revision + ' · Helper rev ' + obs.committed_revision,
+    sameRevision ? 'pill ok' : 'pill warn'));
+  const sameKey = obs.fingerprint === data.expected_fingerprint;
+  facts.appendChild(el('span', sameKey ? '本机公钥一致' : '本机公钥不一致', sameKey ? 'pill ok' : 'pill warn'));
+  if (!sameKey) {
+    facts.appendChild(el('span', '期望'));
+    facts.appendChild(inspectionLabel(data.expected_fingerprint));
+    facts.appendChild(el('span', '实际'));
+    facts.appendChild(inspectionLabel(obs.fingerprint));
+  }
+  const fwd = byId('inspectionForward');
+  const known = typeof obs.forwarding === 'boolean';
+  const drop = data.expected_forwarding && obs.forward_policy === 'drop';
+  fwd.className = !known || obs.forwarding !== data.expected_forwarding || drop ? 'err' : 'muted';
+  fwd.textContent = '接口转发 · 期望' + (data.expected_forwarding ? '开启' : '关闭') +
+    ' / 实际' + (known ? (obs.forwarding ? '开启' : '关闭') : '未知') +
+    ' · nft ip filter FORWARD 默认策略 ' + ({drop:'DROP',accept:'ACCEPT'}[obs.forward_policy] || '未知') +
+    (drop ? '，请核对宿主放行规则。默认策略无法单独判定连通性。' : '');
+  for (const peer of data.peers) {
+    const row = el('tr');
+    const key = el('td');
+    key.appendChild(inspectionLabel(peer.fingerprint));
+    row.appendChild(key);
+    for (const ips of [peer.expected, peer.observed]) {
+      row.appendChild(el('td', ips ? (ips.join(', ') || '空集合') : '无此 Peer', 'mono'));
+    }
+    row.appendChild(el('td', peerStates[peer.state] || '未知', peer.state === 'match' ? 'muted' : 'err'));
+    byId('inspectionRows').appendChild(row);
+  }
+  note.textContent = '观测于 ' + fmtTime(obs.observed_at) + ' · 指纹悬停查看完整值';
+  byId('inspectionDetails').hidden = false;
+}
+
+// Keep exactly one batch in memory. A revision change invalidates the whole
+// sample, including any member detail opened from it.
+let batch = null;
+
+function clearBatch() {
+  batch?.controller.abort();
+  batch = null;
+  byId('batchBox').hidden = true;
+  byId('batchExport').disabled = true;
+  byId('batchRows').replaceChildren();
+  byId('batchFilter').checked = false;
+  byId('batchStart').disabled = !byId('batchStart').onclick;
+}
+
+function stopBatch(message) {
+  clearInspection();
+  setOrchMsg(message, true);
+}
+
+byId('batchStop').addEventListener('click', () => {
+  if (batch && !batch.finished) stopBatch('已停止核对并清除本批结果。已派发的只读请求可能仍会完成。');
+});
+
+byId('batchFilter').addEventListener('change', () => {
+  for (const item of batch?.items || []) {
+    item.row.hidden = byId('batchFilter').checked && item.summary?.state === 'aligned';
+  }
+});
+
+const peerStates = {
+  match: '一致', missing: '缺少 Peer', extra: '多余 Peer',
+  removed_key: '多余 Peer · 命中已移除公钥', allowed_ips_changed: 'AllowedIPs 不一致'
+};
+
+function summarizeInspection(net, data) {
+  const obs = data.observed;
+  const fingerprint = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  if (!fingerprint(obs.fingerprint) || !fingerprint(data.expected_fingerprint) ||
+      !Number.isSafeInteger(obs.committed_revision) || obs.committed_revision < 1 ||
+      typeof data.expected_forwarding !== 'boolean' || !Number.isFinite(Date.parse(obs.observed_at))) throw Error();
+
+  const counts = {match:0, missing:0, extra:0, removed_key:0, allowed_ips_changed:0};
+  const seen = new Set();
+  for (const peer of data.peers) {
+    if (!fingerprint(peer.fingerprint) || seen.has(peer.fingerprint) ||
+        typeof peer.state !== 'string' || !Object.hasOwn(counts, peer.state)) throw Error();
+    const expected = peer.state !== 'extra' && peer.state !== 'removed_key';
+    const observed = peer.state !== 'missing';
+    const validList = ips => Array.isArray(ips) && ips.every(ip => typeof ip === 'string' && ip.length);
+    if ((expected ? !validList(peer.expected) || !peer.expected.length : peer.expected != null) ||
+        (observed ? !validList(peer.observed) : peer.observed != null)) throw Error();
+    if (expected && observed) {
+      const same = peer.expected.length === peer.observed.length &&
+        peer.expected.every((ip, i) => ip === peer.observed[i]);
+      if (same !== (peer.state === 'match')) throw Error();
+    }
+    seen.add(peer.fingerprint);
+    counts[peer.state]++;
+  }
+  if (counts.match + counts.missing + counts.allowed_ips_changed === 0) throw Error();
+  const flags = [];
+  if (obs.committed_revision !== net.revision) flags.push('revision');
+  if (obs.fingerprint !== data.expected_fingerprint) flags.push('key');
+  if (typeof obs.forwarding === 'boolean' && obs.forwarding !== data.expected_forwarding) flags.push('forwarding');
+  const drift = flags.length > 0 || counts.match !== data.peers.length;
+  if (typeof obs.forwarding !== 'boolean') flags.push('forwarding_unknown');
+  if (data.expected_forwarding) {
+    if (obs.forward_policy === 'drop') flags.push('forward_drop');
+    else if (obs.forward_policy !== 'accept') flags.push('policy_unknown');
+  }
+  return {
+    state: drift ? 'drift' : flags.length ? 'review' : 'aligned',
+    observed_at: new Date(obs.observed_at).toISOString(),
+    committed_revision: obs.committed_revision, counts, flags
+  };
+}
+
+function displayBatchRow(run, item, data) {
+  const {summary, row} = item;
+  const labels = {aligned:'核对项一致', drift:'有差异', review:'待核实', unknown:'未知'};
+  const reasons = {
+    revision:'版本不同', key:'本机公钥不同', forwarding:'接口转发不同',
+    forwarding_unknown:'接口转发未知', forward_drop:'宿主默认 DROP', policy_unknown:'宿主策略未知',
+    unavailable:'未取得有效观测', timeout:'观测超时'
+  };
+  const notes = summary.flags.map(flag => reasons[flag]);
+  for (const [state, count] of Object.entries(summary.counts || {})) {
+    if (state !== 'match' && count) notes.push(peerStates[state] + ' × ' + count);
+  }
+  row.replaceChildren();
+  row.appendChild(el('td', item.label));
+  row.appendChild(el('td', summary.observed_at ? fmtTime(summary.observed_at) : '—'));
+  row.appendChild(el('td', summary.committed_revision || '—'));
+  const status = el('td');
+  const tone = {aligned:'ok', drift:'off', review:'warn', unknown:'warn'};
+  status.appendChild(el('span', labels[summary.state], 'pill ' + tone[summary.state]));
+  row.appendChild(status);
+  row.appendChild(el('td', notes.join(' · ') || '—'));
+  const action = el('td');
+  if (data) {
+    const view = el('button', '查看');
+    view.type = 'button';
+    view.addEventListener('click', () => {
+      if (batch !== run) return;
+      showInspection(run.net, data);
+      byId('inspectionBox').scrollIntoView({block:'nearest'});
+    });
+    action.appendChild(view);
+  }
+  row.appendChild(action);
+  row.hidden = byId('batchFilter').checked && summary.state === 'aligned';
+}
+
+function reportProgress(run) {
+  const {aligned, drift, review, unknown} = run.totals;
+  const done = aligned + drift + review + unknown;
+  byId('batchProgress').value = done;
+  const phase = run.finished ? '采样结束' : done === run.items.length ? '正在复核网络版本' : '正在采样';
+  byId('batchStatus').textContent = phase + ' ' + done + '/' + run.items.length +
+    ' · 核对项一致 ' + aligned + ' · 有差异 ' + drift + ' · 待核实 ' + review + ' · 未知 ' + unknown;
+}
+
+async function inspectNetwork(net, members, epoch) {
+  if (!isOwnerAccount || submitting || epoch !== networkEpoch || net.id !== selectedNetID ||
+      !members.length || (batch && !batch.finished)) return;
+  if (!Number.isSafeInteger(net.revision) || net.revision < 1 ||
+      members.some(m => !m.node_uuid) || new Set(members.map(m => m.node_uuid)).size !== members.length) {
+    stopBatch('网络版本或成员列表无效，请刷新后重试。');
+    return;
+  }
+  clearInspection();
+  setOrchMsg('', false);
+  const run = {
+    net, controller:new AbortController(), started:new Date().toISOString(),
+    totals:{aligned:0, drift:0, review:0, unknown:0},
+    items:members.map((m, i) => ({
+      uuid:m.node_uuid, label:'#' + (i+1) + ' · ' + nodeLabel(m.node_uuid), row:el('tr')
+    }))
+  };
+  batch = run;
+  byId('batchStart').disabled = true;
+  byId('batchStop').hidden = false;
+  byId('batchBox').hidden = false;
+  byId('batchTitle').textContent = net.name + ' · rev ' + net.revision + ' · 全网 Peer 核对';
+  byId('batchProgress').max = run.items.length;
+  for (const item of run.items) {
+    const cell = el('td', item.label + ' · 等待采样', 'muted');
+    cell.colSpan = 6;
+    item.row.appendChild(cell);
+    byId('batchRows').appendChild(item.row);
+  }
+  reportProgress(run);
+  let cursor = 0;
+  async function withDeadline(request) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const parent = run.controller.signal;
+    parent.addEventListener('abort', abort, {once:true});
+    const timer = setTimeout(abort, 30000);
+    try {
+      return await request(controller.signal);
+    } finally {
+      clearTimeout(timer);
+      parent.removeEventListener('abort', abort);
+    }
+  }
+  async function worker() {
+    while (batch === run && cursor < run.items.length) {
+      const item = run.items[cursor++];
+      let data;
+      try {
+        const response = await withDeadline(signal => readInspection(net, item.uuid, signal));
+        if (batch !== run) return;
+        item.summary = summarizeInspection(net, response);
+        data = response;
+      } catch (err) {
+        if (batch !== run) return;
+        if ([401,403,404,409].includes(err.status)) {
+          stopBatch('账号权限、网络成员或版本已变化，本批结果已清除，请刷新后重试。');
+          return;
+        }
+        item.summary = {state:'unknown', flags:[err.name === 'AbortError' ? 'timeout' : 'unavailable']};
+      }
+      run.totals[item.summary.state]++;
+      displayBatchRow(run, item, data);
+      reportProgress(run);
+    }
+  }
+  try {
+    await Promise.all(Array.from({length:Math.min(3,run.items.length)}, worker));
+    if (batch !== run) return;
+    const networks = await withDeadline(signal => apiGet('/api/admin/fabric/networks', signal));
+    if (batch !== run) return;
+    if (!networks.some(n => n.id === net.id && n.revision === net.revision && n.interface_name === net.interface_name)) {
+      throw Error();
+    }
+    run.finished = new Date().toISOString();
+    reportProgress(run);
+    byId('batchStop').hidden = true;
+    byId('batchExport').disabled = false;
+    byId('batchStart').disabled = false;
+  } catch {
+    if (batch === run) stopBatch('未能完成核对或确认网络版本，本批结果已清除，请刷新后重试。');
+  }
+}
+
+byId('batchExport').addEventListener('click', () => {
+  if (!isOwnerAccount || !batch?.finished || batch.net.id !== selectedNetID) return;
+  // Export derived fields only. Never serialize the network, member, or RPC response.
+  const report = {
+    schema:'pierops.fabric.summary.v1', scope:'member_samples_only',
+    started_at:batch.started, finished_at:batch.finished, desired_revision:batch.net.revision,
+    totals:batch.totals, members:batch.items.map((item, i) => ({index:i+1, ...item.summary}))
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type:'application/json'}));
+  const link = el('a');
+  link.href = url;
+  link.download = 'fabric-summary-' + batch.finished.replace(/[:.]/g, '-') + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
 function resetNetworkView() {
   clearInspection();
+  byId('batchStart').disabled = true;
+  byId('batchStart').onclick = null;
   networkEpoch++;
   clearPreview();
   closeReview();
@@ -726,6 +966,11 @@ async function loadSelectedNetworkDetails() {
         tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }
+    }
+
+    if (allocs?.length) {
+      byId('batchStart').disabled = false;
+      byId('batchStart').onclick = () => inspectNetwork(net, allocs, epoch);
     }
 
     const runsBox = byId('runsBox');
