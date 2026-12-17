@@ -124,3 +124,12 @@ E10 增加 owner 只读活动状态面板；候选 ACK、活动自报和签名�
 备份分域：Hub 主库/完整配置及信任审计、受保护部署清单/配置键、独立外部 Fence，Agent 身份/原固定公钥、accepted/active/trust/recovery 原证据页、独立 Fence，都需要明确保管。私钥/DB/真实清单禁止入 Git；公开策略虽不含私钥，也必须可信交付。不要把主状态与独立 Fence 当作同一例行快照一起回退；恢复旧 SQL 不能回退外部可信点。工具输出失败可能在事务已提交后，先 check/新文件名 export 确认，不重置。root 协调回退全部状态仍无法检测。
 
 容量从单组织5–50节点、较长历史60–120秒同步周期起步，参考 [实测](PROVISIONING-PERFORMANCE-2026-12-01.md)，不要按Store合成P95承诺实际公网容量。真实环境旧验收叶证书原定2026-12-02 14:02:14（UTC+8）、Issuer/ServerAuth约12月6日到期；当前仓库未见后续实机续期证明，负责人须核查，本轮不连接服务器。
+
+## Linux 验收产物 · 2026-12-17
+
+在 Actions 的 Release Linux Agent & Net-Helper 工作流中选择目标 main 提交，或手动选择待验证分支。下载名为 pierops-linux-完整提交号 的 Artifact，保留 14 天。只有推送 v 标签会发布正式 Release。验收包与标签发布的文件布局不同。仅在同一提交 CI 成功后安排部署。
+
+1. 先核对仓库、完整提交和 Actions 任务。下载解压后在包含两个 tar.gz 的目录执行 `sha256sum -c SHA256SUMS`。校验清单用于检查损坏，不替代可信来源。
+2. 根据 `uname -m` 选择 x86_64 对应 amd64、aarch64 对应 arm64。解压选定包到独立空目录，在包内再次执行 `sha256sum -c SHA256SUMS`，核对 BUILD.json 提交与工具链。macOS 可使用 `shasum -a 256 -c SHA256SUMS`。
+3. 记录现有服务版本、二进制摘要与可用回退副本。保留节点身份和本地策略。Helper 独立审查，不因包中包含它而开启新能力。逐机核对重连、证书、实际进程文件摘要和 Peer。验收时分别记录 Agent 与 Helper。
+4. 本地可在目标提交执行 `make agent-linux`，输出位于 bin/releases/pierops-acceptance-短提交号。仅使用 Git 归档的已提交输入，工作目录中的额外配置不会打包。构建时间等字段会使独立构建的压缩包摘要不同。

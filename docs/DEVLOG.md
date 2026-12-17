@@ -1376,3 +1376,9 @@
 - Hub accounts、admin、public/login、访问中间件、路由、dashboard 和 docs/ACCESS 新增本人绑定。替换原 GET、明文密钥 Cookie 和 URL 验证码，使用密码复核、限流、用户与会话绑定的短期内存挑战、单次消费及带审计的条件写入。拒绝 API Key 管理个人绑定，不开放普通用户解绑或全局编排。密码登录读取账号状态失败时拒绝。
 - 原路由测试准备使用强制重置导致测试会话按设计被注销，改为只初始化测试密码哈希。Go 1.26.12 下 router、api/admin、accounts、api/public、fabric 五包 race 和 vet 通过，覆盖真实 TOTP 绑定、跨会话、失效、重放、审计回滚及权限。Makefile 增加 dashboard.js 语法检查，make ui-check 原 18 项及 fmt-check 通过。隔离 Chrome 模拟响应验证弹窗、取消、清空和验证头通过。
 - 旧绑定客户端需要升级。未实测线上浏览器、真实账号或换钥。本期不提供自助恢复，内存挑战要求同进程完成。对应提交为本次提交。
+
+### 115 · 2026-12-17 · 双架构验收包交付
+
+- 现有 v 标签工作流已编译 Agent 和 Helper，手动运行不留下载件，本地包仅有 Agent。更新 release-agent.yml 和 scripts/package-agent.sh，main 与手动任务只读构建、验证并上传 14 天 Artifact，标签发布单独保留写权限。每包包含同架构两项程序、限定模板、源码提交、工具链及内外清单。构建使用 git archive 隔离本地文件。
+- 更新 README、packaging/agent/README、OPERATIONS。Go 1.26.12 对 c504049 构建两个架构成功，核对 ELF 类型、两个归档及包内摘要、提交号和程序执行位，YAML 解析通过。随后统一包名为 pierops-acceptance 前缀并更新包内说明，提交后重建复核。远端上传另查 Actions。
+- 未发布正式版本或部署，交叉编译未覆盖 ARM64 运行。对应提交为本次提交。

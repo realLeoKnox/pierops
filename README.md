@@ -47,7 +47,7 @@ AI 拥有决策能力，但不天然拥有执行权限。
 
 长期看，栈桥的目标范围横跨 Bastion/PAM、Agent Governance、Infrastructure Orchestration、Zero Trust、Software Supply Chain Security 与 Network Fabric，`Agent-native Infrastructure Control Plane`（面向 AI 智能体的基础设施安全控制平面）是更完整的描述。这是基于既有架构得出的产品定位，不代表当前代码已实现全部能力，也不意味着市场上没有类似探索。
 
-2026-12-04 实机发现的后续修复与复验要求见 [下一轮验收指南](docs/ACCEPTANCE-RETEST-2026-12-04.md)。修复版仍须重新构建并按指南实测，原报告不自动改判。
+2026-12-04 实机发现的后续修复与复验要求见 [下一轮验收指南](docs/ACCEPTANCE-RETEST-2026-12-04.md)。[12 月 17 日复验](docs/acceptance/2026-12-17-5node-18dac64.md)记录了部分升级和未验项。
 
 Agent 主动连接 Hub 的轻量可控运维平台。已实现受控运维、Fabric 私网编排、PKI/Enrollment 与 mTLS；Hub 支持 Docker。最近的单节点升级及验证边界见 [实机验收记录](docs/ACCEPTANCE-2026-11-29.md)。
 
@@ -146,7 +146,7 @@ Agent 本地配置与边界见 [M2 Agent 策略](docs/AGENT-POLICY.md)。
 make agent-linux
 ```
 
-为 Linux amd64/arm64 交叉编译并在 `bin/releases/` 生成带源码提交标识的压缩包、占位配置、systemd 示例与 `SHA256SUMS`。打包要求 Agent 源码已提交，产物不进入 Git；没有真实凭据，也不会自动安装或启动服务。使用说明见 [Linux 包说明](packaging/agent/README.md)。本地交叉编译成功不代表已完成 Linux/VPS 运行验收。
+为 Linux amd64/arm64 交叉编译 Agent 和 Net-Helper，并在 `bin/releases/` 生成带源码提交标识的压缩包、占位配置、systemd 示例与 `SHA256SUMS`。打包要求 Agent 源码已提交，产物不进入 Git；没有真实凭据，也不会自动安装或启动服务。使用说明见 [Linux 包说明](packaging/agent/README.md)。本地交叉编译成功不代表已完成 Linux/VPS 运行验收。
 
 ### 2026-11-29 安全审计修复
 
