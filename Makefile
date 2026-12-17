@@ -89,7 +89,8 @@ protocol-check:
 
 ui-check:
 	node --check hub/web/platform/identity.js
-	node --test scripts/test-identity-candidate.mjs
+	node --check hub/web/platform/fabric.js
+	node --test scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
 
 vuln: stub-frontend
 	cd hub && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...

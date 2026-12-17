@@ -37,13 +37,18 @@
     .err { color:var(--err); }
     .iface-card { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-top:12px; }
     .note { padding:10px 12px; border-radius:6px; border:1px solid var(--border); background:var(--bg); font-size:13px; }
+    dialog { width:min(420px,80vw); color:var(--fg); background:var(--card); border:1px solid var(--border); border-radius:10px; padding:20px; overflow-wrap:anywhere; }
+    dialog::backdrop { background:#0009; }
+    dialog input { display:block; width:100%; box-sizing:border-box; margin:5px 0 14px; }
+    dialog h2 { margin-top:0; }
+    .danger { color:#ff938a; margin-left:6px; }
   </style>
 </head>
 <body>
   <header>
     <div class="row">
       <h1>PierOps · Fabric 网络发现与星型编排</h1>
-      <span class="pill info">P7 只读发现 · P8/P9 星型编排（私钥永不上 Hub）</span>
+      <span class="pill info">只读发现 · 星型编排（私钥永不上 Hub）</span>
       <span id="roleBadge" class="pill">加载中...</span>
     </div>
     <nav>
@@ -165,6 +170,7 @@
           <span id="planReadyBadge" class="pill">-</span>
         </div>
         <div id="planMeta" class="mono muted" style="margin-top:6px"></div>
+        <div id="planWarnings" class="note" hidden></div>
         <div id="planErrors" class="err" style="margin-top:6px"></div>
         <pre id="planJson"></pre>
         <div class="row" style="margin-top:10px">
@@ -184,6 +190,15 @@
       </div>
     </section>
   </main>
+  <dialog id="memberDialog" aria-labelledby="memberTitle">
+    <h2 id="memberTitle"></h2>
+    <p id="memberTarget" class="mono"></p>
+    <p id="memberImpact"></p>
+    <label><span id="memberChallenge"></span><input id="memberConfirm" autocomplete="off" spellcheck="false"></label>
+    <label>二次验证码（未启用可留空）<input id="memberOTP" type="password" autocomplete="one-time-code" inputmode="numeric"></label>
+    <p id="memberError" role="alert" class="err"></p>
+    <div class="row"><button id="memberCancel" type="button">取消</button><button id="memberSubmit" type="button" class="danger"></button></div>
+  </dialog>
   <script src="/api/admin/fabric/ui.js"></script>
 </body>
 </html>

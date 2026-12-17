@@ -1348,3 +1348,11 @@
 110 收尾复核：换钥同样复用启用时的敏感二次验证；成员删除在等待编排锁后重新核对owner与OTP，已取消请求不提交。新增无OTP换钥401回归；最终Fabric/路由race与vet再次通过。
 
 110 远端结果：修复代码a231fddcfad724a2e1b2b28274e945bd2898c78d的CI #81（47323365729）五项全部成功：原完整Linux检查/测试/race、三节点netns、漏洞、独立配置工具容器，新增实际Hub镜像构建与同镜像内非root/无网络/只读工具启动。源码关口已通过；本次只把该结果补入指南和日志，无服务器访问或源码变化，实机复验仍待执行。
+
+### 111 · 2026-12-17 · Fabric 成员操作与预览确认
+
+- 从 47f62a2 快进至 origin/main 的 1edad44。远端新增 README 定位说明，沿用步骤 110 的后端接口和验收范围。
+- hub/web/platform/fabric.html、fabric.js 为 owner 增加成员移除和换钥确认，按操作提交完整 UUID 与 revision 或 ROTATE，验证码仅经请求头传递。取消及提交清空输入，冲突或结果不明确时不自动重试。成员状态来自节点响应，计划警告单列，切换网络和重新加载时丢弃旧预览与迟到响应。
+- Makefile 将 scripts/test-fabric-lifecycle.mjs 接入 ui-check。docs/ACCEPTANCE-RETEST-2026-12-04.md 补充浏览器复验，保留原始报告。
+- 本地 make ui-check 18 项通过，含 6 项 Fabric 回归。首次 Go 检查受缓存写入权限限制，允许使用本机缓存后以 -count=1 复测，Hub web/router、web/fabric 通过，web/platform 编译通过且无独立测试。无头 Chrome 临时配置加载本地页面，模拟 API 验证原生模态框、核心提示、取消清空和单次 DELETE 通过。
+- 未连接 VPS，真实 2FA、换钥、撤权、下发和内核收敛待实机复验。没有改变后端权限或推进其他阶段。对应提交为本次提交。

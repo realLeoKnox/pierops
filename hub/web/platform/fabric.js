@@ -37,16 +37,17 @@ async function apiGet(path) {
   return body.status === 'success' ? body.data : body;
 }
 
-async function apiSend(path, method, payload) {
+async function apiSend(path, method, payload, otp) {
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(otp ? { 'X-2FA-Code': otp } : {}) },
     body: JSON.stringify(payload || {}),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.status === 'error') {
     const err = new Error(body.message || body.error || ('HTTP ' + res.status));
+    err.status = res.status;
     err.data = body.data;
     throw err;
   }
@@ -81,6 +82,14 @@ function fmtHandshake(unixSec, ageSec) {
   }
   const hrs = Math.floor(age / 3600);
   return { label: `较久未握手（${hrs}h 前）`, cls: 'pill warn' };
+}
+
+function plannedBadge(obs) {
+  const state = obs?.state === 'ok' ? obs.data?.planned_state : null;
+  const badge = el('span', state === 'configured' ? '已登记成员' :
+    state === 'unconfigured' ? '无成员分配' : '成员状态未知', 'pill');
+  badge.title = obs?.data?.planned_note || '成员登记不代表接口已生效';
+  return badge;
 }
 
 function observedStatusBadge(obs) {
@@ -164,7 +173,7 @@ function renderTable() {
     tr.appendChild(tdCap);
 
     const tdPlan = document.createElement('td');
-    tdPlan.appendChild(el('span', '计划：未配置', 'pill'));
+    tdPlan.appendChild(plannedBadge(obs));
     tr.appendChild(tdPlan);
 
     const tdObs = document.createElement('td');
@@ -219,7 +228,7 @@ function renderDetail() {
   const badges = byId('detailBadges');
   badges.replaceChildren();
   badges.appendChild(el('span', node.online ? 'Agent 在线' : 'Agent 离线', node.online ? 'pill ok' : 'pill off'));
-  badges.appendChild(el('span', '计划：未配置（P7 只读）', 'pill'));
+  badges.appendChild(plannedBadge(obs));
   const ob = observedStatusBadge(obs);
   badges.appendChild(el('span', ob.label, ob.cls));
 
@@ -325,13 +334,17 @@ function renderDetail() {
 }
 
 async function probeNode(uuid) {
-  observations.set(uuid, { state: 'loading' });
+  const pending = { state: 'loading' };
+  observations.set(uuid, pending);
   renderTable();
   if (selectedUUID === uuid) renderDetail();
   try {
     const data = await apiGet(`/api/admin/fabric/nodes/${encodeURIComponent(uuid)}/status`);
+    if (observations.get(uuid) !== pending) return;
+    if (data?.node_uuid !== uuid) throw new Error('响应节点不匹配');
     observations.set(uuid, { state: 'ok', data });
   } catch (e) {
+    if (observations.get(uuid) !== pending) return;
     observations.set(uuid, { state: 'error', error: e.message || String(e) });
   }
   renderTable();
@@ -359,10 +372,105 @@ function nodeLabel(uuid) {
   return found ? `${found.name || uuid} (${uuid.slice(0, 8)})` : uuid;
 }
 
+let networkEpoch = 0;
+let previewEpoch = 0;
+let review = null;
+let submitting = false;
+
+function clearPreview() {
+  previewEpoch++;
+  lastPreviewPlan = null;
+  byId('planBox').hidden = true;
+  byId('applyPlanBtn').disabled = true;
+  byId('confirmDigestInput').value = '';
+}
+
+function closeReview() {
+  review = null;
+  byId('memberOTP').value = '';
+  byId('memberConfirm').value = '';
+  if (byId('memberDialog').open) byId('memberDialog').close();
+}
+
+function resetNetworkView() {
+  networkEpoch++;
+  clearPreview();
+  closeReview();
+  for (const id of ['memberRows', 'aclRows', 'aclSrcSelect', 'aclDstSelect', 'runRows']) byId(id).replaceChildren();
+  byId('runsBox').hidden = true;
+  byId('addAclBtn').disabled = true;
+  return networkEpoch;
+}
+
+function reviewMember(net, member, remove, epoch) {
+  if (submitting || !isOwnerAccount || epoch !== networkEpoch || net.id !== selectedNetID) return;
+  closeReview();
+  const uuid = member.node_uuid;
+  review = { net, uuid, remove, epoch };
+  byId('memberTitle').textContent = remove ? '移除网络成员' : '轮换 WireGuard 密钥';
+  byId('memberTarget').textContent = net.name + ' · ' + net.interface_name + ' · rev ' + net.revision + ' · ' + member.address + ' · ' + uuid;
+  byId('memberImpact').textContent = remove ?
+    (member.role === 'hub' ? '这是核心节点。移除后需要重新指定核心才能组网。' : '') +
+    '将删除关联 ACL 并隔离旧地址。需重新下发计划、检查存活节点的 Peer，并单独处理离线和退役节点。' :
+    '换钥可能中断连接。请重新下发计划并核对旧公钥已移除。';
+  byId('memberChallenge').textContent = remove ? '输入上方完整节点 UUID' : '输入 ROTATE 确认';
+  byId('memberSubmit').textContent = remove ? '确认移除' : '确认换钥';
+  byId('memberError').textContent = '';
+  byId('memberDialog').showModal();
+}
+
+byId('memberCancel').addEventListener('click', closeReview);
+byId('memberDialog').addEventListener('cancel', closeReview);
+byId('memberSubmit').addEventListener('click', async () => {
+  if (!review || submitting || !isOwnerAccount) return;
+  const {net, uuid, remove, epoch} = review;
+  if (epoch !== networkEpoch || net.id !== selectedNetID) return closeReview();
+  if (byId('memberConfirm').value.trim() !== (remove ? uuid : 'ROTATE')) {
+    byId('memberError').textContent = '确认内容不匹配，请重新核对。';
+    return;
+  }
+  const otp = byId('memberOTP').value.trim();
+  closeReview();
+  clearPreview();
+  submitting = true;
+  const node = encodeURIComponent(uuid);
+  const target = net.name + ' · ' + uuid;
+  setOrchMsg(target + ' 正在提交，请勿重复操作。', false);
+  try {
+    const result = remove ?
+      await apiSend('/api/admin/fabric/networks/' + net.id + '/members/' + node, 'DELETE',
+        {confirm_uuid: uuid, base_revision: net.revision}, otp) :
+      await apiSend('/api/admin/fabric/nodes/' + node + '/rotate-key', 'POST',
+        {interface: net.interface_name, network_id: net.id, confirm: 'ROTATE'}, otp);
+    if (remove ? result?.removed_uuid !== uuid || result.requires_plan_apply !== true || result.address_quarantined !== true :
+        result?.interface !== net.interface_name || !result.public_key) throw new Error('响应未确认目标');
+    setOrchMsg(target + (remove ? ' 已移除成员并隔离地址。' : ` 已轮换密钥（新 KeyID=${result.key_id || '未知'}）。`) +
+      '请重新预览、下发并核对存活节点的 Peer。', false);
+  } catch (err) {
+    if (err.status === 401) {
+      setOrchMsg(target + ' 验证未通过，请检查登录状态和二次验证码。', true);
+    } else if (remove && err.status === 409) {
+      setOrchMsg(target + ' 网络版本已变化，请重新核对成员和版本后再确认。', true);
+    } else {
+      setOrchMsg(target + ' 操作未确认。' + err.message +
+        (remove ? ' 请刷新后核对成员和版本。' : ' 请核对本机与 Hub 公钥，必要时用生成公钥操作同步，勿重复换钥。'), true);
+    }
+  } finally {
+    submitting = false;
+    observations.delete(uuid);
+    renderTable();
+    renderDetail();
+    if (selectedNetID === net.id) await loadNetworks();
+  }
+});
+
 async function loadNetworks() {
   if (!isOwnerAccount) return;
+  const epoch = resetNetworkView();
   try {
-    fabricNetworks = await apiGet('/api/admin/fabric/networks') || [];
+    const networks = await apiGet('/api/admin/fabric/networks') || [];
+    if (epoch !== networkEpoch) return;
+    fabricNetworks = networks;
     byId('kNets').textContent = fabricNetworks.length ? `${fabricNetworks.length} 个网络` : '0（未创建）';
     const sel = byId('netSelect');
     sel.replaceChildren();
@@ -385,19 +493,24 @@ async function loadNetworks() {
     sel.value = String(selectedNetID);
     await loadSelectedNetworkDetails();
   } catch (e) {
+    if (epoch !== networkEpoch) return;
     setOrchMsg('加载星型网络失败：' + e.message, true);
   }
 }
 
 async function loadSelectedNetworkDetails() {
   if (!selectedNetID) return;
+  const epoch = resetNetworkView();
   const net = fabricNetworks.find(n => n.id === selectedNetID);
+  if (!net) return;
   try {
     const [allocs, acls, runs] = await Promise.all([
       apiGet(`/api/admin/fabric/networks/${selectedNetID}/allocations`),
       apiGet(`/api/admin/fabric/networks/${selectedNetID}/acls`),
       apiGet(`/api/admin/fabric/networks/${selectedNetID}/runs`),
     ]);
+    if (epoch !== networkEpoch) return;
+    byId('addAclBtn').disabled = false;
     const aclSrcSel = byId('aclSrcSelect');
     const aclDstSel = byId('aclDstSelect');
     if (aclSrcSel && aclDstSel) {
@@ -514,7 +627,7 @@ async function loadSelectedNetworkDetails() {
               network_id: selectedNetID,
             });
             setOrchMsg(`节点公钥就绪（KeyID=${info.key_id}，私钥仅留存节点本机 0600）。`, false);
-            await loadSelectedNetworkDetails();
+            await loadNetworks();
           } catch (err) {
             setOrchMsg('生成公钥失败：' + err.message, true);
           }
@@ -522,25 +635,14 @@ async function loadSelectedNetworkDetails() {
         const rotBtn = el('button', '轮换密钥', '');
         rotBtn.type = 'button';
         rotBtn.style.marginLeft = '6px';
-        rotBtn.addEventListener('click', async () => {
-          const typed = window.prompt(`确认轮换节点 ${nodeLabel(m.node_uuid)} 的 WireGuard 私钥？\n将产生短暂切换中断，需随后重新执行星型计划下发新公钥。\n请输入 ROTATE 确认：`, '');
-          if (typed !== 'ROTATE') return;
-          try {
-            setOrchMsg(`正在请求 ${nodeLabel(m.node_uuid)} 轮换本地 WireGuard 密钥...`, false);
-            const rot = await apiSend(`/api/admin/fabric/nodes/${encodeURIComponent(m.node_uuid)}/rotate-key`, 'POST', {
-              interface: net ? net.interface_name : 'pf0',
-              network_id: selectedNetID,
-              confirm: 'ROTATE',
-            });
-            setOrchMsg(`密钥已轮换（新 KeyID=${rot.key_id}）。请重新生成计划预览并执行分阶段下发以同步对端 Peer。`, false);
-            await loadNetworks();
-          } catch (err) {
-            setOrchMsg('轮换密钥失败：' + err.message, true);
-          }
-        });
+        rotBtn.addEventListener('click', () => reviewMember(net, m, false, epoch));
+        const removeBtn = el('button', '移除成员', 'danger');
+        removeBtn.type = 'button';
+        removeBtn.addEventListener('click', () => reviewMember(net, m, true, epoch));
         tdAct.appendChild(saveBtn);
         tdAct.appendChild(kgBtn);
         tdAct.appendChild(rotBtn);
+        tdAct.appendChild(removeBtn);
         tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }
@@ -567,16 +669,23 @@ async function loadSelectedNetworkDetails() {
       runsBox.hidden = true;
     }
   } catch (e) {
+    if (epoch !== networkEpoch) return;
     setOrchMsg('加载网络成员失败：' + e.message, true);
   }
 }
 
 async function previewCurrentPlan() {
-  if (!selectedNetID) return;
+  if (!isOwnerAccount || !selectedNetID || submitting) return;
+  clearPreview();
+  const epoch = previewEpoch;
   setOrchMsg('', false);
   try {
     const plan = await apiGet(`/api/admin/fabric/networks/${selectedNetID}/plan`);
+    if (epoch !== previewEpoch) return;
+    if (plan?.network_id !== selectedNetID) throw new Error('预览网络不匹配');
     lastPreviewPlan = plan;
+    byId('planWarnings').textContent = (plan.warnings || []).join(' ');
+    byId('planWarnings').hidden = !plan.warnings?.length;
     byId('planBox').hidden = false;
     byId('planTitle').textContent = `星型计划预览 · ${plan.network_name} (${plan.plan_id})`;
     const badge = byId('planReadyBadge');
@@ -588,14 +697,18 @@ async function previewCurrentPlan() {
     byId('applyPlanBtn').disabled = !plan.ready;
     byId('confirmDigestInput').value = '';
   } catch (e) {
+    if (epoch !== previewEpoch) return;
     setOrchMsg('生成计划预览失败：' + e.message, true);
   }
 }
 
+let summaryEpoch = 0;
 async function loadInitial() {
+  const epoch = ++summaryEpoch;
   setStatus('', false);
   try {
     const data = await apiGet('/api/admin/dashboard/summary');
+    if (epoch !== summaryEpoch) return;
     const role = data.role || 'unknown';
     byId('roleBadge').textContent = '角色：' + role;
     isOwnerAccount = role === 'owner';
@@ -603,9 +716,14 @@ async function loadInitial() {
     byId('navAudit').hidden = !isOwnerAccount;
     byId('orchCard').hidden = !isOwnerAccount;
     if (!isOwnerAccount) {
+      resetNetworkView();
+      selectedNetID = 0;
+      fabricNetworks = [];
+      byId('netSelect').replaceChildren();
       byId('kNets').textContent = '仅 owner 可编排';
     }
 
+    observations.clear();
     summaryNodes = Array.isArray(data.nodes) ? data.nodes : [];
     const allocSel = byId('allocNodeSelect');
     if (allocSel) {
@@ -628,6 +746,7 @@ async function loadInitial() {
     renderDetail();
     await Promise.all([probeAllReadyNodes(), loadNetworks()]);
   } catch (e) {
+    if (epoch !== summaryEpoch) return;
     setStatus('加载节点列表失败：' + e.message, true);
   }
 }
@@ -667,6 +786,9 @@ byId('allocBtn').addEventListener('click', async () => {
       preferred_ip: byId('allocPrefIp').value.trim(),
     });
     setOrchMsg(`已为 ${nodeLabel(uuid)} 分配 IP：${alloc.address}。`, false);
+    observations.delete(uuid);
+    renderTable();
+    renderDetail();
     byId('allocPrefIp').value = '';
     await loadNetworks();
   } catch (e) {
@@ -696,16 +818,18 @@ byId('addAclBtn').addEventListener('click', async () => {
   }
 });
 byId('applyPlanBtn').addEventListener('click', async () => {
-  if (!selectedNetID || !lastPreviewPlan || !lastPreviewPlan.ready) return;
+  if (!isOwnerAccount || !selectedNetID || !lastPreviewPlan || !lastPreviewPlan.ready || lastPreviewPlan.network_id !== selectedNetID || submitting) return;
   const confirmDigest = byId('confirmDigestInput').value.trim();
   if (confirmDigest !== lastPreviewPlan.plan_digest) {
     setOrchMsg('请粘贴完整的 plan_digest 以二次确认执行。', true);
     return;
   }
   try {
+    const plan = lastPreviewPlan;
+    clearPreview();
     setOrchMsg('正在执行分阶段星型组网（Stage → Apply → Commit）...', false);
     const detail = await apiSend(`/api/admin/fabric/networks/${selectedNetID}/apply`, 'POST', {
-      base_revision: lastPreviewPlan.base_revision,
+      base_revision: plan.base_revision,
       confirm_digest: confirmDigest,
     });
     setOrchMsg(`编排完成：${detail.run.status}（${detail.run.summary || ''}）`, false);
