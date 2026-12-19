@@ -9,7 +9,7 @@ let fabricNetworks = [];
 let selectedNetID = 0;
 let lastPreviewPlan = null;
 let isOwnerAccount = false;
-let historyPanel;
+let historyPanel, patrolPanel;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -397,7 +397,8 @@ function closeReview() {
 }
 
 let inspectionEpoch = 0;
-function clearInspection() {
+function clearInspection(patrol = false) {
+  if (!patrol) patrolPanel?.interrupt();
   topology.clearSamples();
   clearBatch();
   clearDetail();
@@ -629,7 +630,7 @@ function reportProgress(run) {
     ' · 核对项一致 ' + aligned + ' · 有差异 ' + drift + ' · 待核实 ' + review + ' · 未知 ' + unknown;
 }
 
-async function inspectNetwork(net, members, epoch) {
+async function inspectNetwork(net, members, epoch, patrol = false) {
   if (!isOwnerAccount || submitting || epoch !== networkEpoch || net.id !== selectedNetID ||
       !members.length || (batch && !batch.finished)) return;
   if (!Number.isSafeInteger(net.revision) || net.revision < 1 ||
@@ -637,9 +638,10 @@ async function inspectNetwork(net, members, epoch) {
     stopBatch('网络版本或成员列表无效，请刷新后重试。');
     return;
   }
-  clearInspection();
+  clearInspection(patrol);
   setOrchMsg('', false);
   const run = {
+    patrol,
     net, controller:new AbortController(), started:new Date().toISOString(),
     totals:{aligned:0, drift:0, review:0, unknown:0},
     items:members.map((m, i) => ({
@@ -711,6 +713,7 @@ async function inspectNetwork(net, members, epoch) {
     byId('batchStop').hidden = true;
     byId('batchExport').disabled = false;
     byId('batchStart').disabled = false;
+    return run;
   } catch {
     if (batch === run) {
       topology.reset();
@@ -1145,6 +1148,7 @@ const topology = (() => {
 })();
 
 function resetNetworkView() {
+  patrolPanel?.reset();
   historyPanel?.reset();
   topology.reset();
   clearInspection();
@@ -1412,6 +1416,7 @@ async function loadSelectedNetworkDetails() {
     historyPanel?.open(net);
     if (allocs?.length) {
       topology.open(net, allocs, acls || []);
+      patrolPanel?.open(net, allocs, epoch);
       byId('batchStart').disabled = false;
       byId('batchStart').onclick = () => inspectNetwork(net, allocs, epoch);
     }
@@ -1472,6 +1477,7 @@ async function previewCurrentPlan() {
 
 let summaryEpoch = 0;
 async function loadInitial() {
+  patrolPanel?.halt();
   const epoch = ++summaryEpoch;
   setStatus('', false);
   try {

@@ -75,9 +75,12 @@ historyPanel = (() => {
     if (list.length >= 2) from.value = String(list[1].id);
   }
 
-  async function request(action) {
+  async function request(action, scheduledRun) {
     if (busy || !net || !isOwnerAccount || selectedNetID !== net.id) return;
     if (action === 'capture' && capture.disabled || action === 'compare' && compare.disabled) return;
+    if (scheduledRun && (scheduledRun !== batch || scheduledRun.net !== net ||
+        refs.length !== scheduledRun.items.length - scheduledRun.totals.unknown ||
+        !refs.every((ref,i) => ref === scheduledRun.references[i]))) return;
     const target = net;
     const current = ++generation;
     const path = '/api/admin/fabric/networks/' + target.id + '/snapshots';
@@ -87,6 +90,9 @@ historyPanel = (() => {
     clearDiff();
     status.textContent = '处理中…';
     let saved = '';
+    let snapshot;
+    const deadline = scheduledRun ? new AbortController() : null;
+    const timeout = deadline && setTimeout(() => deadline.abort(), 30000);
     try {
       if (action === 'compare') {
         const ids = [from.value, to.value];
@@ -99,18 +105,20 @@ historyPanel = (() => {
       }
       if (action === 'save' || action === 'capture') {
         const sampleRefs = action === 'capture' ? refs : [];
-        const data = await apiSend(path, 'POST', {base_revision:target.revision, sample_refs:sampleRefs});
+        const data = await apiSend(path, 'POST', {base_revision:target.revision, sample_refs:sampleRefs}, undefined, deadline?.signal);
         if (stale()) return;
         if (data?.network_id !== target.id || data.revision !== target.revision ||
             data.samples !== sampleRefs.length || !data.id) throw Error();
+        snapshot = data;
         alertPanel.refresh();
         saved = '已保存 #' + data.id + '，采样 ' + data.samples + '/' + data.members + '。';
       }
-      const list = await apiGet(path);
+      const list = await apiGet(path, deadline?.signal);
       if (stale()) return;
       if (!Array.isArray(list) || list.some(r => r.network_id !== target.id)) throw Error();
       presentList(list);
       status.textContent = saved + (list.length < 2 ? '至少保存两份快照后可对比。' : '请选择同一网络中较早与较晚的快照。');
+      return snapshot;
     } catch (err) {
       if (stale()) return;
       clearDiff();
@@ -124,8 +132,13 @@ historyPanel = (() => {
         422:'采样引用失效或不属于当前版本，请重新采样。未降级保存配置。',
         413:'快照超过大小上限，请减少采样范围。'
       };
+      if (snapshot && scheduledRun) {
+        status.textContent = saved + '历史列表未刷新。';
+        return {...snapshot, refreshFailed:true};
+      }
       status.textContent = saved + (errors[err.status] || '结果未确认，请刷新历史核实，避免重复保存。');
     } finally {
+      if (deadline) clearTimeout(timeout);
       if (!stale()) {
         busy = false;
         controls();
@@ -216,5 +229,5 @@ historyPanel = (() => {
   save.addEventListener('click', () => request('save'));
   capture.addEventListener('click', () => request('capture'));
   compare.addEventListener('click', () => request('compare'));
-  return {reset, open, setSamples};
+  return {reset, open, setSamples, captureRun:run => request('capture',run), ready:() => !!net && !busy};
 })();

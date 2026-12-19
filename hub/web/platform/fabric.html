@@ -96,6 +96,11 @@
     #diagnosticList .evidence { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 0; }
     #diagnosticList .evidence span { flex:1 1 240px; overflow-wrap:anywhere; }
     #diagnosticList .evidence button { max-width:100%; overflow-wrap:anywhere; }
+    #patrolBox { margin-bottom:12px; }
+    #patrolBox summary { cursor:pointer; font-weight:600; }
+    #patrolBox .row { margin-top:12px; flex-wrap:wrap; }
+    #patrolLog { max-height:220px; overflow:auto; padding-left:22px; }
+    #patrolLog li { margin:6px 0; overflow-wrap:anywhere; }
     #alertBox { margin-bottom:12px; }
     #alertBox summary { cursor:pointer; font-weight:600; }
     #alertScroll { max-height:460px; overflow:auto; }
@@ -200,6 +205,25 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <details id="patrolBox" class="iface-card" hidden>
+        <summary>定时巡检 · 仅当前页面</summary>
+        <p id="patrolTarget"></p>
+        <p class="muted">立即核对全网 Peer，之后按间隔重复。每轮自动保存有效采样并更新告警，可能淘汰旧快照（每网络保留 30 份）。切到后台、手动核对或切换网络会停止。请仅在一个标签页启动。</p>
+        <div class="row">
+          <label>完成后间隔 <select id="patrolInterval">
+            <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
+            <option value="30">30 分钟</option><option value="60">60 分钟</option>
+          </select></label>
+          <label>总轮数 <select id="patrolRounds">
+            <option>2</option><option selected>4</option><option>8</option><option>12</option>
+          </select></label>
+          <button type="button" id="patrolStart" disabled>启动巡检并保存快照</button>
+          <button type="button" id="patrolStop" hidden>停止巡检</button>
+        </div>
+        <p id="patrolStatus" role="status"></p>
+        <ol id="patrolLog" aria-label="本页巡检记录"></ol>
+      </details>
 
       <details id="alertBox" class="iface-card" hidden>
         <summary>快照告警中心</summary>
