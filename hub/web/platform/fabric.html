@@ -111,6 +111,12 @@
     #noticeBox .row { margin-top:12px; flex-wrap:wrap; }
     #noticeRows { max-height:240px; overflow:auto; padding-left:22px; }
     #noticeRows li { margin:6px 0; overflow-wrap:anywhere; }
+    #overviewBox { margin-bottom:14px; }
+    #overviewBox summary { cursor:pointer; font-weight:600; }
+    #overviewBox .row { margin:10px 0; }
+    #overviewScroll { overflow:auto; max-height:440px; }
+    #overviewScroll th { position:sticky; top:0; background:var(--bg); }
+    #overviewScroll td { min-width:115px; max-width:220px; overflow-wrap:anywhere; }
     #alertBox { margin-bottom:12px; }
     #alertBox summary { cursor:pointer; font-weight:600; }
     #alertScroll { max-height:460px; overflow:auto; }
@@ -197,6 +203,26 @@
         <strong>星型组网编排（P8/P9 · IPAM / 本地密钥 / 计划预览 / 分阶段提交与自动回滚）</strong>
         <button id="reloadNetsBtn" type="button">刷新网络</button>
       </div>
+      <details id="overviewBox" class="iface-card">
+        <summary>跨网络运维总览</summary>
+        <div class="row">
+          <select id="overviewFilter" aria-label="筛选网络">
+            <option value="all">所有网络</option><option value="alerts">待确认告警</option>
+            <option value="coverage">缺少当前版本完整采样</option><option value="patrol">巡检需复核</option>
+            <option value="delivery">通知异常</option>
+          </select>
+          <input id="overviewSearch" type="search" aria-label="网络名称或编号" placeholder="网络名称或编号">
+          <button id="overviewRefresh" type="button">刷新总览</button>
+        </div>
+        <p id="overviewStatus" role="status"></p>
+        <div id="overviewScroll" hidden>
+          <table>
+            <thead><tr><th>网络</th><th>最近含采样快照</th><th>未关闭告警</th><th>后台巡检</th><th>告警通知</th><th>查看</th></tr></thead>
+            <tbody id="overviewRows"></tbody>
+          </table>
+        </div>
+        <p class="muted">按保存时间展示留存快照，覆盖率不能证明当前连通性。通知异常只统计近 24 小时内创建的留存记录。切换网络会停止当前页面巡检。</p>
+      </details>
       <div id="orchMsg" class="note muted" hidden style="margin-bottom:10px"></div>
 
       <div class="row" style="margin-bottom:12px">

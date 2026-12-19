@@ -95,6 +95,7 @@ ui-check:
 	node --check hub/web/platform/fabric-history.js
 	node --check hub/web/platform/fabric-alerts.js
 	node --check hub/web/platform/fabric-patrol.js
+	node --check hub/web/platform/fabric-overview.js
 	node --test scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
 
 vuln: stub-frontend

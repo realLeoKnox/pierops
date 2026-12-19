@@ -128,3 +128,19 @@ func RunNotices(ctx context.Context) {
 		}
 	}
 }
+
+func HandleOverview(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	s, err := fabricstore.Default()
+	if err != nil {
+		api.RespondError(c, 503, "fabric store unavailable")
+		return
+	}
+	now := time.Now().UTC()
+	rows, err := s.Overview(c.Request.Context(), now)
+	if err != nil {
+		api.RespondError(c, 500, "overview unavailable")
+		return
+	}
+	api.RespondSuccess(c, gin.H{"as_of": now, "networks": rows})
+}

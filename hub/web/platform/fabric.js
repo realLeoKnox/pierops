@@ -9,7 +9,7 @@ let fabricNetworks = [];
 let selectedNetID = 0;
 let lastPreviewPlan = null;
 let isOwnerAccount = false;
-let historyPanel, patrolPanel, schedulePanel;
+let historyPanel, patrolPanel, schedulePanel, overviewPanel;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -1227,12 +1227,14 @@ byId('memberSubmit').addEventListener('click', async () => {
 });
 
 async function loadNetworks() {
+  overviewPanel?.invalidate();
   if (!isOwnerAccount) return;
   const epoch = resetNetworkView();
   try {
     const networks = await apiGet('/api/admin/fabric/networks') || [];
     if (epoch !== networkEpoch) return;
     fabricNetworks = networks;
+    overviewPanel?.ready();
     byId('kNets').textContent = fabricNetworks.length ? `${fabricNetworks.length} 个网络` : '0（未创建）';
     const sel = byId('netSelect');
     sel.replaceChildren();
@@ -1492,6 +1494,7 @@ async function loadInitial() {
     byId('navAudit').hidden = !isOwnerAccount;
     byId('orchCard').hidden = !isOwnerAccount;
     if (!isOwnerAccount) {
+      overviewPanel?.invalidate();
       resetNetworkView();
       selectedNetID = 0;
       fabricNetworks = [];
