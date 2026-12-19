@@ -85,6 +85,17 @@
       .topology-wire span { font-size:11px; padding:1px; }
       #orchCard input, #orchCard select { max-width:100%; }
     }
+    #diagnostics { margin:12px 0; }
+    #diagnostics h2 { margin:0; font-size:15px; }
+    #diagnostics .row { justify-content:space-between; }
+    #diagnosticCoverage { color:var(--muted); margin:6px 0 10px; }
+    #diagnosticList { max-height:420px; overflow:auto; }
+    #diagnosticList details { border-top:1px solid var(--border); padding:9px 0; }
+    #diagnosticList summary { cursor:pointer; overflow-wrap:anywhere; }
+    #diagnosticList p { margin:5px 0; }
+    #diagnosticList .evidence { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 0; }
+    #diagnosticList .evidence span { flex:1 1 240px; overflow-wrap:anywhere; }
+    #diagnosticList .evidence button { max-width:100%; overflow-wrap:anywhere; }
   </style>
 </head>
 <body>
@@ -177,6 +188,24 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <section id="diagnostics" class="iface-card" hidden aria-labelledby="diagnosticTitle">
+        <div class="row">
+          <h2 id="diagnosticTitle">网络诊断中心</h2>
+          <div class="row">
+            <select id="diagnosticFilter" aria-label="诊断类别">
+              <option value="all">全部类别</option>
+              <option value="peer">Peer 与撤权</option>
+              <option value="config">成员与配置</option>
+              <option value="forward">转发与宿主策略</option>
+              <option value="coverage">在线与观测</option>
+            </select>
+            <input id="diagnosticSearch" type="search" placeholder="搜索成员、UUID 或地址" aria-label="搜索诊断成员">
+          </div>
+        </div>
+        <p id="diagnosticCoverage" role="status"></p>
+        <div id="diagnosticList"></div>
+      </section>
 
       <section id="topologyBox" class="iface-card" aria-labelledby="topologyTitle" hidden>
         <div class="row topology-head">

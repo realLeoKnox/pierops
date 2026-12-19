@@ -732,6 +732,180 @@ byId('batchExport').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+// Priority is the suggested review order, never a verdict about reachability.
+// A node can support several findings, but counts only once toward coverage.
+const diagnostics = (() => {
+  const panel = byId('diagnostics');
+  const list = byId('diagnosticList');
+  const filter = byId('diagnosticFilter');
+  const search = byId('diagnosticSearch');
+  const coverage = byId('diagnosticCoverage');
+  const catalog = [
+    ['removed_key', 'peer', '优先核对', '内核仍有已移除公钥',
+      '对照移除审计和完整指纹，核实幸存节点的实际 Peer、AllowedIPs 与 ACL。退役节点需单独处置，确认前暂停扩大变更。'],
+    ['extra', 'peer', '优先核对', '存在计划外 Peer',
+      '核对完整指纹和轮换记录。历史移除记录可能没有指纹，不能据此认定此 Peer 的来源。'],
+    ['allowed_ips_changed', 'peer', '优先核对', 'AllowedIPs 与期望不符',
+      '比对两侧前缀，优先排除范围扩大或旧地址残留，再核对路由和 ACL。'],
+    ['key', 'config', '优先核对', '本机公钥与登记不符',
+      '先核实接口实际公钥、节点本地密钥和最近换钥记录。若仅登记失败，按公钥同步流程恢复，避免再次换钥。'],
+    ['missing', 'peer', '配置差异', '缺少期望 Peer',
+      '检查对端公钥及双方最后提交的计划，核对缺失的指纹。握手空闲不能解释 Peer 条目缺失。'],
+    ['revision', 'config', '配置差异', 'Hub 与 Helper 版本不同',
+      '核对最近计划的目标版本、提交结果与回滚记录。若 Helper 版本更高，先核实数据库恢复历史。'],
+    ['forwarding', 'forward', '配置差异', '接口转发开关与角色不符',
+      '核对成员角色及受管接口的 IPv4 forwarding。仅检查受管接口，不要直接打开宿主全局转发。'],
+    ['hub', 'config', '配置待补', '核心数量异常',
+      '星型网络需要唯一核心。先确认目标节点及可达端点，再重新预览计划。'],
+    ['spoke', 'config', '配置待补', '缺少边缘成员',
+      '星型计划需要至少一个边缘成员。若正在退役网络，单独核对剩余核心的实际 Peer 和路由。'],
+    ['endpoint', 'config', '配置待补', '核心未配置端点',
+      '核实边缘节点可访问的核心地址与监听端口。'],
+    ['unregistered', 'config', '配置待补', '成员未登记公钥',
+      '确认节点和接口归属后检查本机公钥登记。已有密钥时应核对并同步，勿直接轮换。'],
+    ['acl', 'config', '需复核', 'ACL 记录无法映射到拓扑',
+      '核对规则所属网络、源和目标成员及协议。拓扑不展示这些记录，请以规则表为准。'],
+    ['forward_drop', 'forward', '需复核', '核心宿主 FORWARD 默认 DROP',
+      '检查宿主是否已有明确放行规则，并核验允许与拒绝路径。默认策略本身不能证明流量被阻断。'],
+    ['policy_unknown', 'forward', '需复核', '核心宿主策略未知',
+      '检查实际使用的防火墙后端。Helper 只读取 nftables 的 ip filter FORWARD 默认策略。'],
+    ['forwarding_unknown', 'forward', '需复核', '接口转发状态未知',
+      '检查受管接口的转发状态能否读取，未知不能视作关闭。'],
+    ['offline', 'coverage', '需复核', '总览显示 Agent 离线',
+      '刷新节点总览，核对 Agent 服务和身份重连状态。离线时不能确认内核撤权。'],
+    ['no_status', 'coverage', '缺少证据', '总览缺少在线状态',
+      '刷新节点总览，确认分配记录仍指向当前节点。不能由此推断节点离线或已退役。'],
+    ['unavailable', 'coverage', '缺少证据', '未取得完整观测',
+      '核对节点在线状态、时钟、计划就绪情况、network.read 和 Helper 的 allow_inspection 设置。'],
+    ['unsampled', 'coverage', '缺少证据', '尚未核对',
+      '可在成员行核对单节点，或手动发起全网核对。批次完成版本复核后才更新诊断。']
+  ];
+  let model = null;
+
+  function reset() {
+    model = null;
+    panel.hidden = true;
+    filter.value = 'all';
+    search.value = '';
+    coverage.textContent = '';
+    list.replaceChildren();
+  }
+
+  function update(view, locate) {
+    const groups = new Map();
+    function add(code, member, evidence) {
+      if (!groups.has(code)) groups.set(code, []);
+      groups.get(code).push({member, evidence});
+    }
+    const {members, nodes, samples, net, hub, orphaned} = view;
+    if (!hub) add('hub', null, '当前核心数 ' + members.filter(m => m.role === 'hub').length);
+    else if (!hub.endpoint) add('endpoint', hub, '已保存的核心配置');
+    if (!members.some(m => m.role === 'spoke')) add('spoke', null, '未找到角色为 spoke 的成员');
+    if (orphaned) add('acl', null, orphaned + ' 条规则未显示');
+
+    let valid = 0;
+    for (const member of members) {
+      const uuid = member.node_uuid;
+      if (!member.public_key) add('unregistered', member, '当前成员分配');
+      const online = nodes.get(uuid)?.online;
+      if (online === false) add('offline', member, '节点总览快照');
+      else if (online !== true) add('no_status', member, '节点总览快照');
+      const sample = samples.get(uuid);
+      if (!sample) {
+        add('unsampled', member, '当前没有采样');
+        continue;
+      }
+      const {summary, data} = sample;
+      if (summary.state === 'unknown') {
+        add('unavailable', member, inspectionNotes(summary).join(' · '));
+        continue;
+      }
+      valid++;
+      const time = fmtTime(summary.observed_at);
+      for (const [code, count] of Object.entries(summary.counts)) {
+        if (code !== 'match' && count) add(code, member, count + ' 个 Peer · ' + time);
+      }
+      for (const code of summary.flags) {
+        let detail = '';
+        if (code === 'revision') detail = 'Hub ' + net.revision + ' / Helper ' + summary.committed_revision;
+        if (code === 'forwarding') detail = data.expected_forwarding ? '期望开启，实际关闭' : '期望关闭，实际开启';
+        add(code, member, detail ? detail + ' · ' + time : time);
+      }
+    }
+    model = {view, groups, valid, locate};
+    panel.hidden = false;
+    render();
+  }
+
+  function render() {
+    if (!model) return;
+    const {view, groups, valid, locate} = model;
+    const {net, members, samples, nodes} = view;
+    const query = search.value.trim().toLowerCase();
+    const unknown = samples.size - valid;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    let shown = 0;
+    for (const [code, category, priority, title, advice] of catalog) {
+      if (filter.value !== 'all' && filter.value !== category) continue;
+      const rows = (groups.get(code) || []).filter(({member}) => {
+        if (!query) return true;
+        if (!member) return false;
+        return [member.node_uuid, member.address, nodes.get(member.node_uuid)?.name]
+          .some(value => value?.toLowerCase().includes(query));
+      });
+      if (!rows.length) continue;
+      const section = el('details');
+      const heading = el('summary');
+      const tone = priority === '优先核对' ? 'off' : category === 'coverage' ? 'info' : 'warn';
+      heading.appendChild(el('span', priority, 'pill ' + tone));
+      const scope = rows[0].member ? rows.length + ' 个成员' : '网络级';
+      heading.appendChild(el('strong', ' ' + title + ' · ' + scope));
+      section.appendChild(heading);
+      section.appendChild(el('p', advice, 'muted'));
+      for (const {member, evidence} of rows) {
+        const line = el('div', null, 'evidence');
+        if (member) {
+          const name = nodes.get(member.node_uuid)?.name || member.node_uuid;
+          const jump = el('button', name + ' · ' + member.address);
+          jump.type = 'button';
+          jump.title = '在拓扑中定位成员 · ' + member.node_uuid;
+          jump.addEventListener('click', () => locate(member));
+          line.appendChild(jump);
+        }
+        line.appendChild(el('span', evidence));
+        const sample = member && samples.get(member.node_uuid);
+        if (sample?.data) {
+          const detail = el('button', '查看采样');
+          detail.type = 'button';
+          detail.addEventListener('click', () => {
+            if (model?.view !== view || view.samples.get(member.node_uuid) !== sample) return;
+            showInspection(net, sample.data);
+            byId('inspectionBox').scrollIntoView({block:'nearest'});
+          });
+          line.appendChild(detail);
+        }
+        section.appendChild(line);
+      }
+      section.open = shown === 0 && code !== 'unsampled';
+      list.appendChild(section);
+      shown++;
+    }
+    coverage.textContent = net.name + ' · rev ' + net.revision + ' · 全网 ' + members.length +
+      ' 个成员 · 有效采样 ' + valid + ' · 未知 ' + unknown + ' · 未核对 ' +
+      (members.length - samples.size) + ' · 当前显示 ' + shown + ' 类提示';
+    if (!shown) {
+      const filtered = query || filter.value !== 'all';
+      list.appendChild(el('p', filtered ? '当前筛选没有匹配项。清空成员搜索可查看网络级提示。' :
+        '当前采样和已保存配置未发现上述差异。仍需独立核验实际 ACL、路由和端到端连通性。', 'muted'));
+    }
+  }
+
+  filter.addEventListener('change', render);
+  search.addEventListener('input', render);
+  return {reset, update};
+})();
+
 // Only draw the selected network's saved assignments. Samples belong to
 // individual nodes, never to a link or an ACL decision.
 const topology = (() => {
@@ -744,6 +918,7 @@ const topology = (() => {
   let view = null;
 
   function reset() {
+    diagnostics.reset();
     view = null;
     box.hidden = true;
     for (const container of [focus, graph, info]) container.replaceChildren();
@@ -790,7 +965,7 @@ const topology = (() => {
     const warning = byId('topologyWarning');
     warning.hidden = warnings.length === 0;
     warning.textContent = warnings.join(' ');
-    view = {net, nodes, byUUID, members, hub, links, samples:new Map(),
+    view = {net, nodes, byUUID, members, hub, links, orphaned, samples:new Map(),
       selected:hub || members[0], page:0};
     mode.value = 'peer';
     for (const m of members) {
@@ -802,6 +977,13 @@ const topology = (() => {
       ' · ' + members.length + ' 个成员 · ' + rules.length + ' 条 ACL';
     box.hidden = false;
     render();
+    diagnostics.update(view, locate);
+  }
+
+  function locate(member) {
+    if (!view || view.byUUID.get(member.node_uuid) !== member) return;
+    select(member, true);
+    box.scrollIntoView({block:'nearest'});
   }
 
   function label(m) {
@@ -929,12 +1111,14 @@ const topology = (() => {
     if (!view || view.net !== net || !isOwnerAccount || net.id !== selectedNetID) return;
     view.samples = new Map(entries.map(item => [item.uuid, item]));
     render();
+    diagnostics.update(view, locate);
   }
 
   function clearSamples() {
     if (!view?.samples.size) return;
     view.samples.clear();
     render();
+    diagnostics.update(view, locate);
   }
 
   mode.addEventListener('change', () => {
