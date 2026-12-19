@@ -112,7 +112,7 @@ func executePatrol(parent context.Context, s *store.Store, p store.PatrolPlan) s
 	ctx, cancel := context.WithDeadline(parent, time.Unix(p.Until, 0))
 	defer cancel()
 	// Waiting plans can survive restarts, but do not dispatch old restored jobs.
-	if time.Now().Unix()-p.Next > 3600 {
+	if time.Now().Unix()-p.Next >= 3600 {
 		return "expired"
 	}
 	net, err := s.GetNetwork(p.NetworkID)

@@ -146,16 +146,31 @@ func (s *Store) ClaimPatrol(ctx context.Context) (PatrolPlan, error) {
 		if result.RowsAffected != 1 {
 			return ErrRevisionConflict
 		}
-		var old []uint
-		if err := tx.Model(&PatrolRun{}).Where("network_id = ?", p.NetworkID).Order("id DESC").Offset(30).Pluck("id", &old).Error; err != nil {
-			return err
+		// Close overdue waiting plans in the claim transaction. They must
+		// never become dispatchable, even to a different worker.
+		if now.Unix()-p.Next >= 3600 {
+			if err := finishPatrol(tx, p, "expired", nil); err != nil {
+				return err
+			}
+			p.Running = 0
 		}
-		if len(old) > 0 {
-			return tx.Where("network_id = ? AND id IN ?", p.NetworkID, old).Delete(&PatrolRun{}).Error
-		}
-		return nil
+		return trimPatrolRuns(tx, p.NetworkID)
 	})
-	return p, err
+	if err != nil || p.Running == 0 {
+		return PatrolPlan{}, err
+	}
+	return p, nil
+}
+
+func trimPatrolRuns(tx *gorm.DB, network uint) error {
+	var old []uint
+	if err := tx.Model(&PatrolRun{}).Where("network_id = ?", network).Order("id DESC").Offset(30).Pluck("id", &old).Error; err != nil {
+		return err
+	}
+	if len(old) > 0 {
+		return tx.Where("network_id = ? AND id IN ?", network, old).Delete(&PatrolRun{}).Error
+	}
+	return nil
 }
 
 func patrolValid(tx *gorm.DB, p PatrolPlan) bool {

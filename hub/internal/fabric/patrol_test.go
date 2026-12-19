@@ -100,3 +100,44 @@ func TestPatrolRevocationAndAtomicSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestPatrolRecoveryDoesNotDispatchExpiredWork(t *testing.T) {
+	for _, waiting := range []bool{false, true} {
+		ctx := context.Background()
+		s, p := patrolFixture(t)
+		want := "interrupted"
+		if waiting {
+			want = "expired"
+			if err := s.ConfigurePatrol(ctx, p.NetworkID, p.Version, p.Revision, p.Owner, false, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ConfigurePatrol(ctx, p.NetworkID, p.Version+1, p.Revision, p.Owner, true, 15, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.Model(&PatrolPlan{}).Where("network_id = ?", p.NetworkID).Update("next_unix", time.Now().Add(-time.Hour).Unix()).Error; err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := s.db.Model(&PatrolPlan{}).Where("network_id = ?", p.NetworkID).Update("lease_unix", time.Now().Add(-time.Minute).Unix()).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		restarted, err := NewStore(s.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			claim, err := restarted.ClaimPatrol(ctx)
+			if err != nil || claim.Running != 0 {
+				t.Fatal("replayed patrol", want, err)
+			}
+		}
+		next, runs, err := restarted.PatrolStatus(p.NetworkID)
+		if err != nil || next.Running != 0 || next.Remaining != 0 || next.Next != 0 || next.Until != 0 || len(runs) == 0 || runs[0].Outcome != want || runs[0].Finished == nil || runs[0].Snapshot != 0 {
+			t.Fatal("unexpected recovery state", want, next, runs, err)
+		}
+		if restarted.PatrolAllowed(ctx, p, "node-a", "pf0") {
+			t.Fatal("old claim still authorized")
+		}
+	}
+}

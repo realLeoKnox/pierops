@@ -1484,3 +1484,8 @@
 
 - 在 e3eaa54 上更新 utils/messageSender、web/fabric、internal/fabric 和 docs/FABRIC.md。渠道返回成功、配置变化、取消或超时、明确调用失败分别记录。内置 Webhook 传输失败返回固定提示，非 2xx 不再读取并回显接收方正文。保留已结束项不可覆盖与不自动重发的约束。
 - 静态核对所有 FinishNotice 调用、状态枚举和错误路径，新增分类用例。未运行测试、构建、外发或部署，实际网络中断与插件行为仍待隔离验收。对应提交为本次提交。
+
+### 134 · 2026-12-20 · 巡检恢复与逾期领取
+
+- 基于 de85305 调整 hub/internal/fabric/patrol.go 与 hub/web/fabric/patrol.go。等待达到一小时的任务在领取事务内记为 expired 并关闭，不再交给执行器。保留执行前检查，已领取后超时仍按 interrupted 关闭。
+- 补充 patrol_test.go 的模拟重建 Store、重复领取和旧授权检查，更新 docs/FABRIC.md。已静态核对领取、状态提交、记录清理及返回路径。按要求未运行测试、构建、部署或 CI，真实进程重启仍待 M10 验证。对应提交为本次提交。
