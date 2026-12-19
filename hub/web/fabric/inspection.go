@@ -47,6 +47,7 @@ func HandleMemberInspection(c *gin.Context) {
 	case err != nil:
 		api.RespondError(c, 502, "managed inspection unavailable")
 	default:
+		result.SampleRef = rememberSample(access.Actor(api.OperationMeta(c)), result)
 		api.RespondSuccess(c, result)
 	}
 }

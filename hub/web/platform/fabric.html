@@ -96,6 +96,13 @@
     #diagnosticList .evidence { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 0; }
     #diagnosticList .evidence span { flex:1 1 240px; overflow-wrap:anywhere; }
     #diagnosticList .evidence button { max-width:100%; overflow-wrap:anywhere; }
+    #historyBox { margin-bottom:12px; }
+    #historyBox summary { cursor:pointer; font-weight:600; }
+    #historyBox .row { margin-top:10px; }
+    #historyBox select { max-width:100%; min-width:0; }
+    #historyTable { max-height:440px; overflow:auto; }
+    #historyTable td { overflow-wrap:anywhere; min-width:95px; max-width:320px; }
+    #historyTable th { position:sticky; top:0; background:var(--bg); }
   </style>
 </head>
 <body>
@@ -188,6 +195,30 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <details id="historyBox" class="iface-card" hidden>
+        <summary>历史快照与变更对比</summary>
+        <p id="historyTarget"></p>
+        <div class="row">
+          <button type="button" id="historySave">保存当前配置</button>
+          <button type="button" id="historyCapture" disabled>附带采样保存</button>
+          <button type="button" id="historyLoad">刷新历史</button>
+        </div>
+        <p class="muted">每个网络保留最近 30 份。附带采样时仅保存当前可用的核对结果，不会重新请求节点。快照含内部地址与指纹，仅供授权人员查看。</p>
+        <div class="row">
+          <label>较早快照 <select id="historyFrom"></select></label>
+          <label>较晚快照 <select id="historyTo"></select></label>
+          <button type="button" id="historyCompare" disabled>对比快照</button>
+        </div>
+        <p id="historyStatus" role="status"></p>
+        <div id="historyTable" hidden>
+          <table>
+            <thead><tr><th>对象</th><th>对比项</th><th>较早</th><th>较晚</th></tr></thead>
+            <tbody id="historyRows"></tbody>
+          </table>
+        </div>
+        <p class="muted">按 Hub 保存顺序排列。实测变化以各节点的采样时间为准，不能据此判断精确发生时间。成员移除不证明内核撤权。</p>
+      </details>
 
       <section id="diagnostics" class="iface-card" hidden aria-labelledby="diagnosticTitle">
         <div class="row">

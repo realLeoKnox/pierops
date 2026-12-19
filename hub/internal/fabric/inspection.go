@@ -30,6 +30,7 @@ type PeerComparison struct {
 }
 
 type InspectionResult struct {
+	SampleRef           string               `json:"sample_ref,omitempty"`
 	NetworkID           uint                 `json:"network_id"`
 	NodeUUID            string               `json:"node_uuid"`
 	DesiredRevision     int64                `json:"desired_revision"`

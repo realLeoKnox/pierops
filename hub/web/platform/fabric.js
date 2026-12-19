@@ -9,6 +9,7 @@ let fabricNetworks = [];
 let selectedNetID = 0;
 let lastPreviewPlan = null;
 let isOwnerAccount = false;
+let historyPanel;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -38,7 +39,7 @@ async function apiGet(path, signal) {
 }
 
 async function apiSend(path, method, payload, otp, signal) {
-  if (!path.endsWith('/inspection')) clearInspection();
+  if (!path.endsWith('/inspection') && !path.endsWith('/snapshots')) clearInspection();
   const res = await fetch(path, {
     method, signal,
     credentials: 'same-origin',
@@ -920,6 +921,7 @@ const topology = (() => {
   function reset() {
     diagnostics.reset();
     view = null;
+    historyPanel?.setSamples([]);
     box.hidden = true;
     for (const container of [focus, graph, info]) container.replaceChildren();
     byId('topologyTitle').textContent = '网络拓扑';
@@ -1110,6 +1112,7 @@ const topology = (() => {
   function samples(net, entries) {
     if (!view || view.net !== net || !isOwnerAccount || net.id !== selectedNetID) return;
     view.samples = new Map(entries.map(item => [item.uuid, item]));
+    historyPanel?.setSamples(entries.map(item => item.data?.sample_ref).filter(Boolean));
     render();
     diagnostics.update(view, locate);
   }
@@ -1117,6 +1120,7 @@ const topology = (() => {
   function clearSamples() {
     if (!view?.samples.size) return;
     view.samples.clear();
+    historyPanel?.setSamples([]);
     render();
     diagnostics.update(view, locate);
   }
@@ -1139,6 +1143,7 @@ const topology = (() => {
 })();
 
 function resetNetworkView() {
+  historyPanel?.reset();
   topology.reset();
   clearInspection();
   byId('batchStart').disabled = true;
@@ -1402,6 +1407,7 @@ async function loadSelectedNetworkDetails() {
       }
     }
 
+    historyPanel?.open(net);
     if (allocs?.length) {
       topology.open(net, allocs, acls || []);
       byId('batchStart').disabled = false;
