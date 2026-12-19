@@ -89,6 +89,7 @@ protocol-check:
 	cmp hub/internal/configkey/file_test.go agent/internal/configkey/file_test.go
 
 ui-check:
+	python3 scripts/test-fabric-handoff.py
 	node --check hub/web/platform/identity.js
 	node --check hub/web/platform/dashboard.js
 	node --check hub/web/platform/fabric.js
