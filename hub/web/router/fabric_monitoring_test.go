@@ -59,3 +59,27 @@ func TestFabricMonitoringAdminRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestFabricHandoffRequiresSuccessfulExportAudit(t *testing.T) {
+	r := operationRouter(t)
+	db := dbcore.GetDBInstance()
+	if err := db.Exec(`CREATE TRIGGER reject_fabric_export BEFORE INSERT ON operation_audits
+ WHEN NEW.action='network.overview.export'
+ BEGIN SELECT RAISE(ABORT,'fixture export failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Exec("DROP TRIGGER IF EXISTS reject_fabric_export").Error; err != nil {
+			t.Error(err)
+		}
+	})
+	w := roleRequest(r, "owner", http.MethodGet, "/api/admin/fabric/overview/handoff", nil)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Disposition") != "" || !strings.Contains(w.Body.String(), "audit unavailable") {
+		t.Fatal("export did not fail closed", w.Code)
+	}
+	for _, forbidden := range []string{"pierops.fabric.handoff", "\"networks\"", "fixture export failure"} {
+		if strings.Contains(w.Body.String(), forbidden) {
+			t.Fatal("export or internal error leaked")
+		}
+	}
+}

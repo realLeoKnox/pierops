@@ -46,3 +46,8 @@ python3 scripts/fabric-handoff.py /path/to/pierops-fabric-handoff.json --max-age
 工具只读本地文件并写到标准输出。上例按报告生成时与快照保存时的差值检查 60 分钟时限，省略参数则不检查时间差。清单会提示覆盖不足、待复核告警、旧计划、巡检和通知异常。早期 v1 未记录暂停状态时显示「未记录」。只接受不超过 2 MiB 的 UTF-8 v1 JSON。重复字段、额外字段、未知结果、非法计数和覆盖分类矛盾会使整份输入被拒绝。
 
 退出码 0 只表示成功生成清单，2 表示输入或参数错误。工具不能验证报告来源，不能跨次按序号匹配网络，也不会宣称验收通过。
+
+## 5. 故障回归定位
+
+- M10 对应 `TestPatrolRecoveryDoesNotDispatchExpiredWork`。使用相同测试数据库重建 Store，检查运行期限已过与等待达到一小时两种情形，真实进程退出与重启需单独记录。
+- M14 对应 `TestScheduledAuditFailureRollsBackAllEvidence` 和 `TestFabricHandoffRequiresSuccessfulExportAudit`。前者在快照留存已满时拒绝最终审计，检查旧快照、告警、观测时间、通知队列和巡检状态。后者只拒绝导出审计，检查 503 及无下载内容。触发器只用于用例的临时数据库，不在部署环境创建。
