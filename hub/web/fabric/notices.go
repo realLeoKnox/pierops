@@ -113,6 +113,21 @@ func digest(n fabricstore.AlertNotice) messageSender.Notification {
 	return messageSender.Notification{Title: title, Message: message, Event: models.EventMessage{Event: "fabric.alerts", Message: message, Time: n.CreatedAt.UTC()}}
 }
 
+func deliveryState(ctx context.Context, err error) string {
+	var timeout interface{ Timeout() bool }
+	switch {
+	case err == nil:
+		return "accepted"
+	case errors.Is(err, messageSender.ErrChannelChanged):
+		return "unavailable"
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, messageSender.ErrDeliveryUnknown) || (errors.As(err, &timeout) && timeout.Timeout()):
+		return "unknown"
+	default:
+		return "failed"
+	}
+}
+
 func RunNotices(ctx context.Context) {
 	if fabricstore.BackgroundPaused() {
 		return
@@ -141,8 +156,9 @@ func RunNotices(ctx context.Context) {
 			}
 			sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err = messageSender.CallPinnedChannel(sendCtx, method, revision, digest(n))
+			state := deliveryState(sendCtx, err)
 			cancel()
-			if s.FinishNotice(n.ID, err == nil) != nil {
+			if s.FinishNotice(n.ID, state) != nil {
 				logger.Warnf("fabric", "notification outcome unavailable")
 			}
 		}

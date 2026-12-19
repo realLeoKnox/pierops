@@ -120,6 +120,8 @@ func CallPinnedChannel(ctx context.Context, id, revision string, notification No
 	return callChannel(ctx, id, revision, notification)
 }
 
+var ErrDeliveryUnknown = errors.New("notification delivery could not be confirmed")
+
 var ErrChannelChanged = errors.New("notification channel configuration changed")
 
 func callChannel(ctx context.Context, id, revision string, notification Notification) error {

@@ -49,7 +49,7 @@ func TestNoticeTransitionsAndCancellation(t *testing.T) {
 	if replay, err := s.ClaimNotice(ctx, "fixture"); err != nil || replay.ID != 0 {
 		t.Fatal("uncertain delivery replayed", err)
 	}
-	if err := s.FinishNotice(n.ID, true); err == nil {
+	if err := s.FinishNotice(n.ID, "accepted"); err == nil {
 		t.Fatal("stale success accepted")
 	}
 	save(1)

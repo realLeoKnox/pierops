@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -72,13 +71,13 @@ func (w *WebhookSender) Send(ctx context.Context, notification messageSender.Not
 
 	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
-		return fmt.Errorf("failed to send webhook request: %v", err)
+		// A transport failure may follow a successful remote write. Never log the URL.
+		return messageSender.ErrDeliveryUnknown
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("webhook request failed with status %d: %s", resp.StatusCode, string(body))
+		return fmt.Errorf("webhook request failed with status %d", resp.StatusCode)
 	}
 
 	return nil

@@ -168,10 +168,11 @@ func (s *Store) ClaimNotice(ctx context.Context, channel string) (AlertNotice, e
 	return item, err
 }
 
-func (s *Store) FinishNotice(id uint, accepted bool) error {
-	state := "failed"
-	if accepted {
-		state = "accepted"
+func (s *Store) FinishNotice(id uint, state string) error {
+	switch state {
+	case "accepted", "failed", "unknown", "unavailable":
+	default:
+		return ErrRevisionConflict
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
