@@ -27,6 +27,7 @@ import (
 	"github.com/komari-monitor/komari/utils/notifier"
 	"github.com/komari-monitor/komari/web/api"
 	enrollweb "github.com/komari-monitor/komari/web/enrollment"
+	fabricweb "github.com/komari-monitor/komari/web/fabric"
 	machineweb "github.com/komari-monitor/komari/web/machine"
 	"github.com/komari-monitor/komari/web/oauth"
 	recoveryweb "github.com/komari-monitor/komari/web/recovery"
@@ -49,6 +50,18 @@ const (
 // StartBackground starts scheduled work after all stores are ready.
 func (a *App) StartBackground() error {
 	registerScheduledWork()
+	patrolCtx, stopPatrols := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); fabricweb.RunPatrols(patrolCtx) }()
+	a.addCleanup("fabric-patrols", func(ctx context.Context) error {
+		stopPatrols()
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
 	a.addCleanup("scheduler", func(context.Context) error {
 		scheduler.StopAll()
 		return nil

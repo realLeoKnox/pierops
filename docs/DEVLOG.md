@@ -1432,3 +1432,9 @@
 - 从 feature/fabric-batch-inspection 的 2c05203 继续。在 hub/web/platform 增加 fabric-patrol.js 和巡检面板，衔接 fabric.js 批量采样、fabric-history.js 保存与告警更新。调整嵌入脚本、Makefile 和 docs/FABRIC.md。
 - 采用前台 owner 会话，默认不执行，限定轮数与间隔。只提交同批有效引用，结果不明不重试。页面隐藏或切换网络停止。未增加后台授权主体、持久计划或跨标签页互斥。执行列表仅在当前页面保留，成功快照进入既有留存周期。
 - 只读核对远端开发分支 2c05203、main bda43a0，静态检查采样授权链、停止路径、快照引用和脚本嵌入顺序。按负责人要求未运行测试、构建、浏览器或实机验收。计时、后台切换、权限失效、部分采样和保存超时仍待验证。未部署或合并 main。对应提交为本次提交。
+
+### 124 · 2026-12-20 · Hub 后台巡检计划与独立读取授权
+
+- 从 feature/fabric-batch-inspection 的 80c8f28 继续。hub/internal/fabric 新增计划和执行记录表、带版本条件的启停与领取、过期关闭、快照和告警事务联动。hub/internal/server 接入后台循环和停止清理，hub/web/fabric、router、platform 提供 owner 管理入口和最近 30 轮历史。补充 docs/FABRIC.md。
+- hub/pkg/rpc、internal/access 和 web/agent 增加受限巡检身份，仅接受绑定节点与接口的 inspect_managed，逐次核对授权。默认没有计划，不复用内部管理员身份，不保存登录信息。单进程串行执行，单轮 3 分钟，等待逾期超过一小时停止，计划最多 12 轮。关页面不撤销后台授权。
+- 静态核对远端开发分支 80c8f28 与 main bda43a0、启动入口、签名和队列授权、事务与文件范围。已添加授权范围、重复领取、停用、降权、版本变化和快照提交回归用例。按负责人要求未运行测试、构建、浏览器或实机验收，迁移、并发撤销、重启、2FA 和超时仍待验证。未部署、未合入 main。对应提交为本次提交。

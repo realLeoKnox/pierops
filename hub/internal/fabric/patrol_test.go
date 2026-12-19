@@ -1,0 +1,101 @@
+package fabric
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/internal/access"
+	v2 "github.com/komari-monitor/komari/protocol/v2"
+)
+
+func patrolFixture(t *testing.T) (*Store, PatrolPlan) {
+	t.Helper()
+	ctx := context.Background()
+	s := testStore(t)
+	if err := s.db.AutoMigrate(&models.User{}, &models.OperationAudit{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Create(&models.User{UUID: "owner-a", Username: "owner-a", AccessRole: access.Owner}).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.CreateNetwork("scheduled", "10.66.0.0/24", "pf0", 51820)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AllocateNodeIP(n.ID, "node-a", ""); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.GetNetwork(n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigurePatrol(ctx, n.ID, 0, n.Revision, "owner-a", true, 15, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigurePatrol(ctx, n.ID, 0, n.Revision, "owner-a", false, 0, 0); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatal("stale stop accepted", err)
+	}
+	p, err := s.ClaimPatrol(ctx)
+	if err != nil || p.Running == 0 {
+		t.Fatal("claim", err)
+	}
+	if other, err := s.ClaimPatrol(ctx); err != nil || other.Running != 0 {
+		t.Fatal("duplicate claim", err)
+	}
+	return s, p
+}
+
+func TestPatrolRevocationAndAtomicSnapshot(t *testing.T) {
+	for _, mode := range []string{"disable", "demote", "revision", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, p := patrolFixture(t)
+			if !s.PatrolAllowed(ctx, p, "node-a", "pf0") || s.PatrolAllowed(ctx, p, "node-b", "pf0") || s.PatrolAllowed(ctx, p, "node-a", "pf1") {
+				t.Fatal("incorrect scope")
+			}
+			switch mode {
+			case "disable":
+				if err := s.ConfigurePatrol(ctx, p.NetworkID, p.Version, p.Revision, p.Owner, false, 0, 0); err != nil {
+					t.Fatal(err)
+				}
+			case "demote":
+				if err := s.db.Model(&models.User{}).Where("uuid = ?", p.Owner).Update("access_role", access.Viewer).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "revision":
+				if _, err := s.AllocateNodeIP(p.NetworkID, "node-b", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode != "success" && s.PatrolAllowed(ctx, p, "node-a", "pf0") {
+				t.Fatal("revoked grant still usable")
+			}
+			obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
+			err := s.SavePatrol(ctx, p, map[string]SnapshotObservation{"node-a": obs})
+			if (mode == "success") != (err == nil) {
+				t.Fatal("unexpected save result", err)
+			}
+			rows, err := s.ListSnapshots(p.NetworkID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alerts, err := s.Alerts(p.NetworkID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "success" {
+				if len(rows) != 0 || len(alerts) != 0 {
+					t.Fatal("revoked run left snapshot or alerts")
+				}
+				return
+			}
+			next, runs, err := s.PatrolStatus(p.NetworkID)
+			if err != nil || len(rows) != 1 || len(alerts) != 1 || len(runs) != 1 || runs[0].Snapshot != rows[0].ID || next.Remaining != 1 || next.Running != 0 || next.Next <= time.Now().Unix() {
+				t.Fatal("inconsistent successful run", err)
+			}
+		})
+	}
+}

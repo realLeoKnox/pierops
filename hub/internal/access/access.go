@@ -105,6 +105,13 @@ func Grantable(role, action string) bool {
 }
 
 func (s *Service) Check(meta *rpc.ContextMeta, action, node string) error {
+	if meta != nil && meta.Principal != nil && meta.Principal.Type == rpc.PrincipalPatrol {
+		p := meta.Principal
+		if action == NetworkRead && node != "" && p.PatrolActor != "" && p.PatrolInterface != "" && p.PatrolPermit != nil && p.PatrolPermit(node) {
+			return nil
+		}
+		return ErrDenied
+	}
 	subject, err := s.Resolve(meta)
 	if err != nil {
 		return err
@@ -133,6 +140,8 @@ func Actor(meta *rpc.ContextMeta) string {
 		return "anonymous"
 	}
 	switch meta.Principal.Type {
+	case rpc.PrincipalPatrol:
+		return meta.Principal.PatrolActor
 	case rpc.PrincipalUser:
 		return meta.Principal.UserUUID
 	case rpc.PrincipalAPIKey:

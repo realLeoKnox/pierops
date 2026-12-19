@@ -18,12 +18,17 @@ const (
 	PrincipalAPIKey
 	// Only trusted in-process callers construct this identity.
 	PrincipalInternal
+	// In-process only. No admin role or session privileges.
+	PrincipalPatrol
 )
 
 // Principal 调用主体,携带身份信息和能力。
 type Principal struct {
 	// Type 主体类型
-	Type PrincipalType
+	Type            PrincipalType
+	PatrolActor     string            `json:"-"`
+	PatrolInterface string            `json:"-"`
+	PatrolPermit    func(string) bool `json:"-"`
 	// UserUUID 用户 UUID(PrincipalUser 时存在)
 	UserUUID string
 	// ClientUUID agent 客户端 UUID(PrincipalAgent 时存在)

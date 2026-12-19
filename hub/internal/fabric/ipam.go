@@ -117,7 +117,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("nil database")
 	}
-	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricReleasedAddress{}, &FabricACLRule{}, &FabricPlanRun{}, &FabricPlanNodeRun{}, &FabricSnapshot{}, &FabricAlertCursor{}, &FabricAlert{}); err != nil {
+	if err := db.AutoMigrate(&FabricNetwork{}, &FabricAllocation{}, &FabricReleasedAddress{}, &FabricACLRule{}, &FabricPlanRun{}, &FabricPlanNodeRun{}, &FabricSnapshot{}, &FabricAlertCursor{}, &FabricAlert{}, &PatrolPlan{}, &PatrolRun{}); err != nil {
 		return nil, err
 	}
 	return &Store{db: db}, nil

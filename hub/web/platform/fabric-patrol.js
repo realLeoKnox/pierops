@@ -136,3 +136,106 @@ patrolPanel = (() => {
   window.addEventListener('pagehide', halt);
   return {open, reset, halt, interrupt:() => finish('核对已中断或切换为手动操作，巡检已停止。')};
 })();
+
+schedulePanel = (() => {
+  const box = byId('scheduleBox');
+  const status = byId('scheduleStatus');
+  const setup = byId('scheduleSetup');
+  const otp = byId('scheduleOTP');
+  const refresh = byId('scheduleRefresh');
+  const stop = byId('scheduleStop');
+  const runs = byId('scheduleRuns');
+  const outcomes = {running:'执行中', completed:'采样完整', partial:'部分采样', cancelled:'已停用',
+    interrupted:'执行中断', expired:'计划逾期', stale:'网络版本变化', unavailable:'未取得有效采样',
+    denied:'授权失效', not_saved:'未能保存'};
+  let generation = 0;
+  let target = null;
+  let plan = null;
+  let members = 0;
+
+  function clear() {
+    plan = null;
+    setup.hidden = stop.hidden = true;
+    runs.replaceChildren();
+    otp.value = '';
+  }
+
+  function reset() {
+    generation++;
+    target = null;
+    clear();
+    box.open = false;
+    box.hidden = true;
+    refresh.disabled = false;
+    status.textContent = byId('scheduleTarget').textContent = '';
+  }
+
+  function open(net,count) {
+    reset();
+    if (!isOwnerAccount || selectedNetID !== net.id) return;
+    target = net;
+    members = count;
+    byId('scheduleTarget').textContent = net.name + ' · rev ' + net.revision + ' · ' + count + ' 个成员';
+    box.hidden = false;
+  }
+
+  async function request(enabled) {
+    if (!target || !isOwnerAccount || selectedNetID !== target.id || refresh.disabled) return;
+    const updating = typeof enabled === 'boolean';
+    if (updating && (!plan || enabled === (plan.remaining > 0))) return;
+    const rounds = Number(byId('scheduleRounds').value);
+    if (enabled && (!Number.isInteger(rounds) || rounds < 1 || rounds > 12)) {
+      status.textContent = '请输入 1 到 12 的整数轮数。';
+      return;
+    }
+    const net = target;
+    const path = '/api/admin/fabric/networks/' + net.id + '/patrol';
+    const serial = ++generation;
+    const stale = () => generation !== serial || !isOwnerAccount || selectedNetID !== net.id;
+    const version = plan?.version;
+    const code = enabled ? otp.value.trim() : '';
+    clear();
+    refresh.disabled = true;
+    status.textContent = '正在读取计划…';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),30000);
+    try {
+      if (updating) {
+        await apiSend(path,'POST',{version, enabled, base_revision:net.revision,
+          minutes:Number(byId('scheduleMinutes').value), rounds:enabled ? rounds : 0},code,controller.signal);
+        if (stale()) return;
+      }
+      const result = await apiGet(path,controller.signal);
+      if (stale()) return;
+      const p = result?.plan;
+      if (p?.network_id !== net.id || !Array.isArray(result.runs) ||
+          result.runs.some(r => r.network_id !== net.id)) throw Error();
+      plan = p;
+      const active = p.remaining > 0;
+      stop.hidden = !active;
+      setup.hidden = active || !members || members > 256;
+      status.textContent = active ? '计划 rev ' + p.revision + ' · 每 ' + p.minutes + ' 分钟 · 剩余 ' +
+        p.remaining + ' 轮（含执行中） · ' + (p.running ? '执行中 #' + p.running :
+          '最早执行 ' + fmtTime(new Date(p.next * 1000).toISOString())) :
+        (setup.hidden ? '未启用，成员数需在 1 到 256 之间。' : '未启用。首次将在下一次可用的调度周期运行。');
+      for (const r of result.runs) {
+        runs.appendChild(el('li','#' + r.id + ' · rev ' + r.revision + ' · ' + fmtTime(r.started) +
+          (r.finished ? ' → ' + fmtTime(r.finished) : '') + ' · ' + (outcomes[r.outcome] || '未知') +
+          (r.snapshot ? ' · 快照 #' + r.snapshot + ' · 采样 ' + r.samples + '/' + r.members : '')));
+      }
+    } catch (err) {
+      if (stale()) return;
+      clear();
+      status.textContent = ({401:'请核对登录与动态码后刷新。',403:'仅允许 owner 登录会话管理后台巡检。',
+        409:'计划、网络版本或范围有变化，请刷新核对。'})[err.status] || '结果未确认，请刷新计划核实。';
+    } finally {
+      clearTimeout(timeout);
+      if (!stale()) refresh.disabled = false;
+    }
+  }
+  box.addEventListener('toggle', () => { if (box.open) request(); else otp.value = ''; });
+  refresh.addEventListener('click', () => request());
+  byId('scheduleStart').addEventListener('click', () => request(true));
+  stop.addEventListener('click', () => request(false));
+  return {open,reset};
+})();

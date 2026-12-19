@@ -86,6 +86,13 @@ func ClearControlPolicy(node string) {
 	}
 }
 func PrepareOperation(ctx context.Context, node, method string, params any) (*PreparedOperation, error) {
+	meta := rpc.MetaFromContext(ctx)
+	if meta != nil && meta.Principal != nil && meta.Principal.Type == rpc.PrincipalPatrol {
+		op, ok := params.(v2.FabricOperation)
+		if !ok || method != v2.MethodAgentFabric || op.Op != "inspect_managed" || op.UUID != node || len(op.Args) != 1 || op.Args["interface"] != meta.Principal.PatrolInterface {
+			return nil, access.ErrDenied
+		}
+	}
 	var action string
 	switch method {
 	case v2.MethodAgentExec:
@@ -111,7 +118,6 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 		}
 		action = v2.FabricAction(p.Op)
 	}
-	meta := rpc.MetaFromContext(ctx)
 	if action == "" || access.Default().Authorize(meta, action, node) != nil {
 		return nil, access.ErrDenied
 	}

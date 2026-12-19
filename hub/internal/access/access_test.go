@@ -229,3 +229,24 @@ func TestNetworkReadGrantAndCrossNodeDenial(t *testing.T) {
 		t.Fatalf("expected owner network.read allowed, got %v", err)
 	}
 }
+
+func TestPatrolHasOnlyLiveScopedNetworkRead(t *testing.T) {
+	s := testService(t)
+	live := true
+	meta := &rpc.ContextMeta{Principal: &rpc.Principal{Type: rpc.PrincipalPatrol, PatrolActor: "patrol:1:1", PatrolInterface: "pf0", PatrolPermit: func(node string) bool { return live && node == "node-a" }}}
+	if _, err := s.Resolve(meta); err == nil {
+		t.Fatal("patrol resolved as user")
+	}
+	if s.Check(meta, NetworkRead, "node-a") != nil || s.Check(meta, NetworkRead, "node-b") == nil {
+		t.Fatal("wrong patrol node boundary")
+	}
+	for _, action := range []string{Manage, Self, NodeList, CommandExec, Terminal, FileRead, DockerRead, NetworkInterfaceWrite, NetworkPeerWrite, NetworkACLWrite, NetworkKeyRotate} {
+		if s.Check(meta, action, "node-a") == nil {
+			t.Fatal("patrol unexpectedly granted", action)
+		}
+	}
+	live = false
+	if s.Check(meta, NetworkRead, "node-a") == nil {
+		t.Fatal("revoked patrol authorized")
+	}
+}

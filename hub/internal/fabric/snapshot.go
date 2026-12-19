@@ -60,6 +60,10 @@ type SnapshotDetail struct {
 // Snapshot only data from the current transaction and Hub-verified observations.
 // There is no client-supplied configuration, import or restore operation.
 func (s *Store) SaveSnapshot(ctx context.Context, network uint, revision int64, actor string, samples map[string]SnapshotObservation) (FabricSnapshot, error) {
+	return s.saveSnapshot(ctx, network, revision, actor, samples, nil)
+}
+
+func (s *Store) saveSnapshot(ctx context.Context, network uint, revision int64, actor string, samples map[string]SnapshotObservation, finish func(*gorm.DB, FabricSnapshot) error) (FabricSnapshot, error) {
 	var row FabricSnapshot
 	if actor == "" || network == 0 || revision <= 0 {
 		return row, ErrSnapshotEvidence
@@ -126,7 +130,14 @@ func (s *Store) SaveSnapshot(ctx context.Context, network uint, revision int64, 
 				return err
 			}
 		}
-		return tx.Create(&models.OperationAudit{Actor: actor, Action: "network.snapshot.create", Outcome: "success", Reason: "manual", Time: now, Details: fmt.Sprintf("network=%d snapshot=%d revision=%d members=%d samples=%d", network, row.ID, revision, row.Members, row.Samples)}).Error
+		reason := "manual"
+		if finish != nil {
+			if err := finish(tx, row); err != nil {
+				return err
+			}
+			reason = "scheduled"
+		}
+		return tx.Create(&models.OperationAudit{Actor: actor, Action: "network.snapshot.create", Outcome: "success", Reason: reason, Time: now, Details: fmt.Sprintf("network=%d snapshot=%d revision=%d members=%d samples=%d", network, row.ID, revision, row.Members, row.Samples)}).Error
 	})
 	row.Payload = nil
 	return row, err

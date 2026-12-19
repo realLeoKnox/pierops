@@ -96,6 +96,11 @@
     #diagnosticList .evidence { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 0; }
     #diagnosticList .evidence span { flex:1 1 240px; overflow-wrap:anywhere; }
     #diagnosticList .evidence button { max-width:100%; overflow-wrap:anywhere; }
+    #scheduleBox { margin-bottom:12px; }
+    #scheduleBox summary { cursor:pointer; font-weight:600; }
+    #scheduleBox .row { margin-top:12px; flex-wrap:wrap; }
+    #scheduleRuns { max-height:240px; overflow:auto; padding-left:22px; }
+    #scheduleRuns li { margin:6px 0; overflow-wrap:anywhere; }
     #patrolBox { margin-bottom:12px; }
     #patrolBox summary { cursor:pointer; font-weight:600; }
     #patrolBox .row { margin-top:12px; flex-wrap:wrap; }
@@ -205,6 +210,26 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <details id="scheduleBox" class="iface-card" hidden>
+        <summary>Hub 后台巡检</summary>
+        <p id="scheduleTarget"></p>
+        <p class="muted">默认关闭。启用后 Hub 会在后台核对全网 Peer，退出登录或关闭页面后仍会执行。每次保存会更新告警，并占用本网络的 30 份快照额度。请避免同时开启页面巡检。</p>
+        <div class="row">
+          <button type="button" id="scheduleRefresh">刷新计划和记录</button>
+          <button type="button" id="scheduleStop" hidden>停用后台计划</button>
+        </div>
+        <p id="scheduleStatus" role="status"></p>
+        <div id="scheduleSetup" hidden>
+          <div class="row">
+            <label>间隔 <select id="scheduleMinutes"><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
+            <label>总轮数 <input type="number" min="1" max="12" value="1" id="scheduleRounds"></label>
+            <label>动态码（已启用 2FA 时） <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" id="scheduleOTP"></label>
+            <button type="button" id="scheduleStart">授权并启用后台巡检</button>
+          </div>
+        </div>
+        <ol id="scheduleRuns" aria-label="最近 30 轮后台巡检"></ol>
+      </details>
 
       <details id="patrolBox" class="iface-card" hidden>
         <summary>定时巡检 · 仅当前页面</summary>

@@ -34,20 +34,15 @@ var recent struct {
 }
 
 func rememberSample(actor string, r fabricstore.InspectionResult) string {
+	obs := snapshotObservation(r)
 	recent.Lock()
 	defer recent.Unlock()
-	issues := make(map[string]int)
-	for _, peer := range r.Peers {
-		if peer.State != "match" {
-			issues[peer.State]++
-		}
-	}
 	slot := recent.next
 	id := rand.Text()
 	if old := recent.slots[slot].timer; old != nil {
 		old.Stop()
 	}
-	recent.slots[slot] = sampleRef{expires: time.Now().Add(5 * time.Minute), id: id, actor: actor, node: r.NodeUUID, network: r.NetworkID, revision: r.DesiredRevision, obs: fabricstore.SnapshotObservation{ManagedInspection: r.Observed, PeerIssues: issues}}
+	recent.slots[slot] = sampleRef{expires: time.Now().Add(5 * time.Minute), id: id, actor: actor, node: r.NodeUUID, network: r.NetworkID, revision: r.DesiredRevision, obs: obs}
 	recent.next = (slot + 1) % maxSampleRefs
 	recent.slots[slot].timer = time.AfterFunc(5*time.Minute, func() {
 		recent.Lock()
@@ -57,6 +52,16 @@ func rememberSample(actor string, r fabricstore.InspectionResult) string {
 		}
 	})
 	return id
+}
+
+func snapshotObservation(r fabricstore.InspectionResult) fabricstore.SnapshotObservation {
+	issues := make(map[string]int)
+	for _, peer := range r.Peers {
+		if peer.State != "match" {
+			issues[peer.State]++
+		}
+	}
+	return fabricstore.SnapshotObservation{ManagedInspection: r.Observed, PeerIssues: issues}
 }
 
 func resolveSamples(actor string, network uint, revision int64, ids []string) (map[string]fabricstore.SnapshotObservation, error) {

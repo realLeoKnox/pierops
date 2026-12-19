@@ -9,7 +9,7 @@ let fabricNetworks = [];
 let selectedNetID = 0;
 let lastPreviewPlan = null;
 let isOwnerAccount = false;
-let historyPanel, patrolPanel;
+let historyPanel, patrolPanel, schedulePanel;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -1148,6 +1148,7 @@ const topology = (() => {
 })();
 
 function resetNetworkView() {
+  schedulePanel?.reset();
   patrolPanel?.reset();
   historyPanel?.reset();
   topology.reset();
@@ -1414,6 +1415,7 @@ async function loadSelectedNetworkDetails() {
     }
 
     historyPanel?.open(net);
+    schedulePanel?.open(net, allocs?.length || 0);
     if (allocs?.length) {
       topology.open(net, allocs, acls || []);
       patrolPanel?.open(net, allocs, epoch);
