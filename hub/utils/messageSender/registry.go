@@ -109,6 +109,20 @@ func UnregisterNotificationChannel(id string) error {
 // CallNotificationChannel invokes one registered channel with the latest
 // saved, defaulted, and resolved configuration.
 func CallNotificationChannel(ctx context.Context, id string, notification Notification) error {
+	return callChannel(ctx, id, "", notification)
+}
+
+// CallPinnedChannel validates and uses the same configuration read.
+func CallPinnedChannel(ctx context.Context, id, revision string, notification Notification) error {
+	if revision == "" {
+		return ErrChannelChanged
+	}
+	return callChannel(ctx, id, revision, notification)
+}
+
+var ErrChannelChanged = errors.New("notification channel configuration changed")
+
+func callChannel(ctx context.Context, id, revision string, notification Notification) error {
 	id = strings.TrimSpace(id)
 	notificationChannels.RLock()
 	found := notificationChannels.entries[id]
@@ -120,7 +134,7 @@ func CallNotificationChannel(ctx context.Context, id string, notification Notifi
 	notificationChannel := found.channel
 	defer notificationChannels.RUnlock()
 
-	values, err := resolveNotificationChannelConfiguration(id, configuration)
+	values, err := resolveChannelRevision(id, configuration, revision)
 	if err != nil {
 		return err
 	}
@@ -175,8 +189,15 @@ func notificationChannelConfiguration(id string) (models.Configuration, bool) {
 }
 
 func resolveNotificationChannelConfiguration(id string, configuration models.Configuration) (map[string]any, error) {
+	return resolveChannelRevision(id, configuration, "")
+}
+
+func resolveChannelRevision(id string, configuration models.Configuration, revision string) (map[string]any, error) {
 	values := map[string]any{}
 	cfg, err := database.GetMessageSenderConfigByName(id)
+	if revision != "" && (err != nil || cfg.Revision != revision) {
+		return nil, ErrChannelChanged
+	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("read notification channel %q configuration: %w", id, err)
 	}

@@ -166,7 +166,7 @@ const noticePanel = (() => {
     try {
       if (update) {
         await apiSend(path,'POST',{version:data.policy.version, enabled:!data.policy.enabled,
-          channel:data.channel},pin,controller.signal);
+          channel:data.channel,channel_revision:data.channel_revision},pin,controller.signal);
         if (stale()) return;
       }
       const result = await apiGet(path,controller.signal);
@@ -177,9 +177,10 @@ const noticePanel = (() => {
       const enabled = result.policy.enabled;
       status.textContent = '网络 #' + network + (enabled ? ' · 已启用' : ' · 未启用') +
         (result.channel ? ' · Hub 已注册渠道 ' + result.channel : ' · 全局通知未开启或渠道未注册。') +
-        (result.changed ? ' · 原渠道不可用。切换渠道需停用后重新授权。' : '');
+        (result.channel && !result.channel_revision ? ' · 请先重新保存 Hub 渠道配置。' : '') +
+        (result.changed ? ' · 渠道或配置版本已变化，请停用后重新授权。' : '');
       if (result.paused) status.textContent += ' · Hub 已暂停后台投递，保存快照不会新增排队通知。';
-      button.hidden = !enabled && (result.paused || !result.channel);
+      button.hidden = !enabled && (result.paused || !result.channel || !result.channel_revision);
       button.textContent = enabled ? '停用并取消排队通知' : '授权发送告警与恢复通知';
       code.hidden = enabled || button.hidden;
       for (const r of result.records) {

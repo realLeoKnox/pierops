@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/komari-monitor/komari/database"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/access"
 	"github.com/komari-monitor/komari/internal/config"
@@ -20,16 +21,28 @@ import (
 
 // The global sender silently returns nil when disabled. Resolve eligibility
 // explicitly so that only a channel call can produce an accepted result.
-func noticeChannel() string {
+func noticeChannel() (string, string) {
 	enabled, err := config.GetAs[bool](config.NotificationEnabledKey, false)
 	if err != nil || !enabled {
-		return ""
+		return "", ""
 	}
 	method, err := config.GetAs[string](config.NotificationMethodKey, "none")
 	if err != nil || method == "" || method == "none" || !messageSender.NotificationChannelRegistered(method) {
+		return "", ""
+	}
+	cfg, err := database.GetMessageSenderConfigByName(method)
+	if err != nil {
+		return method, ""
+	}
+	return method, cfg.Revision
+}
+
+// The separator cannot appear in the random revision suffix.
+func noticeBinding(method, revision string) string {
+	if method == "" || revision == "" {
 		return ""
 	}
-	return method
+	return method + ":" + revision
 }
 
 func HandleNotices(c *gin.Context) {
@@ -42,8 +55,8 @@ func HandleNotices(c *gin.Context) {
 		api.RespondError(c, 500, "notice history unavailable")
 		return
 	}
-	method := noticeChannel()
-	api.RespondSuccess(c, gin.H{"paused": fabricstore.BackgroundPaused(), "policy": policy, "records": rows, "channel": method, "changed": policy.Enabled && policy.Channel != method})
+	method, revision := noticeChannel()
+	api.RespondSuccess(c, gin.H{"paused": fabricstore.BackgroundPaused(), "policy": policy, "records": rows, "channel": method, "channel_revision": revision, "changed": policy.Enabled && policy.Channel != noticeBinding(method, revision)})
 }
 
 func HandleConfigureNotices(c *gin.Context) {
@@ -54,9 +67,10 @@ func HandleConfigureNotices(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Version uint   `json:"version"`
-		Enabled *bool  `json:"enabled"`
-		Channel string `json:"channel"`
+		Version         uint   `json:"version"`
+		Enabled         *bool  `json:"enabled"`
+		Channel         string `json:"channel"`
+		ChannelRevision string `json:"channel_revision"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
 	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
@@ -68,7 +82,8 @@ func HandleConfigureNotices(c *gin.Context) {
 			api.RespondError(c, 401, "sensitive verification required")
 			return
 		}
-		if req.Channel == "" || req.Channel != noticeChannel() {
+		method, revision := noticeChannel()
+		if method == "" || revision == "" || req.Channel != method || req.ChannelRevision != revision {
 			api.RespondError(c, 409, "channel unavailable or changed")
 			return
 		}
@@ -77,7 +92,7 @@ func HandleConfigureNotices(c *gin.Context) {
 	if s == nil {
 		return
 	}
-	err := s.ConfigureNotices(c.Request.Context(), id, req.Version, access.Actor(meta), req.Channel, *req.Enabled)
+	err := s.ConfigureNotices(c.Request.Context(), id, req.Version, access.Actor(meta), noticeBinding(req.Channel, req.ChannelRevision), *req.Enabled)
 	switch {
 	case errors.Is(err, fabricstore.ErrBackgroundPaused):
 		api.RespondError(c, 423, "Fabric background work paused")
@@ -113,8 +128,8 @@ func RunNotices(ctx context.Context) {
 			if err != nil {
 				continue
 			}
-			method := noticeChannel()
-			n, err := s.ClaimNotice(ctx, method)
+			method, revision := noticeChannel()
+			n, err := s.ClaimNotice(ctx, noticeBinding(method, revision))
 			if err != nil {
 				if ctx.Err() == nil {
 					logger.Warnf("fabric", "notification claim failed")
@@ -125,7 +140,7 @@ func RunNotices(ctx context.Context) {
 				continue
 			}
 			sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			err = messageSender.CallNotificationChannel(sendCtx, method, digest(n))
+			err = messageSender.CallPinnedChannel(sendCtx, method, revision, digest(n))
 			cancel()
 			if s.FinishNotice(n.ID, err == nil) != nil {
 				logger.Warnf("fabric", "notification outcome unavailable")

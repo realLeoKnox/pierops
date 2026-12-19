@@ -1,6 +1,8 @@
 package database
 
 import (
+	"crypto/rand"
+
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 )
@@ -16,5 +18,7 @@ func GetMessageSenderConfigByName(name string) (*models.MessageSenderProvider, e
 
 func SaveMessageSenderConfig(config *models.MessageSenderProvider) error {
 	db := dbcore.GetDBInstance()
+	// Invalidate authorizations even when the channel ID stays the same.
+	config.Revision = rand.Text()
 	return db.Save(config).Error
 }

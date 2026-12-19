@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/komari-monitor/komari/database"
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 )
@@ -241,3 +242,38 @@ func clearNotificationChannels() {
 
 var _ NotificationChannel = (*testChannel)(nil)
 var _ NotificationChannel = (*blockingChannel)(nil)
+
+func TestPinnedDeliveryRequiresSameSavedRevision(t *testing.T) {
+	clearNotificationChannels()
+	t.Cleanup(clearNotificationChannels)
+	db := dbcore.GetDBInstance()
+	if err := db.AutoMigrate(&models.MessageSenderProvider{}); err != nil {
+		t.Fatal(err)
+	}
+	sender := &testChannel{}
+	if err := RegisterNotificationChannel("pinned", models.Configuration{Type: "managed"}, sender); err != nil {
+		t.Fatal(err)
+	}
+	cfg := models.MessageSenderProvider{Name: "pinned", Addition: "{}"}
+	if err := database.SaveMessageSenderConfig(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	original := cfg.Revision
+	if err := CallPinnedChannel(context.Background(), cfg.Name, original, Notification{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SaveMessageSenderConfig(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if original == cfg.Revision {
+		t.Fatal("revision did not change")
+	}
+	for _, old := range []string{"", original} {
+		if err := CallPinnedChannel(context.Background(), cfg.Name, old, Notification{}); !errors.Is(err, ErrChannelChanged) {
+			t.Fatal("old authorization accepted", err)
+		}
+	}
+	if sender.sends != 1 {
+		t.Fatal("unexpected delivery count", sender.sends)
+	}
+}

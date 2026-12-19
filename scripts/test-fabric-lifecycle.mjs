@@ -233,7 +233,7 @@ test('restored Hub pause blocks new grants and preserves stop controls',async ()
 
 test('notification authorization transmits the observed version and clears the code',async () => {
   const {get,writes} = await page({
-    read:path => path.endsWith('/notices') ? ok({policy:{network_id:1,enabled:false,version:4},channel:'fixture',records:[]}) : undefined,
+    read:path => path.endsWith('/notices') ? ok({policy:{network_id:1,enabled:false,version:4},channel:'fixture',channel_revision:'rev-a',records:[]}) : undefined,
     write:() => ok({enabled:true})
   });
   await expand(get,'noticeBox');
@@ -242,7 +242,7 @@ test('notification authorization transmits the observed version and clears the c
   assert.equal(get('noticeOTP').value,'');
   assert.equal(writes.length,1);
   assert.equal(writes[0].headers['X-2FA-Code'],'654321');
-  assert.deepEqual(JSON.parse(writes[0].body),{enabled:true,version:4,channel:'fixture'});
+  assert.deepEqual(JSON.parse(writes[0].body),{enabled:true,version:4,channel:'fixture',channel_revision:'rev-a'});
 });
 
 test('late alert replies are discarded after a network switch',async () => {
