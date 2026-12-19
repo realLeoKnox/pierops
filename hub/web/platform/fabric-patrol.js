@@ -213,11 +213,13 @@ schedulePanel = (() => {
       plan = p;
       const active = p.remaining > 0;
       stop.hidden = !active;
-      setup.hidden = active || !members || members > 256;
+      setup.hidden = result.paused || active || !members || members > 256;
       status.textContent = active ? '计划 rev ' + p.revision + ' · 每 ' + p.minutes + ' 分钟 · 剩余 ' +
         p.remaining + ' 轮（含执行中） · ' + (p.running ? '执行中 #' + p.running :
           '最早执行 ' + fmtTime(new Date(p.next * 1000).toISOString())) :
         (setup.hidden ? '未启用，成员数需在 1 到 256 之间。' : '未启用。首次将在下一次可用的调度周期运行。');
+      if (result.paused) status.textContent = 'Hub 已暂停后台执行。' +
+        (active ? '保留计划，剩余 ' + p.remaining + ' 轮，可停用。' : '未启用计划。');
       for (const r of result.runs) {
         runs.appendChild(el('li','#' + r.id + ' · rev ' + r.revision + ' · ' + fmtTime(r.started) +
           (r.finished ? ' → ' + fmtTime(r.finished) : '') + ' · ' + (outcomes[r.outcome] || '未知') +

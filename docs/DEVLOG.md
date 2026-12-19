@@ -1459,3 +1459,8 @@
 
 - 在 a800b81 上补充 web/router、web/fabric、internal/fabric 回归用例，覆盖管理边界、跨来源请求、启用二次验证、引用范围、确认冲突、过期观测及留存。更新 docs/ROADMAP.md，新增 docs/acceptance/FABRIC-MONITORING.md 的 14 组验证和清理步骤。
 - 静态比对现有角色请求夹具、路由及事务条件。未运行任何测试或实机操作，指南所有项目均未执行。保留此前五节点结论，未合入 main。对应提交为本次提交。
+
+### 129 · 2026-12-20 · 数据恢复时暂停 Fabric 后台执行
+
+- 基于 3da3814 修改 internal/fabric、web/fabric、platform 和 compose.yaml。提供进程级 PIEROPS_FABRIC_PAUSED 开关，暂停时跳过后台任务、阻止新授权与通知排队，保留读取和撤销。页面与交接摘要显示暂停状态。Compose 同步提供可选的内置渠道构建参数。
+- 更新 docs/FABRIC.md 和验收指南 M15，新增暂停、取消及恢复用例。仅静态核对配置传递、分支和文件范围。按要求未测试、构建、重启或接触现网。多实例需逐台配置；手动和页面操作不受此开关控制。对应提交为本次提交。

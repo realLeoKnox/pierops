@@ -178,7 +178,8 @@ const noticePanel = (() => {
       status.textContent = '网络 #' + network + (enabled ? ' · 已启用' : ' · 未启用') +
         (result.channel ? ' · Hub 已注册渠道 ' + result.channel : ' · 全局通知未开启或渠道未注册。') +
         (result.changed ? ' · 原渠道不可用。切换渠道需停用后重新授权。' : '');
-      button.hidden = !enabled && !result.channel;
+      if (result.paused) status.textContent += ' · Hub 已暂停后台投递，保存快照不会新增排队通知。';
+      button.hidden = !enabled && (result.paused || !result.channel);
       button.textContent = enabled ? '停用并取消排队通知' : '授权发送告警与恢复通知';
       code.hidden = enabled || button.hidden;
       for (const r of result.records) {

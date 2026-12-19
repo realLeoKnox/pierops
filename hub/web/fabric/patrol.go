@@ -24,7 +24,7 @@ func HandlePatrol(c *gin.Context) {
 		api.RespondError(c, 500, "schedule unavailable")
 		return
 	}
-	api.RespondSuccess(c, gin.H{"plan": p, "runs": runs})
+	api.RespondSuccess(c, gin.H{"paused": store.BackgroundPaused(), "plan": p, "runs": runs})
 }
 
 func HandleConfigurePatrol(c *gin.Context) {
@@ -59,6 +59,8 @@ func HandleConfigurePatrol(c *gin.Context) {
 	}
 	err := s.ConfigurePatrol(c.Request.Context(), id, req.Version, req.Revision, access.Actor(meta), *req.Enabled, req.Minutes, req.Rounds)
 	switch {
+	case errors.Is(err, store.ErrBackgroundPaused):
+		api.RespondError(c, 423, "Fabric background work paused")
 	case errors.Is(err, store.ErrRevisionConflict):
 		api.RespondError(c, 409, "schedule or network changed, or unsupported limits")
 	case errors.Is(err, access.ErrDenied):
@@ -72,6 +74,9 @@ func HandleConfigurePatrol(c *gin.Context) {
 
 // One worker per Hub. No login material is copied into a plan or replayed.
 func RunPatrols(ctx context.Context) {
+	if store.BackgroundPaused() {
+		return
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {

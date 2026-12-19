@@ -53,6 +53,9 @@ func patrolOwner(tx *gorm.DB, owner string) bool {
 }
 
 func (s *Store) ConfigurePatrol(ctx context.Context, id, version uint, revision int64, actor string, enable bool, minutes, rounds int) error {
+	if enable && BackgroundPaused() {
+		return ErrBackgroundPaused
+	}
 	if enable && ((minutes != 15 && minutes != 30 && minutes != 60) || rounds < 1 || rounds > 12) {
 		return ErrRevisionConflict
 	}
@@ -113,6 +116,9 @@ func (s *Store) ConfigurePatrol(ctx context.Context, id, version uint, revision 
 
 // Claim a single due network. Expired work is closed, never replayed.
 func (s *Store) ClaimPatrol(ctx context.Context) (PatrolPlan, error) {
+	if BackgroundPaused() {
+		return PatrolPlan{}, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var p PatrolPlan
@@ -153,7 +159,7 @@ func (s *Store) ClaimPatrol(ctx context.Context) (PatrolPlan, error) {
 }
 
 func patrolValid(tx *gorm.DB, p PatrolPlan) bool {
-	if p.Running == 0 || time.Now().Unix() >= p.Until || !patrolOwner(tx, p.Owner) {
+	if BackgroundPaused() || p.Running == 0 || time.Now().Unix() >= p.Until || !patrolOwner(tx, p.Owner) {
 		return false
 	}
 	var count int64

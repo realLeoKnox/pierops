@@ -4,9 +4,10 @@ import "time"
 
 // Independently versioned, allowlisted export. Never embed a storage row here.
 type Handoff struct {
-	Schema   string           `json:"schema"`
-	AsOf     time.Time        `json:"as_of"`
-	Networks []NetworkSummary `json:"networks"`
+	BackgroundPaused bool             `json:"background_paused"`
+	Schema           string           `json:"schema"`
+	AsOf             time.Time        `json:"as_of"`
+	Networks         []NetworkSummary `json:"networks"`
 }
 
 type NetworkSummary struct {
@@ -33,7 +34,7 @@ type EvidenceSummary struct {
 }
 
 func SummarizeOverview(now time.Time, rows []Overview) Handoff {
-	out := Handoff{Schema: "pierops.fabric.handoff.v1", AsOf: now.UTC(), Networks: make([]NetworkSummary, 0, len(rows))}
+	out := Handoff{BackgroundPaused: BackgroundPaused(), Schema: "pierops.fabric.handoff.v1", AsOf: now.UTC(), Networks: make([]NetworkSummary, 0, len(rows))}
 	for i, n := range rows {
 		summary := NetworkSummary{Index: i + 1, Revision: n.Revision, Members: n.Members, Active: n.Active, Unread: n.Unread,
 			Coverage: "unknown", Remaining: n.Remaining, StalePlan: n.Remaining > 0 && n.PlanRevision != n.Revision, LastOutcome: "none",

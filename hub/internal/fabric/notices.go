@@ -32,7 +32,7 @@ type AlertNotice struct {
 }
 
 func queueNotice(tx *gorm.DB, snap FabricSnapshot, opened, cleared int) error {
-	if opened+cleared == 0 {
+	if BackgroundPaused() || opened+cleared == 0 {
 		return nil
 	}
 	var policy NoticePolicy
@@ -79,6 +79,9 @@ func (s *Store) Notices(network uint) (NoticePolicy, []AlertNotice, error) {
 }
 
 func (s *Store) ConfigureNotices(ctx context.Context, network, version uint, actor, channel string, enabled bool) error {
+	if enabled && BackgroundPaused() {
+		return ErrBackgroundPaused
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -124,6 +127,9 @@ func (s *Store) ConfigureNotices(ctx context.Context, network, version uint, act
 
 // Do not replay uncertain deliveries. A timeout or crash can occur after acceptance.
 func (s *Store) ClaimNotice(ctx context.Context, channel string) (AlertNotice, error) {
+	if BackgroundPaused() {
+		return AlertNotice{}, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var item AlertNotice

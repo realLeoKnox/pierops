@@ -61,6 +61,7 @@ overviewPanel = (() => {
     shown.sort((a,b) => b.unread-a.unread || b.delivery_issues-a.delivery_issues || a.network_id-b.network_id);
     status.textContent = fmtTime(response.as_of) + ' · 显示 ' + shown.length + '/' + all.length +
       ' 个网络 · 全部待确认 ' + all.reduce((sum,n) => sum+n.unread,0) + ' 条 · 采样不足 ' + all.filter(coverage).length + ' 个网络';
+    if (response.paused) status.textContent += ' · Hub 后台巡检和通知已暂停，下表展示保留的配置和历史。';
     rows.replaceChildren();
     scroll.hidden = !shown.length;
     for (const n of shown) {

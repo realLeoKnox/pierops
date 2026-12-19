@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.hub
+      args:
+        PIEROPS_NOTIFICATIONS: "${PIEROPS_NOTIFICATIONS:-false}"
     image: pierops-hub:dev
     restart: unless-stopped
     ports:
@@ -11,6 +13,7 @@ services:
       - pierops-data:/app/data
     environment:
       GIN_MODE: release
+      PIEROPS_FABRIC_PAUSED: "${PIEROPS_FABRIC_PAUSED-false}"
       KOMARI_LISTEN: 0.0.0.0:25774
     security_opt:
       - no-new-privileges:true

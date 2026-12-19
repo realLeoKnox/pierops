@@ -43,7 +43,7 @@ func HandleNotices(c *gin.Context) {
 		return
 	}
 	method := noticeChannel()
-	api.RespondSuccess(c, gin.H{"policy": policy, "records": rows, "channel": method, "changed": policy.Enabled && policy.Channel != method})
+	api.RespondSuccess(c, gin.H{"paused": fabricstore.BackgroundPaused(), "policy": policy, "records": rows, "channel": method, "changed": policy.Enabled && policy.Channel != method})
 }
 
 func HandleConfigureNotices(c *gin.Context) {
@@ -79,6 +79,8 @@ func HandleConfigureNotices(c *gin.Context) {
 	}
 	err := s.ConfigureNotices(c.Request.Context(), id, req.Version, access.Actor(meta), req.Channel, *req.Enabled)
 	switch {
+	case errors.Is(err, fabricstore.ErrBackgroundPaused):
+		api.RespondError(c, 423, "Fabric background work paused")
 	case errors.Is(err, fabricstore.ErrRevisionConflict):
 		api.RespondError(c, 409, "policy changed")
 	case errors.Is(err, access.ErrDenied):
@@ -97,6 +99,9 @@ func digest(n fabricstore.AlertNotice) messageSender.Notification {
 }
 
 func RunNotices(ctx context.Context) {
+	if fabricstore.BackgroundPaused() {
+		return
+	}
 	timer := time.NewTicker(10 * time.Second)
 	defer timer.Stop()
 	for {
@@ -155,5 +160,5 @@ func serveOverview(c *gin.Context, export bool) {
 		c.JSON(http.StatusOK, fabricstore.SummarizeOverview(now, rows))
 		return
 	}
-	api.RespondSuccess(c, gin.H{"as_of": now, "networks": rows})
+	api.RespondSuccess(c, gin.H{"paused": fabricstore.BackgroundPaused(), "as_of": now, "networks": rows})
 }

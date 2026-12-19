@@ -13,6 +13,7 @@ import (
 
 func patrolFixture(t *testing.T) (*Store, PatrolPlan) {
 	t.Helper()
+	t.Setenv("PIEROPS_FABRIC_PAUSED", "false")
 	ctx := context.Background()
 	s := testStore(t)
 	if err := s.db.AutoMigrate(&models.User{}, &models.OperationAudit{}); err != nil {
