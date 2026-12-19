@@ -114,6 +114,7 @@
     #overviewBox { margin-bottom:14px; }
     #overviewBox summary { cursor:pointer; font-weight:600; }
     #overviewBox .row { margin:10px 0; }
+    #overviewExport { color:var(--accent); }
     #overviewScroll { overflow:auto; max-height:440px; }
     #overviewScroll th { position:sticky; top:0; background:var(--bg); }
     #overviewScroll td { min-width:115px; max-width:220px; overflow-wrap:anywhere; }
@@ -213,6 +214,7 @@
           </select>
           <input id="overviewSearch" type="search" aria-label="网络名称或编号" placeholder="网络名称或编号">
           <button id="overviewRefresh" type="button">刷新总览</button>
+          <a id="overviewExport" href="/api/admin/fabric/overview/handoff" download="pierops-fabric-handoff.json">导出全部网络脱敏摘要</a>
         </div>
         <p id="overviewStatus" role="status"></p>
         <div id="overviewScroll" hidden>
@@ -221,7 +223,7 @@
             <tbody id="overviewRows"></tbody>
           </table>
         </div>
-        <p class="muted">按保存时间展示留存快照，覆盖率不能证明当前连通性。通知异常只统计近 24 小时内创建的留存记录。切换网络会停止当前页面巡检。</p>
+        <p class="muted">导出会重新读取全部网络，保留时间、版本和规模，分享前请复核。按保存时间展示留存快照，覆盖率不能证明当前连通性。通知异常只统计近 24 小时内创建的留存记录。切换网络会停止当前页面巡检。</p>
       </details>
       <div id="orchMsg" class="note muted" hidden style="margin-bottom:10px"></div>
 

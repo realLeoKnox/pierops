@@ -129,7 +129,10 @@ func RunNotices(ctx context.Context) {
 	}
 }
 
-func HandleOverview(c *gin.Context) {
+func HandleOverview(c *gin.Context) { serveOverview(c, false) }
+func HandleHandoff(c *gin.Context)  { serveOverview(c, true) }
+
+func serveOverview(c *gin.Context, export bool) {
 	c.Header("Cache-Control", "no-store")
 	s, err := fabricstore.Default()
 	if err != nil {
@@ -140,6 +143,16 @@ func HandleOverview(c *gin.Context) {
 	rows, err := s.Overview(c.Request.Context(), now)
 	if err != nil {
 		api.RespondError(c, 500, "overview unavailable")
+		return
+	}
+	if export {
+		if access.Default().Audit(api.OperationMeta(c), "network.overview.export", "", "success", "summary_created") != nil {
+			api.RespondError(c, 503, "audit unavailable")
+			return
+		}
+		c.Header("Content-Disposition", `attachment; filename="pierops-fabric-handoff.json"`)
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.JSON(http.StatusOK, fabricstore.SummarizeOverview(now, rows))
 		return
 	}
 	api.RespondSuccess(c, gin.H{"as_of": now, "networks": rows})

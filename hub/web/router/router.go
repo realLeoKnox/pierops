@@ -124,6 +124,7 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	g.GET("/fabric/ui", platform.FabricPage)
 	g.GET("/fabric/ui.js", platform.FabricScript)
 	g.GET("/fabric/overview", fabric_relay.HandleOverview)
+	g.GET("/fabric/overview/handoff", fabric_relay.HandleHandoff)
 	g.GET("/fabric/networks", fabric_relay.HandleListNetworks)
 	g.POST("/fabric/networks", fabric_relay.HandleCreateNetwork)
 	g.GET("/fabric/networks/:id/notices", fabric_relay.HandleNotices)
