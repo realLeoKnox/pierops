@@ -51,3 +51,7 @@ python3 scripts/fabric-handoff.py /path/to/pierops-fabric-handoff.json --max-age
 
 - M10 对应 `TestPatrolRecoveryDoesNotDispatchExpiredWork`。使用相同测试数据库重建 Store，检查运行期限已过与等待达到一小时两种情形，真实进程退出与重启需单独记录。
 - M14 对应 `TestScheduledAuditFailureRollsBackAllEvidence` 和 `TestFabricHandoffRequiresSuccessfulExportAudit`。前者在快照留存已满时拒绝最终审计，检查旧快照、告警、观测时间、通知队列和巡检状态。后者只拒绝导出审计，检查 503 及无下载内容。触发器只用于用例的临时数据库，不在部署环境创建。
+
+- M03 的 `TestMixedExpiredReferencesRejectWholeBatch` 同时提供有效和已过期引用，交换顺序检查整批拒绝与有效引用保留。
+- M08 的 `TestPatrolActivationStepUpAndDisable` 使用临时生成的测试因子和内存路由，核对缺码、错码、正确码及停用。API Key、浏览器和实机仍需独立验证。
+- M12 的 `TestNoticeAuthorizationRecheckedAtClaim` 模拟排队后降权，确认取消项不会因角色恢复而重发。此用例不调用通知渠道。

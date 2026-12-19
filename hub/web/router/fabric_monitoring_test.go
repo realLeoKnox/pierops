@@ -2,15 +2,18 @@ package router
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/access"
 	fabricstore "github.com/komari-monitor/komari/internal/fabric"
+	"github.com/pquerna/otp/totp"
 )
 
 func TestFabricMonitoringAdminRoutes(t *testing.T) {
@@ -81,5 +84,67 @@ func TestFabricHandoffRequiresSuccessfulExportAudit(t *testing.T) {
 		if strings.Contains(w.Body.String(), forbidden) {
 			t.Fatal("export or internal error leaked")
 		}
+	}
+}
+
+func TestPatrolActivationStepUpAndDisable(t *testing.T) {
+	t.Setenv("PIEROPS_FABRIC_PAUSED", "false")
+	router := operationRouter(t)
+	s, err := fabricstore.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.CreateNetwork("router-patrol", "10.97.0.0/24", "pf97", 51897)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AllocateNodeIP(n.ID, "node-a", ""); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.GetNetwork(n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "fixture", AccountName: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := dbcore.GetDBInstance()
+	if err := db.Model(&models.User{}).Where("uuid = ?", "owner").Update("two_factor", key.Secret()).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Model(&models.User{}).Where("uuid = ?", "owner").Update("two_factor", "") })
+	path := fmt.Sprintf("/api/admin/fabric/networks/%d/patrol", n.ID)
+	activate := func(code string) int {
+		body := fmt.Sprintf(`{"enabled":true,"base_revision":%d,"version":0,"minutes":15,"rounds":1}`, n.Revision)
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: "session_token", Value: "test-session-owner"})
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-2FA-Code", code)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	for _, invalid := range []string{"", "invalid"} {
+		if status := activate(invalid); status != 401 {
+			t.Fatal("invalid step-up status", status)
+		}
+		if p, _, err := s.PatrolStatus(n.ID); err != nil || p.Version != 0 || p.Remaining != 0 {
+			t.Fatal("unexpected plan mutation", err)
+		}
+	}
+	code, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := activate(code); status != 200 {
+		t.Fatal("valid step-up rejected", status)
+	}
+	p, _, err := s.PatrolStatus(n.ID)
+	if err != nil || p.Remaining != 1 || p.Owner != "owner" {
+		t.Fatal("schedule not created", err)
+	}
+	if w := roleRequest(router, "owner", http.MethodPost, path, map[string]any{"enabled": false, "version": p.Version}); w.Code != 200 {
+		t.Fatal("cannot disable", w.Code)
 	}
 }

@@ -3,6 +3,7 @@ package fabric
 import (
 	"errors"
 	"testing"
+	"time"
 
 	fabricstore "github.com/komari-monitor/komari/internal/fabric"
 )
@@ -31,5 +32,30 @@ func TestSnapshotSampleScopesAndDuplicateMembers(t *testing.T) {
 	got, err := resolveSamples("owner-a", 18, 7, []string{first})
 	if err != nil || got["node-a"].PeerIssues["missing"] != 1 || len(got["node-a"].PeerIssues) != 1 {
 		t.Fatal("valid reference", err)
+	}
+}
+
+func TestMixedExpiredReferencesRejectWholeBatch(t *testing.T) {
+	sample := fabricstore.InspectionResult{NetworkID: 21, DesiredRevision: 3, NodeUUID: "node-a"}
+	valid := rememberSample("owner-a", sample)
+	sample.NodeUUID = "node-b"
+	expired := rememberSample("owner-a", sample)
+	if got, err := resolveSamples("owner-a", 21, 3, []string{valid, expired}); err != nil || len(got) != 2 {
+		t.Fatal("missing initial references", err)
+	}
+	recent.Lock()
+	for i := range recent.slots {
+		if recent.slots[i].id == expired {
+			recent.slots[i].expires = time.Now().Add(-time.Second)
+		}
+	}
+	recent.Unlock()
+	for _, ids := range [][]string{{valid, expired}, {expired, valid}} {
+		if got, err := resolveSamples("owner-a", 21, 3, ids); !errors.Is(err, fabricstore.ErrSnapshotEvidence) || got != nil {
+			t.Fatal("partial evidence accepted", err)
+		}
+	}
+	if got, err := resolveSamples("owner-a", 21, 3, []string{valid}); err != nil || len(got) != 1 {
+		t.Fatal("valid sample lost", err)
 	}
 }

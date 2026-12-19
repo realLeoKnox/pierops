@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/internal/access"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 )
 
@@ -59,5 +61,29 @@ func TestNoticeTransitionsAndCancellation(t *testing.T) {
 	_, rows, err = s.Notices(p.NetworkID)
 	if err != nil || len(rows) != 3 || rows[0].State != "cancelled" || rows[1].State != "unknown" {
 		t.Fatal("disable failed", rows, err)
+	}
+}
+
+func TestNoticeAuthorizationRecheckedAtClaim(t *testing.T) {
+	ctx := context.Background()
+	s, p := patrolFixture(t)
+	if err := s.ConfigureNotices(ctx, p.NetworkID, 0, p.Owner, "fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := queueNotice(s.db, FabricSnapshot{ID: 1, NetworkID: p.NetworkID, CreatedAt: time.Now().UTC()}, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Model(&models.User{}).Where("uuid = ?", p.Owner).Update("access_role", access.Viewer).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.ClaimNotice(ctx, "fixture")
+	if err != nil || n.ID == 0 || n.State != "cancelled" {
+		t.Fatal("delivery allowed after demotion", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("uuid = ?", p.Owner).Update("access_role", access.Owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if next, err := s.ClaimNotice(ctx, "fixture"); err != nil || next.ID != 0 {
+		t.Fatal("cancelled delivery repeated", err)
 	}
 }
