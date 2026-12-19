@@ -1,0 +1,130 @@
+package fabric
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/internal/access"
+	"github.com/komari-monitor/komari/internal/config"
+	fabricstore "github.com/komari-monitor/komari/internal/fabric"
+	"github.com/komari-monitor/komari/pkg/rpc"
+	logger "github.com/komari-monitor/komari/utils/log"
+	"github.com/komari-monitor/komari/utils/messageSender"
+	"github.com/komari-monitor/komari/web/api"
+)
+
+// The global sender silently returns nil when disabled. Resolve eligibility
+// explicitly so that only a channel call can produce an accepted result.
+func noticeChannel() string {
+	enabled, err := config.GetAs[bool](config.NotificationEnabledKey, false)
+	if err != nil || !enabled {
+		return ""
+	}
+	method, err := config.GetAs[string](config.NotificationMethodKey, "none")
+	if err != nil || method == "" || method == "none" || !messageSender.NotificationChannelRegistered(method) {
+		return ""
+	}
+	return method
+}
+
+func HandleNotices(c *gin.Context) {
+	s, id := snapshotRequest(c)
+	if s == nil {
+		return
+	}
+	policy, rows, err := s.Notices(id)
+	if err != nil {
+		api.RespondError(c, 500, "notice history unavailable")
+		return
+	}
+	method := noticeChannel()
+	api.RespondSuccess(c, gin.H{"policy": policy, "records": rows, "channel": method, "changed": policy.Enabled && policy.Channel != method})
+}
+
+func HandleConfigureNotices(c *gin.Context) {
+	meta := api.OperationMeta(c)
+	_, key := c.Get("api_key")
+	if key || meta.Principal == nil || meta.Principal.Type != rpc.PrincipalUser || c.GetHeader("Authorization") != "" {
+		api.RespondError(c, 403, "owner session required")
+		return
+	}
+	var req struct {
+		Version uint   `json:"version"`
+		Enabled *bool  `json:"enabled"`
+		Channel string `json:"channel"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		api.RespondError(c, 400, "invalid notification policy")
+		return
+	}
+	if *req.Enabled {
+		if api.VerifySensitive2FA(c) != nil {
+			api.RespondError(c, 401, "sensitive verification required")
+			return
+		}
+		if req.Channel == "" || req.Channel != noticeChannel() {
+			api.RespondError(c, 409, "channel unavailable or changed")
+			return
+		}
+	}
+	s, id := snapshotRequest(c)
+	if s == nil {
+		return
+	}
+	err := s.ConfigureNotices(c.Request.Context(), id, req.Version, access.Actor(meta), req.Channel, *req.Enabled)
+	switch {
+	case errors.Is(err, fabricstore.ErrRevisionConflict):
+		api.RespondError(c, 409, "policy changed")
+	case errors.Is(err, access.ErrDenied):
+		api.RespondError(c, 403, "owner required")
+	case err != nil:
+		api.RespondError(c, 500, "policy unavailable")
+	default:
+		api.RespondSuccess(c, gin.H{"enabled": *req.Enabled})
+	}
+}
+
+func digest(n fabricstore.AlertNotice) messageSender.Notification {
+	title := "PierOps Fabric"
+	message := fmt.Sprintf("Fabric network #%d / snapshot #%d / opened %d / cleared %d", n.NetworkID, n.Snapshot, n.Opened, n.Cleared)
+	return messageSender.Notification{Title: title, Message: message, Event: models.EventMessage{Event: "fabric.alerts", Message: message, Time: n.CreatedAt.UTC()}}
+}
+
+func RunNotices(ctx context.Context) {
+	timer := time.NewTicker(10 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			s, err := fabricstore.Default()
+			if err != nil {
+				continue
+			}
+			method := noticeChannel()
+			n, err := s.ClaimNotice(ctx, method)
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.Warnf("fabric", "notification claim failed")
+				}
+				continue
+			}
+			if n.State != "sending" {
+				continue
+			}
+			sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			err = messageSender.CallNotificationChannel(sendCtx, method, digest(n))
+			cancel()
+			if s.FinishNotice(n.ID, err == nil) != nil {
+				logger.Warnf("fabric", "notification outcome unavailable")
+			}
+		}
+	}
+}

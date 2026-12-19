@@ -1438,3 +1438,9 @@
 - 从 feature/fabric-batch-inspection 的 80c8f28 继续。hub/internal/fabric 新增计划和执行记录表、带版本条件的启停与领取、过期关闭、快照和告警事务联动。hub/internal/server 接入后台循环和停止清理，hub/web/fabric、router、platform 提供 owner 管理入口和最近 30 轮历史。补充 docs/FABRIC.md。
 - hub/pkg/rpc、internal/access 和 web/agent 增加受限巡检身份，仅接受绑定节点与接口的 inspect_managed，逐次核对授权。默认没有计划，不复用内部管理员身份，不保存登录信息。单进程串行执行，单轮 3 分钟，等待逾期超过一小时停止，计划最多 12 轮。关页面不撤销后台授权。
 - 静态核对远端开发分支 80c8f28 与 main bda43a0、启动入口、签名和队列授权、事务与文件范围。已添加授权范围、重复领取、停用、降权、版本变化和快照提交回归用例。按负责人要求未运行测试、构建、浏览器或实机验收，迁移、并发撤销、重启、2FA 和超时仍待验证。未部署、未合入 main。对应提交为本次提交。
+
+### 125 · 2026-12-20 · Fabric 告警通知与发送记录
+
+- 在开发分支 43f1492 上更新 hub/internal/fabric、server、web/fabric、router、platform、utils/messageSender/webhook 和 Dockerfile.hub。新增按网络授权、快照事务内汇总排队、独立投递和发送历史，内置 Webhook 仍需显式编入，按渠道调用传递取消信号。用法见 docs/FABRIC.md。
+- 默认关闭，不自动补发，不把渠道关闭的空操作当成功。仅统计新开和恢复，绑定渠道 ID，接收地址沿用当前渠道配置。已领取的请求不能保证撤回。
+- 只读核对远端开发分支 43f1492、main bda43a0 与渠道注册、权限、事务和提交范围，补写默认关闭、去重、恢复、渠道变化、中断及取消回归用例。按要求未测试、构建、发送通知、部署或合入 main。实际渠道送达、前端交互及并发停用待验证。对应提交为本次提交。

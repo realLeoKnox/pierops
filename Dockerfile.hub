@@ -12,7 +12,9 @@ COPY hub/go.mod hub/go.sum ./
 RUN go mod download
 COPY hub/ ./
 COPY --from=frontend-build /src/hub/web/public/defaultTheme/ ./web/public/defaultTheme/
-RUN CGO_ENABLED=1 GOWORK=off go build -trimpath -o /out/pierops-hub .
+ARG PIEROPS_NOTIFICATIONS=false
+RUN case "$PIEROPS_NOTIFICATIONS" in true) tags=pierops_notifications ;; false) tags="" ;; *) exit 1 ;; esac && \
+    CGO_ENABLED=1 GOWORK=off go build -tags "$tags" -trimpath -o /out/pierops-hub .
 RUN CGO_ENABLED=1 GOWORK=off go build -trimpath -o /out/pierops-config ./cmd/pierops-config
 
 FROM alpine:3.21

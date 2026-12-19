@@ -23,7 +23,7 @@ func (w *WebhookSender) Unload() error {
 	return nil
 }
 
-func (w *WebhookSender) Send(_ context.Context, notification messageSender.Notification, config map[string]any) error {
+func (w *WebhookSender) Send(ctx context.Context, notification messageSender.Notification, config map[string]any) error {
 	var addition Addition
 	if err := messageSender.DecodeConfiguration(config, &addition); err != nil {
 		return err
@@ -70,7 +70,7 @@ func (w *WebhookSender) Send(_ context.Context, notification messageSender.Notif
 		req.SetBasicAuth(addition.Username, addition.Password)
 	}
 
-	resp, err := client.Do(req)
+	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to send webhook request: %v", err)
 	}

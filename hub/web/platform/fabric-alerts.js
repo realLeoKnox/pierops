@@ -24,6 +24,7 @@ const alertPanel = (() => {
   }
 
   function reset() {
+    noticePanel.reset();
     generation++;
     network = 0;
     clear();
@@ -117,7 +118,85 @@ const alertPanel = (() => {
   box.addEventListener('toggle',() => { if (box.open) request(); });
   return {
     reset,
-    open(net) { network = net.id; box.hidden = false; },
+    open(net) { noticePanel.open(net); network = net.id; box.hidden = false; },
     refresh() { if (box.open) request(); else clear(); }
   };
+})();
+
+const noticePanel = (() => {
+  const box = byId('noticeBox');
+  const status = byId('noticeStatus');
+  const button = byId('noticeSwitch');
+  const code = byId('noticeCode');
+  const otp = byId('noticeOTP');
+  const refresh = byId('noticeRefresh');
+  const rows = byId('noticeRows');
+  const states = {pending:'待发送',sending:'发送中',accepted:'渠道已接受',failed:'渠道调用失败',
+    unknown:'结果未知',overflow:'排队超限',unavailable:'渠道不可用或已切换',cancelled:'已取消',expired:'排队超时'};
+  let network = 0;
+  let serial = 0;
+  let current = null;
+  function clear() {
+    current = null;
+    rows.replaceChildren();
+    code.hidden = button.hidden = true;
+    otp.value = '';
+  }
+  function reset() {
+    serial++;
+    network = 0;
+    clear();
+    status.textContent = '';
+    box.open = false;
+    box.hidden = true;
+    refresh.disabled = false;
+  }
+  async function request(update) {
+    if (!isOwnerAccount || !network || network !== selectedNetID || refresh.disabled || (update && !current)) return;
+    const generation = ++serial;
+    const stale = () => serial !== generation || !isOwnerAccount || network !== selectedNetID;
+    const path = '/api/admin/fabric/networks/' + network + '/notices';
+    const data = current;
+    const pin = update && !data.policy.enabled ? otp.value.trim() : '';
+    clear();
+    refresh.disabled = true;
+    status.textContent = '正在读取通知状态…';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(),30000);
+    try {
+      if (update) {
+        await apiSend(path,'POST',{version:data.policy.version, enabled:!data.policy.enabled,
+          channel:data.channel},pin,controller.signal);
+        if (stale()) return;
+      }
+      const result = await apiGet(path,controller.signal);
+      if (stale()) return;
+      if (result?.policy?.network_id !== network || !Array.isArray(result.records) ||
+          result.records.some(r => r.network_id !== network)) throw Error();
+      current = result;
+      const enabled = result.policy.enabled;
+      status.textContent = '网络 #' + network + (enabled ? ' · 已启用' : ' · 未启用') +
+        (result.channel ? ' · Hub 已注册渠道 ' + result.channel : ' · 全局通知未开启或渠道未注册。') +
+        (result.changed ? ' · 原渠道不可用。切换渠道需停用后重新授权。' : '');
+      button.hidden = !enabled && !result.channel;
+      button.textContent = enabled ? '停用并取消排队通知' : '授权发送告警与恢复通知';
+      code.hidden = enabled || button.hidden;
+      for (const r of result.records) {
+        rows.appendChild(el('li',fmtTime(r.created_at) + ' · 快照 #' + r.snapshot +
+          ' · 新增 ' + r.opened + ' · 恢复 ' + r.cleared + ' · ' + (states[r.state] || '未知')));
+      }
+    } catch (err) {
+      if (stale()) return;
+      clear();
+      status.textContent = ({401:'请核对登录和动态码后刷新。',403:'需要 owner 登录会话。',
+        409:'通知设置或渠道已变化，请刷新。'})[err.status] || '状态未确认，请刷新核对。';
+    } finally {
+      clearTimeout(timer);
+      if (!stale()) refresh.disabled = false;
+    }
+  }
+  box.addEventListener('toggle', () => { if (box.open) request(false); else otp.value = ''; });
+  button.addEventListener('click',() => request(true));
+  refresh.addEventListener('click',() => request(false));
+  return {reset,open(net) { network = net.id; box.hidden = false; }};
 })();

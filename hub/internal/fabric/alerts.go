@@ -62,6 +62,7 @@ func alertSignals(m SnapshotMember, revision int64) map[string]int {
 
 // Called only inside the snapshot transaction. Allocation identity separates re-joins.
 func recordAlerts(tx *gorm.DB, snap FabricSnapshot, nodes []SnapshotMember) error {
+	opened, cleared := 0, 0
 	var cursors []FabricAlertCursor
 	var active []FabricAlert
 	if err := tx.Where("network_id = ?", snap.NetworkID).Find(&cursors).Error; err != nil {
@@ -109,8 +110,10 @@ func recordAlerts(tx *gorm.DB, snap FabricSnapshot, nodes []SnapshotMember) erro
 					continue
 				}
 				a.ClosedAt, a.Closure = &at, "cleared"
+				cleared++
 			} else {
 				if a == nil {
+					opened++
 					a = &FabricAlert{NetworkID: snap.NetworkID, AllocationID: id, NodeUUID: m.UUID, Kind: kind, FirstSeen: at}
 				}
 				a.Hits++
@@ -134,6 +137,9 @@ func recordAlerts(tx *gorm.DB, snap FabricSnapshot, nodes []SnapshotMember) erro
 		if err := tx.Delete(&FabricAlertCursor{}, id).Error; err != nil {
 			return err
 		}
+	}
+	if err := queueNotice(tx, snap, opened, cleared); err != nil {
+		return err
 	}
 	var older []uint
 	if err := tx.Model(&FabricAlert{}).Where("network_id = ? AND closed_at IS NOT NULL", snap.NetworkID).Order("closed_at DESC, id DESC").Offset(200).Pluck("id", &older).Error; err != nil {
