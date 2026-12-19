@@ -4,16 +4,31 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = ext => readFileSync(new URL('../hub/web/platform/fabric.' + ext, import.meta.url), 'utf8');
+// Exercise the same script order served by the Hub, including the lazy panels.
+function embeddedScript() {
+  const go = source('go');
+  const files = new Map([...go.matchAll(/\/\/go:embed (fabric[\w-]*\.js)\s+var (\w+) string/g)]
+    .map(([,file,name]) => [name,file]));
+  const expression = go.match(/var fabricScript = \[\]byte\((.+)\)/)?.[1];
+  assert.ok(expression);
+  const names = expression.match(/\bfabric\w+/g);
+  assert.deepEqual([...names].sort(), [...files.keys()].sort());
+  return names.map(name => readFileSync(new URL('../hub/web/platform/' + files.get(name),import.meta.url),'utf8')).join('\n');
+}
+const bundle = embeddedScript();
 const uuid = '00000000-0000-4000-8000-000000000001';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const ok = data => ({ok:true, json:async () => ({status:'success', data})});
 
 class Element {
   children = [];
+  hidden = false;
   listeners = {};
   style = {};
   value = '';
   appendChild(child) { this.children.push(child); }
+  prepend(child) { this.children.unshift(child); }
+  scrollIntoView() {}
   replaceChildren() { this.children = []; }
   addEventListener(event, fn) { this.listeners[event] = fn; }
   click() { return this.listeners.click(); }
@@ -21,15 +36,17 @@ class Element {
   close() { this.open = false; }
 }
 
-async function page({role = 'owner', write, plan, status} = {}) {
+async function page({role = 'owner', write, plan, status, read} = {}) {
   const ids = new Map([...source('html').matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Element()]));
   const get = id => ids.get(id);
   const writes = [];
   const fetch = async (path, options) => {
     if (options.method) {
       writes.push({path, ...options});
-      return write();
+      return write(path,options);
     }
+    const custom = read?.(path);
+    if (custom !== undefined) return custom;
     switch (path.split('/').pop()) {
       case 'summary': return ok({role, nodes:[{uuid, online:true, capabilities:['network.read']}]});
       case 'status': return ok(status || {node_uuid:uuid, planned_state:'configured', observed:{}});
@@ -40,13 +57,18 @@ async function page({role = 'owner', write, plan, status} = {}) {
       default: throw Error(path);
     }
   };
-  vm.runInNewContext(source('js'), {document:{getElementById:get, createElement:() => new Element()},
+  const doc = new Element();
+  doc.getElementById = get;
+  doc.createElement = () => new Element();
+  get('overviewFilter').value = 'all';
+  get('alertFilter').value = 'active';
+  vm.runInNewContext(bundle, {document:doc, window:new Element(), AbortController, setTimeout, clearTimeout,
     URLSearchParams, location:{search:''}, fetch});
   await tick();
   assert.ok(get('statusBox').hidden, get('statusBox').textContent);
   assert.ok(!get('orchMsg').textContent, get('orchMsg').textContent);
   const action = label => get('memberRows').children[0].children[5].children.find(btn => btn.textContent === label).click();
-  return {get, writes, action};
+  return {get, writes, action, doc};
 }
 
 test('owner removal requires full UUID and sends one revision-bound DELETE', async () => {
@@ -184,4 +206,124 @@ test('wrong target, unavailable and late inspection never show old evidence', as
   await pending;
   assert.ok(get('inspectionBox').hidden);
   assert.equal(get('inspectionRows').children.length,0);
+});
+
+async function expand(get,id) {
+  const panel = get(id);
+  assert.equal(panel.hidden,false);
+  panel.open = true;
+  panel.listeners.toggle();
+  await tick();
+}
+
+test('restored Hub pause blocks new grants and preserves stop controls',async () => {
+  const {get,writes} = await page({read:path => {
+    if (path.endsWith('/patrol')) return ok({paused:true, plan:{network_id:1,remaining:2},runs:[]});
+    if (path.endsWith('/notices')) return ok({paused:true,policy:{network_id:1,enabled:false},channel:'fixture',records:[]});
+  }});
+  await expand(get,'scheduleBox');
+  assert.equal(get('scheduleSetup').hidden,true);
+  assert.equal(get('scheduleStop').hidden,false);
+  assert.match(get('scheduleStatus').textContent,/暂停/);
+  await expand(get,'noticeBox');
+  assert.equal(get('noticeSwitch').hidden,true);
+  assert.match(get('noticeStatus').textContent,/暂停/);
+  assert.equal(writes.length,0);
+});
+
+test('notification authorization transmits the observed version and clears the code',async () => {
+  const {get,writes} = await page({
+    read:path => path.endsWith('/notices') ? ok({policy:{network_id:1,enabled:false,version:4},channel:'fixture',records:[]}) : undefined,
+    write:() => ok({enabled:true})
+  });
+  await expand(get,'noticeBox');
+  get('noticeOTP').value='654321';
+  await get('noticeSwitch').click();
+  assert.equal(get('noticeOTP').value,'');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].headers['X-2FA-Code'],'654321');
+  assert.deepEqual(JSON.parse(writes[0].body),{enabled:true,version:4,channel:'fixture'});
+});
+
+test('late alert replies are discarded after a network switch',async () => {
+  let respond;
+  const {get} = await page({read:path => path.endsWith('/alerts') ? new Promise(resolve => {respond=resolve;}) : undefined});
+  await expand(get,'alertBox');
+  get('netSelect').listeners.change({target:{value:'2'}});
+  await tick();
+  respond(ok([{network_id:1,node_uuid:uuid,kind:'missing'}]));
+  await tick();
+  assert.equal(get('alertRows').children.length,0);
+  assert.equal(get('alertBox').open,false);
+});
+
+test('overview groups incomplete coverage without requesting an inspection',async () => {
+  const row = {name:'sample',revision:7,members:2,active:1,unread:1,remaining:0,notices:false,queued:0,delivery_issues:0};
+  const {get,writes} = await page({read:path => path.endsWith('/overview') ? ok({
+    as_of:'2026-12-20T12:00:00Z',networks:[
+      {...row,network_id:1,evidence:{revision:7,members:2,samples:2}},
+      {...row,network_id:2,evidence:{revision:6,members:2,samples:2}}
+    ]
+  }) : undefined});
+  await expand(get,'overviewBox');
+  assert.equal(get('overviewRows').children.length,2);
+  get('overviewFilter').value='coverage';
+  get('overviewFilter').listeners.change();
+  assert.equal(get('overviewRows').children.length,1);
+  assert.match(get('overviewRows').children[0].children[0].textContent,/#2/);
+  assert.equal(writes.length,0);
+});
+
+test('foreground patrol stops when hidden and discards late inspection',async () => {
+  let reply;
+  const {get,doc,writes} = await page({write:() => new Promise(resolve => {reply=resolve;})});
+  get('patrolInterval').value='5';
+  get('patrolRounds').value='2';
+  get('patrolStart').click();
+  await tick();
+  assert.equal(writes.length,1);
+  assert.match(writes[0].path,/inspection$/);
+  doc.hidden=true;
+  doc.listeners.visibilitychange();
+  reply(ok(inspection()));
+  await tick();
+  assert.equal(writes.length,1);
+  assert.equal(get('patrolStop').hidden,true);
+  assert.match(get('patrolStatus').textContent,/停止/);
+});
+
+test('history refuses to infer peer removal from a missing observation',async () => {
+  const older = {network_id:1,id:11,revision:7,members:1,samples:1};
+  const newer = {...older,id:12,samples:0};
+  const member = {uuid,role:'hub',address:'10.0.0.1',listen_port:51820,fingerprint:'a'.repeat(64)};
+  const {get,writes} = await page({read:path => {
+    if (path.endsWith('/snapshots')) return ok([newer,older]);
+    if (path.endsWith('/snapshots/11')) return ok({...older,nodes:[{...member,sample:inspection().observed}],rules:[]});
+    if (path.endsWith('/snapshots/12')) return ok({...newer,nodes:[member],rules:[]});
+  }});
+  await expand(get,'historyBox');
+  get('historyFrom').value='11';
+  get('historyTo').value='12';
+  get('historyTo').listeners.change();
+  await get('historyCompare').click();
+  assert.equal(get('historyRows').children.length,1);
+  assert.equal(get('historyRows').children[0].children[1].textContent,'无法判断实测变化');
+  assert.match(get('historyStatus').textContent,/0 项变化/);
+  assert.equal(writes.length,0);
+});
+
+test('background grants use current revision and never put the OTP into the plan',async () => {
+  const {get,writes} = await page({
+    read:path => path.endsWith('/patrol') ? ok({paused:false,plan:{network_id:1,remaining:0,version:9},runs:[]}) : undefined,
+    write:() => ok({enabled:true})
+  });
+  await expand(get,'scheduleBox');
+  get('scheduleMinutes').value='30';
+  get('scheduleRounds').value='3';
+  get('scheduleOTP').value='654321';
+  await get('scheduleStart').click();
+  assert.equal(get('scheduleOTP').value,'');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].headers['X-2FA-Code'],'654321');
+  assert.deepEqual(JSON.parse(writes[0].body),{version:9,enabled:true,base_revision:7,minutes:30,rounds:3});
 });
