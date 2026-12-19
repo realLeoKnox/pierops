@@ -31,6 +31,7 @@ historyPanel = (() => {
   }
 
   function reset() {
+    alertPanel.reset();
     generation++;
     net = null;
     refs = [];
@@ -48,6 +49,7 @@ historyPanel = (() => {
     reset();
     if (!isOwnerAccount || selectedNetID !== network.id) return;
     net = network;
+    alertPanel.open(network);
     byId('historyTarget').textContent = net.name + ' · 当前配置 rev ' + net.revision;
     box.hidden = false;
     controls();
@@ -101,6 +103,7 @@ historyPanel = (() => {
         if (stale()) return;
         if (data?.network_id !== target.id || data.revision !== target.revision ||
             data.samples !== sampleRefs.length || !data.id) throw Error();
+        alertPanel.refresh();
         saved = '已保存 #' + data.id + '，采样 ' + data.samples + '/' + data.members + '。';
       }
       const list = await apiGet(path);

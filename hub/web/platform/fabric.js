@@ -33,13 +33,15 @@ async function apiGet(path, signal) {
   const res = await fetch(path, { credentials: 'same-origin', signal });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.status === 'error') {
-    throw new Error(body.message || body.error || ('HTTP ' + res.status));
+    const err = new Error(body.message || body.error || ('HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
   }
   return body.status === 'success' ? body.data : body;
 }
 
 async function apiSend(path, method, payload, otp, signal) {
-  if (!path.endsWith('/inspection') && !path.endsWith('/snapshots')) clearInspection();
+  if (!path.endsWith('/inspection') && !path.endsWith('/snapshots') && !path.endsWith('/ack')) clearInspection();
   const res = await fetch(path, {
     method, signal,
     credentials: 'same-origin',

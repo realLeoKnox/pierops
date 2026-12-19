@@ -93,6 +93,7 @@ ui-check:
 	node --check hub/web/platform/dashboard.js
 	node --check hub/web/platform/fabric.js
 	node --check hub/web/platform/fabric-history.js
+	node --check hub/web/platform/fabric-alerts.js
 	node --test scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
 
 vuln: stub-frontend

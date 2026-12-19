@@ -96,6 +96,11 @@
     #diagnosticList .evidence { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 0; }
     #diagnosticList .evidence span { flex:1 1 240px; overflow-wrap:anywhere; }
     #diagnosticList .evidence button { max-width:100%; overflow-wrap:anywhere; }
+    #alertBox { margin-bottom:12px; }
+    #alertBox summary { cursor:pointer; font-weight:600; }
+    #alertScroll { max-height:460px; overflow:auto; }
+    #alertScroll td { min-width:135px; max-width:240px; overflow-wrap:anywhere; }
+    #alertScroll th { position:sticky; top:0; background:var(--bg); }
     #historyBox { margin-bottom:12px; }
     #historyBox summary { cursor:pointer; font-weight:600; }
     #historyBox .row { margin-top:10px; }
@@ -195,6 +200,27 @@
         <button id="batchStart" type="button" disabled>核对全网 Peer</button>
         <button id="previewPlanBtn" type="button">生成星型计划预览</button>
       </div>
+
+      <details id="alertBox" class="iface-card" hidden>
+        <summary>快照告警中心</summary>
+        <p class="muted">保存附带采样的快照后更新。确认仅代表已阅，下一次异常采样需重新确认。观测跨度不代表连续故障时长，默认 DROP 不证明断路。</p>
+        <div class="row">
+          <select id="alertFilter" aria-label="告警状态">
+            <option value="active">未关闭</option><option value="pending">待确认</option>
+            <option value="ack">已确认</option><option value="cleared">已恢复</option>
+            <option value="other">退出或角色变化</option><option value="all">全部记录</option>
+          </select>
+          <input type="search" id="alertQuery" aria-label="按节点或告警类型筛选" placeholder="节点 UUID 或告警类型">
+          <button type="button" id="alertRefresh">刷新告警</button>
+        </div>
+        <p id="alertStatus" role="status"></p>
+        <div id="alertScroll" hidden>
+          <table>
+            <thead><tr><th>节点</th><th>告警类型</th><th>首次与最近异常</th><th>观测跨度</th><th>状态与记录</th></tr></thead>
+            <tbody id="alertRows"></tbody>
+          </table>
+        </div>
+      </details>
 
       <details id="historyBox" class="iface-card" hidden>
         <summary>历史快照与变更对比</summary>

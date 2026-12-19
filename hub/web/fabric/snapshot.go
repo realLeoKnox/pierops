@@ -164,3 +164,41 @@ func HandleSnapshot(c *gin.Context) {
 	}
 	api.RespondSuccess(c, detail)
 }
+
+func HandleAlerts(c *gin.Context) {
+	store, network := snapshotRequest(c)
+	if store == nil {
+		return
+	}
+	rows, err := store.Alerts(network)
+	if err != nil {
+		api.RespondError(c, 500, "alerts unavailable")
+		return
+	}
+	api.RespondSuccess(c, rows)
+}
+
+func HandleAcknowledgeAlert(c *gin.Context) {
+	store, network := snapshotRequest(c)
+	if store == nil {
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("alert"), 10, strconv.IntSize)
+	var req struct {
+		LastSnapshot uint `json:"last_snapshot"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if err != nil || id == 0 || c.ShouldBindJSON(&req) != nil || req.LastSnapshot == 0 {
+		api.RespondError(c, 400, "invalid alert reference")
+		return
+	}
+	err = store.AcknowledgeAlert(c.Request.Context(), network, uint(id), req.LastSnapshot, access.Actor(api.OperationMeta(c)))
+	switch {
+	case errors.Is(err, fabricstore.ErrRevisionConflict):
+		api.RespondError(c, 409, "alert changed or unavailable")
+	case err != nil:
+		api.RespondError(c, 500, "acknowledgement unavailable")
+	default:
+		api.RespondSuccess(c, gin.H{"acknowledged": true})
+	}
+}

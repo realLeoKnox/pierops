@@ -16,7 +16,10 @@ var fabricMain string
 //go:embed fabric-history.js
 var fabricHistory string
 
-var fabricScript = []byte(fabricMain + "\n" + fabricHistory)
+//go:embed fabric-alerts.js
+var fabricAlerts string
+
+var fabricScript = []byte(fabricMain + "\n" + fabricAlerts + "\n" + fabricHistory)
 
 func FabricPage(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")

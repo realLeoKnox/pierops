@@ -34,12 +34,13 @@ type SnapshotObservation struct {
 }
 
 type SnapshotMember struct {
-	UUID        string               `json:"uuid"`
-	Address     string               `json:"address"`
-	Role        string               `json:"role"`
-	ListenPort  int                  `json:"listen_port"`
-	Fingerprint string               `json:"fingerprint"`
-	Sample      *SnapshotObservation `json:"sample,omitempty"`
+	allocationID uint                 // Transaction-local join key, never serialized.
+	UUID         string               `json:"uuid"`
+	Address      string               `json:"address"`
+	Role         string               `json:"role"`
+	ListenPort   int                  `json:"listen_port"`
+	Fingerprint  string               `json:"fingerprint"`
+	Sample       *SnapshotObservation `json:"sample,omitempty"`
 }
 type SnapshotRule struct {
 	Source      string `json:"source"`
@@ -86,7 +87,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, network uint, revision int64, 
 		body := SnapshotContents{Nodes: make([]SnapshotMember, 0, len(members)), Rules: make([]SnapshotRule, 0, len(rules))}
 		now := time.Now().UTC()
 		for _, m := range members {
-			member := SnapshotMember{UUID: m.NodeUUID, Address: m.Address, Role: m.Role, ListenPort: m.ListenPort, Fingerprint: v2.WireGuardFingerprint(m.PublicKey)}
+			member := SnapshotMember{allocationID: m.ID, UUID: m.NodeUUID, Address: m.Address, Role: m.Role, ListenPort: m.ListenPort, Fingerprint: v2.WireGuardFingerprint(m.PublicKey)}
 			if obs, ok := samples[m.NodeUUID]; ok {
 				if obs.Interface != net.InterfaceName || now.Sub(obs.ObservedAt) > 5*time.Minute || obs.ObservedAt.Sub(now) > time.Minute {
 					return ErrSnapshotEvidence
@@ -111,6 +112,9 @@ func (s *Store) SaveSnapshot(ctx context.Context, network uint, revision int64, 
 		}
 		row.NetworkID, row.Revision, row.CreatedAt, row.Members, row.Payload = network, revision, now, len(members), payload
 		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+		if err := recordAlerts(tx, row, body.Nodes); err != nil {
 			return err
 		}
 		var obsolete []uint
