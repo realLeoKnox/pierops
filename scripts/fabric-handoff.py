@@ -2,12 +2,14 @@
 """Read one local PierOps handoff and write a review checklist to stdout."""
 
 import argparse
+from calendar import timegm
 from datetime import datetime
 import json
 import re
 import sys
 
 LIMIT = 2 * 1024 * 1024
+NS_PER_SECOND = 1_000_000_000
 PATROL = {
     "completed": "采样完整", "partial": "部分采样", "running": "已领取，尚无完成记录",
     "interrupted": "中断", "cancelled": "已停用", "expired": "逾期",
@@ -35,13 +37,17 @@ def count(value):
     return value
 
 
-def utc(value):
+def utc_ns(value):
     require(isinstance(value, str) and re.fullmatch(
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z", value))
-    return datetime.fromisoformat(value[:19])
+    # RFC3339Nano can exceed datetime's microsecond precision. Validate the
+    # calendar separately and compare integer UTC nanoseconds without floats.
+    whole, _, fraction = value[:-1].partition(".")
+    seconds = timegm(datetime.fromisoformat(whole).utctimetuple())
+    return seconds * NS_PER_SECOND + int(fraction.ljust(9, "0"))
 
 
-def inspect_row(n, index, as_of, max_age):
+def inspect_row(n, index, as_of_ns, max_age):
     allowed = set(COUNTS) | {"last_patrol", "coverage", "notifications_enabled", "stale_plan"}
     require(type(n) is dict and set(n) in (allowed, allowed | {"evidence"}))
     for key in COUNTS:
@@ -57,10 +63,10 @@ def inspect_row(n, index, as_of, max_age):
         e = n["evidence"]
         require(type(e) is dict and set(e) == {"saved_at", "revision", "samples", "members"})
         require(count(e["revision"]) > 0 and 0 < count(e["samples"]) <= count(e["members"]))
-        age = (as_of - utc(e["saved_at"])).total_seconds()
-        if age < 0:
+        age_ns = as_of_ns - utc_ns(e["saved_at"])
+        if age_ns < 0:
             issues.append("核对 Hub 时钟")
-        elif max_age and age > max_age * 60:
+        elif max_age and age_ns > max_age * 60 * NS_PER_SECOND:
             issues.append("快照超过指定时限")
         if e["revision"] != n["revision"] or e["members"] != n["members"]:
             state = "stale"
@@ -93,15 +99,15 @@ def render(raw, max_age=None):
     require(type(report) is dict and set(report) in (base, base | {"background_paused"}))
     require(report["schema"] == "pierops.fabric.handoff.v1")
     require(type(report["networks"]) is list)
-    as_of = utc(report["as_of"])
+    as_of_ns = utc_ns(report["as_of"])
     paused = "未记录"
     if "background_paused" in report:
         require(type(report["background_paused"]) is bool)
         paused = "已暂停" if report["background_paused"] else "未暂停"
-    items = [inspect_row(n, i, as_of, max_age) for i, n in enumerate(report["networks"], 1)]
+    items = [inspect_row(n, i, as_of_ns, max_age) for i, n in enumerate(report["networks"], 1)]
     lines = [
         "# PierOps Fabric 交接复核清单", "",
-        f"Hub 读取时间 {as_of.isoformat()}Z · 网络数 {len(items)} · 后台执行 {paused}",
+        f"Hub 读取时间 {report['as_of']} · 网络数 {len(items)} · 后台执行 {paused}",
         "", "序号仅适用于本报告。覆盖来自留存快照，无法证明当前连通性或验收通过。",
         "告警列为待确认数 / 未关闭数。通知异常仅统计过去 24 小时创建的留存记录。",
     ]

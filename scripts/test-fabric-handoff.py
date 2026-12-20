@@ -29,6 +29,38 @@ class HandoffTests(unittest.TestCase):
         self.report["background_paused"] = True
         self.assertIn("后台执行 已暂停", render(self.data()))
 
+    def test_nanosecond_age_and_clock_order(self):
+        for saved, read, expired, reversed_clock in [
+            ("01:00:00Z", "02:00:00Z", False, False),
+            ("01:00:00.1Z", "02:00:00.100000000Z", False, False),
+            ("01:00:00.100000000Z", "02:00:00.100000001Z", True, False),
+            ("01:00:00.100000001Z", "02:00:00.1Z", False, False),
+            ("01:00:00.100Z", "02:00:00.900Z", True, False),
+            ("01:00:00.000000001Z", "01:00:00Z", False, True),
+            ("01:00:00.9Z", "01:00:00.900000001Z", False, False),
+        ]:
+            with self.subTest(saved=saved, read=read):
+                self.row["evidence"]["saved_at"] = "2026-12-20T" + saved
+                self.report["as_of"] = "2026-12-20T" + read
+                text = render(self.data(), 60)
+                self.assertIn(self.report["as_of"], text)
+                self.assertEqual("快照超过指定时限" in text, expired)
+                self.assertEqual("核对 Hub 时钟" in text, reversed_clock)
+
+    def test_fractional_utc_across_midnight(self):
+        self.row["evidence"]["saved_at"] = "2026-12-31T23:59:59.999999999Z"
+        self.report["as_of"] = "2027-01-01T01:00:00Z"
+        self.assertIn("快照超过指定时限", render(self.data(), 60))
+        self.assertNotIn("快照超过指定时限", render(self.data()))
+
+    def test_invalid_utc_stays_rejected(self):
+        for stamp in ("2026-02-29T00:00:00Z", "2026-12-20T01:00:00.Z",
+                      "2026-12-20T01:00:00.1234567890Z", "2026-12-20T01:00:00+00:00"):
+            with self.subTest(stamp=stamp):
+                self.report["as_of"] = stamp
+                with self.assertRaises(ValueError):
+                    render(self.data())
+
     def test_disallow_unexpected_data(self):
         for field, value in [("name", "internal"), ("last_patrol", "arbitrary"),
                              ("members", True), ("unacknowledged", 2), ("index", 0),

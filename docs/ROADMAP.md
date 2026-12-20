@@ -167,4 +167,4 @@ E10收尾基线 d812562：CI #65（46436663794）四项全部成功，真实Hub/
 
 ## 2026-12-21 · Fabric R1.1 收尾与合并前审查
 
-固定被验提交 c53cc62。[主报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-2026-12-20.md)与[补轮报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-D-SUPPLEMENT-2026-12-21.md)支持双模块竞态检查、前台行为对照及后台自然两轮完整采样。C2 请求计数与中转凭据副本失效记录仍待核对。见[合并前审查](acceptance/FABRIC-MONITORING-R1.1-REVIEW.md)、[Muse 补证单](acceptance/FABRIC-MONITORING-R1.1-C2.md)及[隔离清理规范](acceptance/FABRIC-CLEANUP.md)。单成员巡检准入与离线时间精度待处理。开发分支尚未合并，本轮不改变其他阶段状态。
+固定被验提交 c53cc62。[主报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-2026-12-20.md)与[补轮报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-D-SUPPLEMENT-2026-12-21.md)支持双模块竞态检查、前台行为对照及后台自然两轮完整采样。C2 请求计数与中转凭据副本失效记录仍待核对。见[合并前审查](acceptance/FABRIC-MONITORING-R1.1-REVIEW.md)、[Muse 补证单](acceptance/FABRIC-MONITORING-R1.1-C2.md)及[隔离清理规范](acceptance/FABRIC-CLEANUP.md)。单成员巡检准入和离线时间精度修复已提交开发分支，待定向复验。开发分支尚未合并，本轮不改变其他阶段状态。
