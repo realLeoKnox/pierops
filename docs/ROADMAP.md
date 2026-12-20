@@ -164,3 +164,7 @@ E10收尾基线 d812562：CI #65（46436663794）四项全部成功，真实Hub/
 ## 2026-12-20 · Fabric 可观测性开发分支
 
 开发分支 feature/fabric-batch-inspection 已增加批量核对、拓扑诊断、快照、告警、前台及后台巡检、通知、跨网络总览和交接导出。实现边界见 [Fabric 文档](FABRIC.md)，后续按[巡检与告警验收指南](acceptance/FABRIC-MONITORING.md)隔离验证。此处为开发记录，尚未合入 main 或完成验收，不改变 [五节点复验](acceptance/2026-12-17-5node-18dac64.md) 的遗留结论。
+
+## 2026-12-21 · Fabric R1.1 收尾与合并前审查
+
+固定被验提交 c53cc62。[主报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-2026-12-20.md)与[补轮报告](acceptance/PIEROPS-FABRIC-MONITORING-R1.1-D-SUPPLEMENT-2026-12-21.md)支持双模块竞态检查、前台行为对照及后台自然两轮完整采样。C2 请求计数与中转凭据副本失效记录仍待核对。见[合并前审查](acceptance/FABRIC-MONITORING-R1.1-REVIEW.md)、[Muse 补证单](acceptance/FABRIC-MONITORING-R1.1-C2.md)及[隔离清理规范](acceptance/FABRIC-CLEANUP.md)。单成员巡检准入与离线时间精度待处理。开发分支尚未合并，本轮不改变其他阶段状态。
