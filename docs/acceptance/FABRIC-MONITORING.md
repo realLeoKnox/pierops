@@ -16,7 +16,7 @@
 | M01 | operator 访问总览、导出、快照、告警、计划和通知管理接口，再用 owner 发起跨来源写操作 | 管理请求拒绝，目标状态不变 |
 | M02 | owner 保存纯配置快照，再执行批量核对并附带采样保存 | 配置快照采样数为零，第二份覆盖数与成功采样一致，网络版本未因保存增加 |
 | M03 | 使用同一成员重复引用、另一网络引用、过期引用或旧网络版本保存 | 拒绝整批，无自动降级，不增加快照或告警 |
-| M04 | 在隔离数据中构造首次差异、重复采样、倒序、无采样、更新差异和恢复 | 重复或过旧观测不计数，缺测不恢复，仅更新有效证据触发变化；成员退出单列 |
+| M04 | 在隔离数据中构造首次差异、重复采样、倒序、无采样、更新差异和恢复 | 重复或过旧观测不计数，缺测不恢复，仅更新有效证据触发变化；成员退出单列，同 UUID 重入不继承旧确认，不产生退出恢复通知 |
 | M05 | 确认告警，再用旧快照确认、跨网络确认、确认已关闭项 | 只有匹配最近证据的首次确认成功，后续异常需重新确认，审计与确认一致 |
 | M06 | 保存超过 30 份快照，切换两个网络并分别查看历史 | 单网络各保留最近 30 份，纯配置保存不会替代尚有留存的最近含采样快照 |
 | M07 | 页面计划选择两轮，切换后台并返回 | 不启动后续轮次；已发请求另核对结果。页面关闭不会停用单独授权的 Hub 计划 |
@@ -53,5 +53,5 @@ python3 scripts/fabric-handoff.py /path/to/pierops-fabric-handoff.json --max-age
 - M14 对应 `TestScheduledAuditFailureRollsBackAllEvidence` 和 `TestFabricHandoffRequiresSuccessfulExportAudit`。前者在快照留存已满时拒绝最终审计，检查旧快照、告警、观测时间、通知队列和巡检状态。后者只拒绝导出审计，检查 503 及无下载内容。触发器只用于用例的临时数据库，不在部署环境创建。
 
 - M03 的 `TestMixedExpiredReferencesRejectWholeBatch` 同时提供有效和已过期引用，交换顺序检查整批拒绝与有效引用保留。
-- M08 的 `TestPatrolActivationStepUpAndDisable` 使用临时生成的测试因子和内存路由，核对缺码、错码、正确码及停用。API Key、浏览器和实机仍需独立验证。
+- M08 的 `TestPatrolActivationStepUpAndDisable` 使用临时生成的测试因子和内存路由，核对缺码、错码、正确码及停用。`TestFabricAutomationRequiresOwnerSessionEvenWithValidAPIKey` 先确认临时 API Key 可读取计划，再检查单独使用及混合 owner 会话时均不可启停计划或通知。浏览器和实机仍需独立验证。
 - M12 的 `TestNoticeAuthorizationRecheckedAtClaim` 模拟排队后降权，确认取消项不会因角色恢复而重发。此用例不调用通知渠道。

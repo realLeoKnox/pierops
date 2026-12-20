@@ -1,6 +1,7 @@
 package router
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/access"
+	"github.com/komari-monitor/komari/internal/config"
 	fabricstore "github.com/komari-monitor/komari/internal/fabric"
 	"github.com/pquerna/otp/totp"
 )
@@ -146,5 +148,47 @@ func TestPatrolActivationStepUpAndDisable(t *testing.T) {
 	}
 	if w := roleRequest(router, "owner", http.MethodPost, path, map[string]any{"enabled": false, "version": p.Version}); w.Code != 200 {
 		t.Fatal("cannot disable", w.Code)
+	}
+}
+
+func TestFabricAutomationRequiresOwnerSessionEvenWithValidAPIKey(t *testing.T) {
+	r := operationRouter(t)
+	old, err := config.GetAs[string](config.ApiKeyKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := rand.Text()
+	if err := config.Set(config.ApiKeyKey, key); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := config.Set(config.ApiKeyKey, old); err != nil {
+			t.Error(err)
+		}
+	})
+	request := func(method, path, body string, withSession bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/admin/fabric/networks/1/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		if withSession {
+			req.AddCookie(&http.Cookie{Name: "session_token", Value: "test-session-owner"})
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	// A rejected invalid credential would not demonstrate the session-only gate.
+	if w := request(http.MethodGet, "patrol", "", false); w.Code != http.StatusOK {
+		t.Fatal("API key not authenticated", w.Code)
+	}
+	for _, path := range []string{"patrol", "notices"} {
+		for _, enabled := range []bool{true, false} {
+			for _, mixed := range []bool{true, false} {
+				w := request(http.MethodPost, path, fmt.Sprintf(`{"enabled":%t,"version":0}`, enabled), mixed)
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "owner session required") {
+					t.Errorf("%s enabled=%t mixed=%t status=%d", path, enabled, mixed, w.Code)
+				}
+			}
+		}
 	}
 }

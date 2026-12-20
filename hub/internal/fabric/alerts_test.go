@@ -80,3 +80,53 @@ func TestAlertEvidenceOrderingAndAcknowledgement(t *testing.T) {
 		t.Fatal("cross-network snapshot returned")
 	}
 }
+
+func TestAlertRejoinDoesNotReportRecovery(t *testing.T) {
+	ctx := context.Background()
+	s, p := patrolFixture(t)
+	if err := s.ConfigureNotices(ctx, p.NetworkID, 0, p.Owner, "fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Minute)
+	save := func(rev int64) {
+		t.Helper()
+		at = at.Add(time.Second)
+		obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: at, CommittedRevision: rev}, PeerIssues: map[string]int{"missing": 1}}
+		if _, err := s.SaveSnapshot(ctx, p.NetworkID, rev, p.Owner, map[string]SnapshotObservation{"node-a": obs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(p.Revision)
+	prior, err := s.Alerts(p.NetworkID)
+	if err != nil || len(prior) != 1 {
+		t.Fatal("fixture alert", err)
+	}
+	if err := s.AcknowledgeAlert(ctx, p.NetworkID, prior[0].ID, prior[0].LastSnapshot, p.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseNodeIPReviewed(p.NetworkID, "node-a", p.Revision, p.Owner); err != nil {
+		t.Fatal(err)
+	}
+	// No intervening snapshot records the absence. The new allocation must
+	// still start its own incident even though the UUID and signal are identical.
+	if _, err := s.AllocateNodeIP(p.NetworkID, "node-a", ""); err != nil {
+		t.Fatal(err)
+	}
+	net, err := s.GetNetwork(p.NetworkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(net.Revision)
+	rows, err := s.Alerts(p.NetworkID)
+	if err != nil || len(rows) != 2 {
+		t.Fatal("expected separate incidents", err)
+	}
+	current, old := rows[0], rows[1]
+	if old.ID != prior[0].ID || old.Closure != "left" || old.AcknowledgedAt == nil || current.ClosedAt != nil || current.AcknowledgedAt != nil || current.Hits != 1 || current.AllocationID == old.AllocationID {
+		t.Fatal("membership identity conflated")
+	}
+	_, notices, err := s.Notices(p.NetworkID)
+	if err != nil || len(notices) != 2 || notices[0].Opened != 1 || notices[0].Cleared != 0 {
+		t.Fatal("unexpected recovery digest", err)
+	}
+}
