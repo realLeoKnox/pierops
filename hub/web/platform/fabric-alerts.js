@@ -131,7 +131,7 @@ const noticePanel = (() => {
   const otp = byId('noticeOTP');
   const refresh = byId('noticeRefresh');
   const rows = byId('noticeRows');
-  const states = {pending:'待发送',sending:'发送中',accepted:'渠道已接受',failed:'渠道调用失败',
+  const states = {pending:'待发送',sending:'已领取，尚无投递结果',accepted:'渠道已接受',failed:'渠道调用失败',
     unknown:'结果未知',overflow:'排队超限',unavailable:'渠道不可用或已切换',cancelled:'已取消',expired:'排队超时'};
   let network = 0;
   let serial = 0;
@@ -184,8 +184,10 @@ const noticePanel = (() => {
       button.textContent = enabled ? '停用并取消排队通知' : '授权发送告警与恢复通知';
       code.hidden = enabled || button.hidden;
       for (const r of result.records) {
+        const label = r.pending_closure === 'unknown' ? '投递超时，结果未知，待关闭' :
+          r.pending_closure === 'expired' ? '排队已逾期，待关闭' : (states[r.state] || '未知');
         rows.appendChild(el('li',fmtTime(r.created_at) + ' · 快照 #' + r.snapshot +
-          ' · 新增 ' + r.opened + ' · 恢复 ' + r.cleared + ' · ' + (states[r.state] || '未知')));
+          ' · 新增 ' + r.opened + ' · 恢复 ' + r.cleared + ' · ' + label));
       }
     } catch (err) {
       if (stale()) return;

@@ -20,15 +20,16 @@ type NoticePolicy struct {
 
 // A snapshot generates at most one digest. Never copy member or channel details.
 type AlertNotice struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	NetworkID uint      `gorm:"index" json:"network_id"`
-	Snapshot  uint      `gorm:"uniqueIndex" json:"snapshot"`
-	Version   uint      `json:"-"`
-	Opened    int       `json:"opened"`
-	Cleared   int       `json:"cleared"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	State     string    `gorm:"index" json:"state"`
+	PendingClosure string    `gorm:"-" json:"pending_closure,omitempty"`
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	NetworkID      uint      `gorm:"index" json:"network_id"`
+	Snapshot       uint      `gorm:"uniqueIndex" json:"snapshot"`
+	Version        uint      `json:"-"`
+	Opened         int       `json:"opened"`
+	Cleared        int       `json:"cleared"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	State          string    `gorm:"index" json:"state"`
 }
 
 func queueNotice(tx *gorm.DB, snap FabricSnapshot, opened, cleared int) error {
@@ -66,6 +67,21 @@ func queueNotice(tx *gorm.DB, snap FabricSnapshot, opened, cleared int) error {
 	return nil
 }
 
+const (
+	noticeSendingTimeout = 2 * time.Minute
+	noticeQueueTimeout   = 15 * time.Minute
+)
+
+func (n AlertNotice) pendingClosure(now time.Time) string {
+	switch {
+	case n.State == "sending" && n.UpdatedAt.Before(now.Add(-noticeSendingTimeout)):
+		return "unknown"
+	case n.State == "pending" && n.CreatedAt.Before(now.Add(-noticeQueueTimeout)):
+		return "expired"
+	}
+	return ""
+}
+
 func (s *Store) Notices(network uint) (NoticePolicy, []AlertNotice, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -75,6 +91,10 @@ func (s *Store) Notices(network uint) (NoticePolicy, []AlertNotice, error) {
 		return p, nil, err
 	}
 	err := s.db.Where("network_id = ?", network).Order("id DESC").Limit(100).Find(&rows).Error
+	now := time.Now().UTC()
+	for i := range rows {
+		rows[i].PendingClosure = rows[i].pendingClosure(now)
+	}
 	return p, rows, err
 }
 
@@ -135,10 +155,10 @@ func (s *Store) ClaimNotice(ctx context.Context, channel string) (AlertNotice, e
 	var item AlertNotice
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
-		if err := tx.Model(&AlertNotice{}).Where("state = ? AND updated_at < ?", "sending", now.Add(-2*time.Minute)).Update("state", "unknown").Error; err != nil {
+		if err := tx.Model(&AlertNotice{}).Where("state = ? AND updated_at < ?", "sending", now.Add(-noticeSendingTimeout)).Update("state", "unknown").Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&AlertNotice{}).Where("state = ? AND created_at < ?", "pending", now.Add(-15*time.Minute)).Update("state", "expired").Error; err != nil {
+		if err := tx.Model(&AlertNotice{}).Where("state = ? AND created_at < ?", "pending", now.Add(-noticeQueueTimeout)).Update("state", "expired").Error; err != nil {
 			return err
 		}
 		if err := tx.Where("state = ?", "pending").Order("id").Limit(1).Find(&item).Error; err != nil || item.ID == 0 {

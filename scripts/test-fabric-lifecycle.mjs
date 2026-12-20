@@ -354,3 +354,19 @@ test('patrol filter includes overdue plans even without a previous run',async ()
   assert.match(get('overviewRows').children[0].children[0].textContent,/#1/);
   assert.equal(writes.length,0);
 });
+
+test('paused notice history distinguishes stale delivery and queue records',async () => {
+  const row = {network_id:1,created_at:'2026-12-20T02:00:00Z',opened:1,cleared:0};
+  const {get,writes} = await page({read:path => path.endsWith('/notices') ? ok({
+    paused:true,policy:{network_id:1,enabled:true},records:[
+      {...row,snapshot:2,state:'sending',pending_closure:'unknown'},
+      {...row,snapshot:1,state:'pending',pending_closure:'expired'}
+    ]
+  }) : undefined});
+  await expand(get,'noticeBox');
+  const rows = get('noticeRows').children;
+  assert.match(rows[0].textContent,/结果未知，待关闭/);
+  assert.match(rows[1].textContent,/排队已逾期，待关闭/);
+  assert.equal(get('noticeSwitch').hidden,false);
+  assert.equal(writes.length,0);
+});

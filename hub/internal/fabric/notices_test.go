@@ -87,3 +87,39 @@ func TestNoticeAuthorizationRecheckedAtClaim(t *testing.T) {
 		t.Fatal("cancelled delivery repeated", err)
 	}
 }
+
+func TestNoticeRecoveryPreview(t *testing.T) {
+	s, p := patrolFixture(t)
+	now := time.Now().UTC()
+	items := []AlertNotice{
+		{NetworkID: p.NetworkID, Snapshot: 1, State: "pending", CreatedAt: now.Add(-15 * time.Minute)},
+		{NetworkID: p.NetworkID, Snapshot: 2, State: "sending", UpdatedAt: now.Add(-2 * time.Minute)},
+	}
+	for i, want := range []string{"expired", "unknown"} {
+		if items[i].pendingClosure(now) != "" || items[i].pendingClosure(now.Add(time.Second)) != want {
+			t.Fatal("unexpected timeout boundary", want)
+		}
+		items[i].CreatedAt = now.Add(-time.Hour)
+		items[i].UpdatedAt = now.Add(-time.Hour)
+		if err := s.db.Create(&items[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PIEROPS_FABRIC_PAUSED", "true")
+	for i := 0; i < 2; i++ {
+		_, rows, err := s.Notices(p.NetworkID)
+		if err != nil || len(rows) != 2 || rows[0].State != "sending" || rows[0].PendingClosure != "unknown" ||
+			rows[1].State != "pending" || rows[1].PendingClosure != "expired" {
+			t.Fatal("unexpected paused preview", rows, err)
+		}
+	}
+	t.Setenv("PIEROPS_FABRIC_PAUSED", "false")
+	if claim, err := s.ClaimNotice(context.Background(), "fixture"); err != nil || claim.ID != 0 {
+		t.Fatal("unexpected claim after resume", claim, err)
+	}
+	_, rows, err := s.Notices(p.NetworkID)
+	if err != nil || len(rows) != 2 || rows[0].State != "unknown" || rows[1].State != "expired" ||
+		rows[0].PendingClosure != "" || rows[1].PendingClosure != "" {
+		t.Fatal("unexpected final notice state", rows, err)
+	}
+}
