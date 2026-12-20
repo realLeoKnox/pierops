@@ -133,3 +133,7 @@ E10 增加 owner 只读活动状态面板；候选 ACK、活动自报和签名�
 2. 根据 `uname -m` 选择 x86_64 对应 amd64、aarch64 对应 arm64。解压选定包到独立空目录，在包内再次执行 `sha256sum -c SHA256SUMS`，核对 BUILD.json 提交与工具链。macOS 可使用 `shasum -a 256 -c SHA256SUMS`。
 3. 记录现有服务版本、二进制摘要与可用回退副本。保留节点身份和本地策略。Helper 独立审查，不因包中包含它而开启新能力。逐机核对重连、证书、实际进程文件摘要和 Peer。验收时分别记录 Agent 与 Helper。
 4. 本地可在目标提交执行 `make agent-linux`，输出位于 bin/releases/pierops-acceptance-短提交号。仅使用 Git 归档的已提交输入，工作目录中的额外配置不会打包。构建时间等字段会使独立构建的压缩包摘要不同。
+
+## Fabric 隔离验收与回收
+
+使用[逐机清理规范](acceptance/FABRIC-CLEANUP.md)登记运行前基线、测试账号和进程权限。验收结束后分别核对接口、策略规则、各路由表、nftables、自动重启、凭据副本与共享资源。Helper 拒绝接管时保留现场，先确认所有权。恢复测试库前按 [Fabric 暂停说明](FABRIC.md)隔离出站并暂停所有 Hub 实例。
