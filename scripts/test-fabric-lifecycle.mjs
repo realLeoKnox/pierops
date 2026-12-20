@@ -36,7 +36,7 @@ class Element {
   close() { this.open = false; }
 }
 
-async function page({role = 'owner', write, plan, status, read} = {}) {
+async function page({role = 'owner', write, plan, status, read, timers = {setTimeout,clearTimeout}} = {}) {
   const ids = new Map([...source('html').matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Element()]));
   const get = id => ids.get(id);
   const writes = [];
@@ -62,7 +62,7 @@ async function page({role = 'owner', write, plan, status, read} = {}) {
   doc.createElement = () => new Element();
   get('overviewFilter').value = 'all';
   get('alertFilter').value = 'active';
-  vm.runInNewContext(bundle, {document:doc, window:new Element(), AbortController, setTimeout, clearTimeout,
+  vm.runInNewContext(bundle, {document:doc, window:new Element(), AbortController, ...timers,
     URLSearchParams, location:{search:''}, fetch});
   await tick();
   assert.ok(get('statusBox').hidden, get('statusBox').textContent);
@@ -370,3 +370,64 @@ test('paused notice history distinguishes stale delivery and queue records',asyn
   assert.equal(get('noticeSwitch').hidden,false);
   assert.equal(writes.length,0);
 });
+
+for (const hide of [false,true]) {
+  test('sampled foreground patrol after first save: ' + (hide ? 'hide and return' : 'stay visible'),async () => {
+    // Control just the five-minute interval. Request deadlines keep their real timers.
+    const pending = new Set();
+    const timers = {
+      setTimeout(fn,ms) {
+        if (ms !== 300000) return setTimeout(fn,ms);
+        pending.add(fn);
+        return fn;
+      },
+      clearTimeout(id) {
+        if (!pending.delete(id)) clearTimeout(id);
+      }
+    };
+    const snapshots = [];
+    const {get,doc,writes} = await page({timers,
+      read:path => path.endsWith('/snapshots') ? ok(snapshots) : undefined,
+      write:path => {
+        const id = snapshots.length + 1;
+        if (path.endsWith('/inspection')) {
+          const ips = ['10.0.0.2/32'];
+          return ok({...inspection(),sample_ref:'sample-' + id,
+            peers:[{fingerprint:'c'.repeat(64),expected:ips,observed:ips,state:'match'}]});
+        }
+        if (!path.endsWith('/snapshots')) throw Error(path);
+        const row = {network_id:1,id,revision:7,members:1,samples:1,created_at:new Date().toISOString()};
+        snapshots.unshift(row);
+        return ok(row);
+      }
+    });
+    get('patrolInterval').value='5';
+    get('patrolRounds').value='2';
+    get('patrolStart').click();
+    await tick();
+    assert.equal(snapshots.length,1);
+    assert.deepEqual(JSON.parse(writes[1].body).sample_refs,['sample-1']);
+    assert.match(get('patrolStatus').textContent,/下一轮/);
+    assert.equal(pending.size,1);
+    if (hide) {
+      doc.hidden=true;
+      doc.listeners.visibilitychange();
+      doc.hidden=false;
+      doc.listeners.visibilitychange();
+      assert.equal(pending.size,0);
+      assert.match(get('patrolStatus').textContent,/停止/);
+    }
+    for (const fire of [...pending]) {
+      pending.delete(fire);
+      await fire();
+    }
+    await tick();
+    assert.equal(pending.size,0);
+    assert.equal(writes.length,hide ? 2 : 4);
+    assert.equal(snapshots.length,hide ? 1 : 2);
+    if (!hide) {
+      assert.deepEqual(JSON.parse(writes[3].body).sample_refs,['sample-2']);
+      assert.match(get('patrolStatus').textContent,/已完成 2 轮/);
+    }
+  });
+}

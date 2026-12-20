@@ -1529,3 +1529,8 @@
 
 - 基于 fd04608 的 R1 报告，agent/internal/nethelper 测试按唯一允许 UID 选择不同的模拟 UID，保留已消费票据与 unauthorized 断言。agent/server 的 Unix 命令测试预检账号数据库的主目录，缺失时明确失败，不以临时目录替换执行策略。hub/internal/provisioninge2e 记录三次构建耗时及总预算、上下文状态，不扩大超时或跳过范围。
 - 静态核对 uidAllowed、PrepareCommand、测试账号初始化与超时上下文，Go 格式和差异空白检查通过。未运行测试、构建、CI、部署或通知。需以普通账号和 UID 65534 分别复验适用用例。对应提交为本次提交。
+
+### 143 · 2026-12-20 · R1.1 巡检对照回归
+
+- 基于 7140146，scripts/test-fabric-lifecycle.mjs 为 M07 增加有效 Peer 与逐轮采样引用，首轮保存后对比持续可见与隐藏再返回，仅接管五分钟计时器。hub/internal/fabric/patrol_test.go 为 M09 检查下一轮时间和提前领取拒绝，保留原断言。
+- 静态核对采样校验、快照引用、visibilitychange、finishPatrol 的秒级时间和领取条件，Go 格式与差异空白检查通过。用例未执行，真实页面与自然等待另交 Muse。未构建、运行 CI、部署或发送通知。对应提交为本次提交。

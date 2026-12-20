@@ -75,7 +75,9 @@ func TestPatrolRevocationAndAtomicSnapshot(t *testing.T) {
 				t.Fatal("revoked grant still usable")
 			}
 			obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
+			earliest := time.Now().Add(15 * time.Minute).Unix()
 			err := s.SavePatrol(ctx, p, map[string]SnapshotObservation{"node-a": obs})
+			latest := time.Now().Add(15 * time.Minute).Unix()
 			if (mode == "success") != (err == nil) {
 				t.Fatal("unexpected save result", err)
 			}
@@ -96,6 +98,13 @@ func TestPatrolRevocationAndAtomicSnapshot(t *testing.T) {
 			next, runs, err := s.PatrolStatus(p.NetworkID)
 			if err != nil || len(rows) != 1 || len(alerts) != 1 || len(runs) != 1 || runs[0].Snapshot != rows[0].ID || next.Remaining != 1 || next.Running != 0 || next.Next <= time.Now().Unix() {
 				t.Fatal("inconsistent successful run", err)
+			}
+			if runs[0].Finished == nil || next.Next < earliest || next.Next > latest ||
+				next.Next < runs[0].Finished.Add(15*time.Minute).Unix() {
+				t.Fatal("second round must be scheduled 15 minutes after completion", next, runs[0])
+			}
+			if early, err := s.ClaimPatrol(ctx); err != nil || early.Running != 0 {
+				t.Fatal("second round claimed before its scheduled time", early, err)
 			}
 		})
 	}
