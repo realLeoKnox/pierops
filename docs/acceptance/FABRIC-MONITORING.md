@@ -1,6 +1,6 @@
 # Fabric 巡检与告警验收指南
 
-下一轮按[第一轮隔离验收计划](FABRIC-MONITORING-R1.md)分批执行，本页保留逐项判据。
+[第一轮计划](FABRIC-MONITORING-R1.md)与 [R1 报告](PIEROPS-FABRIC-MONITORING-R1-2026-12-20.md)保留历史结论。下一轮按 [R1.1 复验任务书](FABRIC-MONITORING-R1.1.md)执行，本页保留逐项判据。
 
 本页用于开发分支下一轮隔离验收。所有项目初始为 **未执行**。操作前固定实际提交、镜像摘要、Hub 与 Agent 版本、架构、构建标签及数据库副本来源。2026-12-17 五节点复验记录不能替代本轮结果。
 

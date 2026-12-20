@@ -1534,3 +1534,8 @@
 
 - 基于 7140146，scripts/test-fabric-lifecycle.mjs 为 M07 增加有效 Peer 与逐轮采样引用，首轮保存后对比持续可见与隐藏再返回，仅接管五分钟计时器。hub/internal/fabric/patrol_test.go 为 M09 检查下一轮时间和提前领取拒绝，保留原断言。
 - 静态核对采样校验、快照引用、visibilitychange、finishPatrol 的秒级时间和领取条件，Go 格式与差异空白检查通过。用例未执行，真实页面与自然等待另交 Muse。未构建、运行 CI、部署或发送通知。对应提交为本次提交。
+
+### 144 · 2026-12-20 · R1.1 Muse 复验交接
+
+- 新增 docs/acceptance/FABRIC-MONITORING-R1.1.md，更新 FABRIC-MONITORING.md 入口，保留 fd04608 原报告。被验提交 c53cc62，列出 UID 对照、双模块 make test-race、有效采样准入、M07 可见性对照、M09 自然两轮与清理证据。
+- 静态核对测试名称、Makefile、接口字段、调度基准和文档路径。对照 12bd8a5，差异限于测试及文档。检查与 origin/main 的差异空白，未作合并。未运行测试、构建、CI、部署或发送通知。全部复验结果待 Muse 回传。对应提交为本次提交。
