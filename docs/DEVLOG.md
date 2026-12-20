@@ -1504,3 +1504,8 @@
 
 - 基于 54803c6，补充 hub/web/router/fabric_monitoring_test.go 中有效 API Key 单独或混合 owner 会话的启停拒绝用例，以及 hub/internal/fabric/alerts_test.go 中同 UUID 退出再加入、两次采样间没有空窗快照的告警与通知用例。更新验收 M04、M08。
 - 静态核对认证优先级、会话限制、分配标识和告警关闭条件。按要求未运行用例、构建、CI、部署或外发。实际结果待隔离验收。对应提交为本次提交。
+
+### 138 · 2026-12-20 · Fabric 通知配置只读查询
+
+- 基于 72bef61，修正 web/fabric/notices.go 原先分两次带默认值读取全局设置的行为。GetAs 在读取失败时可能回写默认值。现在通过一次 GetMany 查询开关和渠道，两个默认值均为 nil，缺失或类型不符时禁用这次投递，不改变全局设置。
+- 在 web/router/fabric_monitoring_test.go 增加无全局设置、仅有开启标志时的状态查询用例。静态比对 internal/config 的读取和默认值写入分支，未运行测试、构建、CI、部署或发送通知。旧库中非布尔开关需按标准格式保存后方可生效。对应提交为本次提交。

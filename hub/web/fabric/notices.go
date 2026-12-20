@@ -22,12 +22,18 @@ import (
 // The global sender silently returns nil when disabled. Resolve eligibility
 // explicitly so that only a channel call can produce an accepted result.
 func noticeChannel() (string, string) {
-	enabled, err := config.GetAs[bool](config.NotificationEnabledKey, false)
-	if err != nil || !enabled {
+	// Read both settings together. Nil defaults prevent GetMany from writing
+	// settings during a status query or background poll.
+	settings, err := config.GetMany(map[string]any{
+		config.NotificationEnabledKey: nil,
+		config.NotificationMethodKey:  nil,
+	})
+	if err != nil {
 		return "", ""
 	}
-	method, err := config.GetAs[string](config.NotificationMethodKey, "none")
-	if err != nil || method == "" || method == "none" || !messageSender.NotificationChannelRegistered(method) {
+	enabled, _ := settings[config.NotificationEnabledKey].(bool)
+	method, _ := settings[config.NotificationMethodKey].(string)
+	if !enabled || method == "" || method == "none" || !messageSender.NotificationChannelRegistered(method) {
 		return "", ""
 	}
 	cfg, err := database.GetMessageSenderConfigByName(method)

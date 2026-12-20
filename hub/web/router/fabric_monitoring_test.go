@@ -192,3 +192,49 @@ func TestFabricAutomationRequiresOwnerSessionEvenWithValidAPIKey(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticeStatusDoesNotSeedGlobalSettings(t *testing.T) {
+	r := operationRouter(t)
+	db := dbcore.GetDBInstance()
+	keys := []string{config.NotificationEnabledKey, config.NotificationMethodKey}
+	var original []config.ConfigItem
+	if err := db.Where("key IN ?", keys).Find(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	clearSettings := func() {
+		t.Helper()
+		if err := db.Where("key IN ?", keys).Delete(&config.ConfigItem{}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		clearSettings()
+		if len(original) > 0 {
+			if err := db.Create(&original).Error; err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	clearSettings()
+	for _, enabled := range []bool{false, true} {
+		if enabled {
+			if err := db.Create(&config.ConfigItem{Key: config.NotificationEnabledKey, Value: "true"}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := roleRequest(r, "owner", http.MethodGet, "/api/admin/fabric/networks/1/notices", nil)
+		if w.Code != http.StatusOK {
+			t.Fatal("status lookup failed", w.Code)
+		}
+		var rows []config.ConfigItem
+		if err := db.Where("key IN ?", keys).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !enabled && len(rows) != 0 {
+			t.Fatal("lookup seeded notification settings")
+		}
+		if enabled && (len(rows) != 1 || rows[0].Key != config.NotificationEnabledKey || rows[0].Value != "true") {
+			t.Fatal("lookup changed notification settings")
+		}
+	}
+}
