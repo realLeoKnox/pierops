@@ -9,6 +9,7 @@ import (
 
 // Overview is intentionally narrower than the per-network diagnostic APIs.
 type Overview struct {
+	PendingClosure string          `json:"pending_closure,omitempty"`
 	NetworkID      uint            `json:"network_id"`
 	Name           string          `json:"name"`
 	Revision       int64           `json:"revision"`
@@ -72,12 +73,13 @@ func (s *Store) Overview(ctx context.Context, now time.Time) ([]Overview, error)
 			}
 		}
 		var plans []PatrolPlan
-		if err := tx.Select("network_id", "remaining", "revision").Where("remaining > 0").Find(&plans).Error; err != nil {
+		if err := tx.Select("network_id", "remaining", "revision", "running", "next_unix", "lease_unix").Where("remaining > 0").Find(&plans).Error; err != nil {
 			return err
 		}
 		for _, p := range plans {
 			if o := byID[p.NetworkID]; o != nil {
 				o.Remaining, o.PlanRevision = p.Remaining, p.Revision
+				o.PendingClosure = p.PendingClosure(now)
 			}
 		}
 		var runs []PatrolRun

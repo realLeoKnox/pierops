@@ -137,6 +137,12 @@ patrolPanel = (() => {
   return {open, reset, halt, interrupt:() => finish('核对已中断或切换为手动操作，巡检已停止。')};
 })();
 
+function pendingPatrolLabel(reason) {
+  if (reason === 'interrupted') return '执行期限已过，待标记中断';
+  if (reason === 'expired') return '等待已逾期，待关闭';
+  return '';
+}
+
 schedulePanel = (() => {
   const box = byId('scheduleBox');
   const status = byId('scheduleStatus');
@@ -145,7 +151,7 @@ schedulePanel = (() => {
   const refresh = byId('scheduleRefresh');
   const stop = byId('scheduleStop');
   const runs = byId('scheduleRuns');
-  const outcomes = {running:'执行中', completed:'采样完整', partial:'部分采样', cancelled:'已停用',
+  const outcomes = {completed:'采样完整', partial:'部分采样', cancelled:'已停用',
     interrupted:'执行中断', expired:'计划逾期', stale:'网络版本变化', unavailable:'未取得有效采样',
     denied:'授权失效', not_saved:'未能保存'};
   let generation = 0;
@@ -214,15 +220,20 @@ schedulePanel = (() => {
       const active = p.remaining > 0;
       stop.hidden = !active;
       setup.hidden = result.paused || active || !members || members > 256;
+      const pending = pendingPatrolLabel(result.pending_closure);
+      const timing = pending || (p.running ? '已领取 #' + p.running :
+        p.next ? '最早执行 ' + fmtTime(new Date(p.next * 1000).toISOString()) : '暂无执行时间');
       status.textContent = active ? '计划 rev ' + p.revision + ' · 每 ' + p.minutes + ' 分钟 · 剩余 ' +
-        p.remaining + ' 轮（含执行中） · ' + (p.running ? '执行中 #' + p.running :
-          '最早执行 ' + fmtTime(new Date(p.next * 1000).toISOString())) :
+        p.remaining + ' 轮（含已领取） · ' + timing :
         (setup.hidden ? '未启用，成员数需在 1 到 256 之间。' : '未启用。首次将在下一次可用的调度周期运行。');
       if (result.paused) status.textContent = 'Hub 已暂停后台执行。' +
         (active ? '保留计划，剩余 ' + p.remaining + ' 轮，可停用。' : '未启用计划。');
+      if (result.paused && pending) status.textContent += ' ' + pending + '。';
       for (const r of result.runs) {
+        const label = r.outcome === 'running' ?
+          ((r.id === p.running && pending) || '已领取，尚无完成记录') : (outcomes[r.outcome] || '未知');
         runs.appendChild(el('li','#' + r.id + ' · rev ' + r.revision + ' · ' + fmtTime(r.started) +
-          (r.finished ? ' → ' + fmtTime(r.finished) : '') + ' · ' + (outcomes[r.outcome] || '未知') +
+          (r.finished ? ' → ' + fmtTime(r.finished) : '') + ' · ' + label +
           (r.snapshot ? ' · 快照 #' + r.snapshot + ' · 采样 ' + r.samples + '/' + r.members : '')));
       }
     } catch (err) {

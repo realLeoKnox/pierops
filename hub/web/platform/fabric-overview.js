@@ -8,7 +8,7 @@ overviewPanel = (() => {
   const query = byId('overviewSearch');
   const filter = byId('overviewFilter');
   const refresh = byId('overviewRefresh');
-  const outcomes = {completed:'完整',partial:'部分采样',running:'执行中',interrupted:'中断',
+  const outcomes = {completed:'完整',partial:'部分采样',running:'已领取，尚无完成记录',interrupted:'中断',
     cancelled:'已停用',expired:'逾期',stale:'版本变化',unavailable:'无采样',denied:'授权失效',not_saved:'保存失败'};
   let response = null;
   let serial = 0;
@@ -26,7 +26,7 @@ overviewPanel = (() => {
 
   const coverage = n => !n.evidence || n.evidence.revision !== n.revision ||
     n.evidence.samples !== n.members || n.evidence.members !== n.members;
-  const patrol = n => (n.remaining > 0 && n.plan_revision !== n.revision) ||
+  const patrol = n => !!n.pending_closure || (n.remaining > 0 && n.plan_revision !== n.revision) ||
     (n.last_run && !['completed','cancelled','running'].includes(n.last_run.outcome));
   const filters = {all:() => true, alerts:n => n.unread > 0, coverage, patrol, delivery:n => n.delivery_issues > 0};
 
@@ -77,8 +77,8 @@ overviewPanel = (() => {
         e ? fmtTime(e.created_at) : '',coverage(n));
       cell(n.active + ' 条','待确认 ' + n.unread,n.unread);
       cell(n.remaining ? '剩余 ' + n.remaining + ' 轮' : '未启用',
-        n.remaining && n.plan_revision !== n.revision ? '计划版本已过期' :
-          n.last_run ? '最近 · ' + (outcomes[n.last_run.outcome] || '未知') : '无记录',patrol(n));
+        pendingPatrolLabel(n.pending_closure) || (n.remaining && n.plan_revision !== n.revision ? '计划版本已过期' :
+          n.last_run ? '最近 · ' + (outcomes[n.last_run.outcome] || '未知') : '无记录'),patrol(n));
       cell(n.notices ? '已启用' : '未启用','待发送或在途 ' + n.queued + ' · 异常 ' + n.delivery_issues,n.delivery_issues);
       const links = el('td');
       const group = el('div',null,'row');

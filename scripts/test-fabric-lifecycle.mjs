@@ -327,3 +327,30 @@ test('background grants use current revision and never put the OTP into the plan
   assert.equal(writes[0].headers['X-2FA-Code'],'654321');
   assert.deepEqual(JSON.parse(writes[0].body),{version:9,enabled:true,base_revision:7,minutes:30,rounds:3});
 });
+
+test('paused patrol distinguishes an expired lease from a finalized interruption',async () => {
+  const {get,writes} = await page({read:path => path.endsWith('/patrol') ? ok({
+    paused:true,pending_closure:'interrupted',plan:{network_id:1,remaining:1,running:8},
+    runs:[{id:8,network_id:1,outcome:'running',revision:7,started:'2026-12-20T02:00:00Z'}]
+  }) : undefined});
+  await expand(get,'scheduleBox');
+  assert.match(get('scheduleStatus').textContent,/暂停.*待标记中断/);
+  assert.match(get('scheduleRuns').children[0].textContent,/待标记中断/);
+  assert.equal(get('scheduleStop').hidden,false);
+  assert.equal(writes.length,0);
+});
+
+test('patrol filter includes overdue plans even without a previous run',async () => {
+  const row = {name:'sample',revision:7,members:1,active:0,unread:0,remaining:1,plan_revision:7,queued:0,delivery_issues:0};
+  const {get,writes} = await page({read:path => path.endsWith('/overview') ? ok({
+    as_of:'2026-12-20T12:00:00Z',networks:[
+      {...row,network_id:1,pending_closure:'expired'}, {...row,network_id:2}
+    ]
+  }) : undefined});
+  await expand(get,'overviewBox');
+  get('overviewFilter').value='patrol';
+  get('overviewFilter').listeners.change();
+  assert.equal(get('overviewRows').children.length,1);
+  assert.match(get('overviewRows').children[0].children[0].textContent,/#1/);
+  assert.equal(writes.length,0);
+});

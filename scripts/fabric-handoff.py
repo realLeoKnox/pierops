@@ -9,7 +9,7 @@ import sys
 
 LIMIT = 2 * 1024 * 1024
 PATROL = {
-    "completed": "采样完整", "partial": "部分采样", "running": "执行中",
+    "completed": "采样完整", "partial": "部分采样", "running": "已领取，尚无完成记录",
     "interrupted": "中断", "cancelled": "已停用", "expired": "逾期",
     "stale": "版本变化", "unavailable": "无有效采样", "denied": "授权失效",
     "not_saved": "保存失败", "unknown": "状态未知", "none": "无记录",

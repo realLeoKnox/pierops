@@ -126,6 +126,22 @@ func TestPatrolRecoveryDoesNotDispatchExpiredWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Setenv("PIEROPS_FABRIC_PAUSED", "true")
+		now := time.Now().UTC()
+		held, history, err := restarted.PatrolStatus(p.NetworkID)
+		if err != nil || held.PendingClosure(now) != want {
+			t.Fatal("unexpected pending closure", want, held, err)
+		}
+		summary, err := restarted.Overview(ctx, now)
+		if err != nil || len(summary) != 1 || summary[0].PendingClosure != want {
+			t.Fatal("unexpected overview", want, summary, err)
+		}
+		again, after, err := restarted.PatrolStatus(p.NetworkID)
+		if err != nil || again != held || len(after) != len(history) ||
+			(held.Running != 0 && (len(after) == 0 || after[0].Outcome != "running")) {
+			t.Fatal("read changed restored patrol", again, after, err)
+		}
+		t.Setenv("PIEROPS_FABRIC_PAUSED", "false")
 		for i := 0; i < 2; i++ {
 			claim, err := restarted.ClaimPatrol(ctx)
 			if err != nil || claim.Running != 0 {

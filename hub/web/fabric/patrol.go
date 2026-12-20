@@ -24,7 +24,7 @@ func HandlePatrol(c *gin.Context) {
 		api.RespondError(c, 500, "schedule unavailable")
 		return
 	}
-	api.RespondSuccess(c, gin.H{"paused": store.BackgroundPaused(), "plan": p, "runs": runs})
+	api.RespondSuccess(c, gin.H{"paused": store.BackgroundPaused(), "pending_closure": p.PendingClosure(time.Now()), "plan": p, "runs": runs})
 }
 
 func HandleConfigurePatrol(c *gin.Context) {

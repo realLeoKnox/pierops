@@ -22,6 +22,24 @@ type PatrolPlan struct {
 	Until     int64  `gorm:"column:lease_unix" json:"until"`
 }
 
+// PendingClosure describes what the scheduler would close at the supplied
+// Hub time. Reading a restored database must not finalize or claim a run.
+func (p PatrolPlan) PendingClosure(now time.Time) string {
+	if p.Remaining <= 0 {
+		return ""
+	}
+	if p.Running != 0 {
+		if p.Until <= now.Unix() {
+			return "interrupted"
+		}
+		return ""
+	}
+	if p.Next <= now.Unix()-3600 {
+		return "expired"
+	}
+	return ""
+}
+
 type PatrolRun struct {
 	ID        uint       `gorm:"primaryKey" json:"id"`
 	NetworkID uint       `gorm:"index" json:"network_id"`
@@ -133,6 +151,7 @@ func (s *Store) ClaimPatrol(ctx context.Context) (PatrolPlan, error) {
 			p = PatrolPlan{}
 			return err
 		}
+		expired := p.PendingClosure(now) == "expired"
 		r := PatrolRun{NetworkID: p.NetworkID, Revision: p.Revision, Started: now, Outcome: "running"}
 		if err := tx.Create(&r).Error; err != nil {
 			return err
@@ -148,7 +167,7 @@ func (s *Store) ClaimPatrol(ctx context.Context) (PatrolPlan, error) {
 		}
 		// Close overdue waiting plans in the claim transaction. They must
 		// never become dispatchable, even to a different worker.
-		if now.Unix()-p.Next >= 3600 {
+		if expired {
 			if err := finishPatrol(tx, p, "expired", nil); err != nil {
 				return err
 			}

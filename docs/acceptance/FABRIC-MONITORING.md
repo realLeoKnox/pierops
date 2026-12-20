@@ -55,3 +55,4 @@ python3 scripts/fabric-handoff.py /path/to/pierops-fabric-handoff.json --max-age
 - M03 的 `TestMixedExpiredReferencesRejectWholeBatch` 同时提供有效和已过期引用，交换顺序检查整批拒绝与有效引用保留。
 - M08 的 `TestPatrolActivationStepUpAndDisable` 使用临时生成的测试因子和内存路由，核对缺码、错码、正确码及停用。`TestFabricAutomationRequiresOwnerSessionEvenWithValidAPIKey` 先确认临时 API Key 可读取计划，再检查单独使用及混合 owner 会话时均不可启停计划或通知。浏览器和实机仍需独立验证。
 - M12 的 `TestNoticeAuthorizationRecheckedAtClaim` 模拟排队后降权，确认取消项不会因角色恢复而重发。此用例不调用通知渠道。
+- M10、M15 恢复时先暂停，在执行期限到达和等待满一小时两种情况下分别刷新两次。确认总览巡检异常筛选和详情显示待标记中断、待关闭，计划版本、剩余轮数及历史记录不变。分别保留和停用计划，恢复调度后核对最终结果，已停用项不得重放。交接摘要 v1 的 `running` 不证明进程存活。
