@@ -36,7 +36,10 @@ class Element {
   close() { this.open = false; }
 }
 
-async function page({role = 'owner', write, plan, status, read, timers = {setTimeout,clearTimeout}} = {}) {
+const spoke = '00000000-0000-4000-8000-000000000002';
+const readyStar = () => ok({network_id:1,base_revision:7,ready:true});
+
+async function page({role = 'owner', write, plan, status, read, star = false, timers = {setTimeout,clearTimeout}} = {}) {
   const ids = new Map([...source('html').matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Element()]));
   const get = id => ids.get(id);
   const writes = [];
@@ -51,7 +54,11 @@ async function page({role = 'owner', write, plan, status, read, timers = {setTim
       case 'summary': return ok({role, nodes:[{uuid, online:true, capabilities:['network.read']}]});
       case 'status': return ok(status || {node_uuid:uuid, planned_state:'configured', observed:{}});
       case 'networks': return ok([1, 2].map(id => ({id, name:'net'+id, revision:7, interface_name:'pf'+id})));
-      case 'allocations': return ok([{node_uuid:uuid, role:'hub', address:'10.0.0.1'}]);
+      case 'allocations': {
+        const members = [{node_uuid:uuid,role:'hub',address:'10.0.0.1'}];
+        if (star) members.push({node_uuid:spoke,role:'spoke',address:'10.0.0.2'});
+        return ok(members);
+      }
       case 'acls': case 'runs': return ok([]);
       case 'plan': return plan();
       default: throw Error(path);
@@ -275,19 +282,20 @@ test('overview groups incomplete coverage without requesting an inspection',asyn
 });
 
 test('foreground patrol stops when hidden and discards late inspection',async () => {
-  let reply;
-  const {get,doc,writes} = await page({write:() => new Promise(resolve => {reply=resolve;})});
+  const replies = [];
+  const {get,doc,writes} = await page({star:true,plan:readyStar,
+    write:() => new Promise(resolve => replies.push(resolve))});
   get('patrolInterval').value='5';
   get('patrolRounds').value='2';
   get('patrolStart').click();
   await tick();
-  assert.equal(writes.length,1);
-  assert.match(writes[0].path,/inspection$/);
+  assert.equal(writes.length,2);
+  for (const w of writes) assert.match(w.path,/inspection$/);
   doc.hidden=true;
   doc.listeners.visibilitychange();
-  reply(ok(inspection()));
+  replies.forEach((resolve,i) => resolve(ok({...inspection(),node_uuid:i ? spoke : uuid})));
   await tick();
-  assert.equal(writes.length,1);
+  assert.equal(writes.length,2);
   assert.equal(get('patrolStop').hidden,true);
   assert.match(get('patrolStatus').textContent,/停止/);
 });
@@ -314,6 +322,7 @@ test('history refuses to infer peer removal from a missing observation',async ()
 
 test('background grants use current revision and never put the OTP into the plan',async () => {
   const {get,writes} = await page({
+    star:true,
     read:path => path.endsWith('/patrol') ? ok({paused:false,plan:{network_id:1,remaining:0,version:9},runs:[]}) : undefined,
     write:() => ok({enabled:true})
   });
@@ -386,17 +395,18 @@ for (const hide of [false,true]) {
       }
     };
     const snapshots = [];
-    const {get,doc,writes} = await page({timers,
+    const {get,doc,writes} = await page({timers,star:true,plan:readyStar,
       read:path => path.endsWith('/snapshots') ? ok(snapshots) : undefined,
       write:path => {
         const id = snapshots.length + 1;
         if (path.endsWith('/inspection')) {
-          const ips = ['10.0.0.2/32'];
-          return ok({...inspection(),sample_ref:'sample-' + id,
+          const edge = path.includes(spoke);
+          const ips = [edge ? '10.0.0.0/24' : '10.0.0.2/32'];
+          return ok({...inspection(),node_uuid:edge ? spoke : uuid,sample_ref:(edge ? 'edge-' : 'core-') + id,
             peers:[{fingerprint:'c'.repeat(64),expected:ips,observed:ips,state:'match'}]});
         }
         if (!path.endsWith('/snapshots')) throw Error(path);
-        const row = {network_id:1,id,revision:7,members:1,samples:1,created_at:new Date().toISOString()};
+        const row = {network_id:1,id,revision:7,members:2,samples:2,created_at:new Date().toISOString()};
         snapshots.unshift(row);
         return ok(row);
       }
@@ -406,7 +416,7 @@ for (const hide of [false,true]) {
     get('patrolStart').click();
     await tick();
     assert.equal(snapshots.length,1);
-    assert.deepEqual(JSON.parse(writes[1].body).sample_refs,['sample-1']);
+    assert.deepEqual(JSON.parse(writes[2].body).sample_refs,['core-1','edge-1']);
     assert.match(get('patrolStatus').textContent,/下一轮/);
     assert.equal(pending.size,1);
     if (hide) {
@@ -423,11 +433,73 @@ for (const hide of [false,true]) {
     }
     await tick();
     assert.equal(pending.size,0);
-    assert.equal(writes.length,hide ? 2 : 4);
+    assert.equal(writes.length,hide ? 3 : 6);
     assert.equal(snapshots.length,hide ? 1 : 2);
     if (!hide) {
-      assert.deepEqual(JSON.parse(writes[3].body).sample_refs,['sample-2']);
+      assert.deepEqual(JSON.parse(writes[5].body).sample_refs,['core-2','edge-2']);
       assert.match(get('patrolStatus').textContent,/已完成 2 轮/);
     }
   });
 }
+
+test('one member blocks both starts but does not block revoking an existing plan',async () => {
+  let remaining = 0;
+  const {get,writes} = await page({
+    read:path => path.endsWith('/patrol') ? ok({paused:false,plan:{network_id:1,remaining,version:4},runs:[]}) : undefined,
+    write:() => { remaining=0; return ok({enabled:false}); }
+  });
+  assert.equal(get('patrolStart').disabled,true);
+  assert.match(get('patrolStatus').textContent,/核心.*边缘/);
+  await expand(get,'scheduleBox');
+  assert.equal(get('scheduleSetup').hidden,true);
+  await get('scheduleStart').click();
+  assert.equal(writes.length,0);
+  remaining=1;
+  await get('scheduleRefresh').click();
+  assert.equal(get('scheduleStop').hidden,false);
+  await get('scheduleStop').click();
+  assert.equal(writes.length,1);
+  assert.equal(JSON.parse(writes[0].body).enabled,false);
+});
+
+test('foreground refuses an unready, mismatched or stale star before inspection',async () => {
+  for (const preview of [{ready:false},{network_id:2},{base_revision:6}]) {
+    const {get,writes} = await page({star:true,plan:() => ok({network_id:1,base_revision:7,ready:true,...preview})});
+    get('patrolInterval').value='5';
+    get('patrolRounds').value='2';
+    get('patrolStart').click();
+    await tick();
+    assert.equal(writes.length,0);
+    assert.match(get('patrolStatus').textContent,/未就绪|版本已变化/);
+    assert.equal(get('patrolStart').disabled,false);
+  }
+});
+
+test('hidden page ignores late star preview before first inspection',async () => {
+  let resolvePlan;
+  const {get,doc,writes} = await page({star:true,plan:() => new Promise(resolve => {resolvePlan=resolve;})});
+  get('patrolInterval').value='5';
+  get('patrolRounds').value='2';
+  get('patrolStart').click();
+  await tick();
+  doc.hidden=true;
+  doc.listeners.visibilitychange();
+  resolvePlan(readyStar());
+  await tick();
+  assert.equal(writes.length,0);
+  assert.match(get('patrolStatus').textContent,/停止/);
+});
+
+test('background activation explains a plan rejected by the Hub',async () => {
+  const {get,writes} = await page({star:true,
+    read:path => path.endsWith('/patrol') ? ok({paused:false,plan:{network_id:1,remaining:0,version:0},runs:[]}) : undefined,
+    write:() => ({ok:false,status:422,json:async () => ({message:'not ready'})})
+  });
+  await expand(get,'scheduleBox');
+  get('scheduleMinutes').value='15';
+  get('scheduleRounds').value='1';
+  await get('scheduleStart').click();
+  assert.equal(writes.length,1);
+  assert.match(get('scheduleStatus').textContent,/星型计划未就绪/);
+  assert.equal(get('scheduleStop').hidden,true);
+});

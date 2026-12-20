@@ -17,7 +17,7 @@ func TestNoticeTransitionsAndCancellation(t *testing.T) {
 	save := func(count int) {
 		t.Helper()
 		at = at.Add(time.Second)
-		sample := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: at, CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": count}}
+		sample := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", Fingerprint: v2.WireGuardFingerprint(fixtureWGPub(1)), ObservedAt: at, CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": count}}
 		if _, err := s.SaveSnapshot(ctx, p.NetworkID, p.Revision, p.Owner, map[string]SnapshotObservation{"node-a": sample}); err != nil {
 			t.Fatal(err)
 		}

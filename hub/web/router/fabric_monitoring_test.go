@@ -2,6 +2,7 @@ package router
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -136,6 +137,29 @@ func TestPatrolActivationStepUpAndDisable(t *testing.T) {
 		}
 	}
 	code, err := totp.GenerateCode(key.Secret(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := activate(code); status != 422 {
+		t.Fatal("single-member patrol should be rejected after step-up", status)
+	}
+	if _, err := s.AllocateNodeIP(n.ID, "node-core", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigureMember(n.ID, "node-core", fabricstore.RoleHub, "203.0.113.1:51897", 51897); err != nil {
+		t.Fatal(err)
+	}
+	for i, node := range []string{"node-a", "node-core"} {
+		raw := [32]byte{byte(i + 1)}
+		if err := s.RecordNodePublicKey(n.ID, node, base64.StdEncoding.EncodeToString(raw[:])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err = s.GetNetwork(n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = totp.GenerateCode(key.Secret(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,9 @@
 'use strict';
 
+const patrolNotReady = '星型计划未就绪，请预览计划并核对核心、边缘成员、公钥和核心端点。';
+const patrolSizeHint = count => count < 2 ? '巡检至少需要一个核心和一个边缘成员。' :
+  count > 256 ? '成员超过 256 个，无法启动巡检。' : '';
+
 // Keep the schedule in the foreground owner session. Every read and write
 // goes through the same authenticated endpoints as manual inspection.
 patrolPanel = (() => {
@@ -20,7 +24,7 @@ patrolPanel = (() => {
 
   function controls() {
     interval.disabled = rounds.disabled = !!active;
-    start.disabled = !!active || !target || target.members.length > 256;
+    start.disabled = !!active || !target || !!patrolSizeHint(target.members.length);
     stop.hidden = !active;
   }
 
@@ -57,7 +61,7 @@ patrolPanel = (() => {
     if (!isOwnerAccount || !members.length || net.id !== selectedNetID) return;
     target = {net, members, epoch};
     byId('patrolTarget').textContent = net.name + ' · rev ' + net.revision + ' · ' + members.length + ' 个成员';
-    status.textContent = members.length > 256 ? '成员超过采样缓存上限，无法启动。' : '未启动';
+    status.textContent = patrolSizeHint(members.length) || '未启动';
     box.hidden = false;
     controls();
   }
@@ -69,6 +73,33 @@ patrolPanel = (() => {
 
   async function tick(plan) {
     if (active !== plan) return;
+    if (!eligible(plan)) {
+      halt();
+      return;
+    }
+    if (plan.round === 0) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      status.textContent = '正在检查星型计划…';
+      try {
+        const net = plan.target.net;
+        const preview = await apiGet('/api/admin/fabric/networks/' + net.id + '/plan',controller.signal);
+        if (active !== plan) return;
+        if (preview?.network_id !== net.id || preview.base_revision !== net.revision) {
+          finish('网络版本已变化，请刷新后重试。');
+          return;
+        }
+        if (preview.ready !== true) {
+          finish(patrolNotReady);
+          return;
+        }
+      } catch {
+        if (active === plan) finish('无法确认星型计划，请刷新后重试。');
+        return;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     if (!eligible(plan) || (batch && !batch.finished) || !historyPanel.ready()) {
       finish('页面状态变化或正在执行其他任务，巡检已停止。');
       return;
@@ -188,7 +219,7 @@ schedulePanel = (() => {
   async function request(enabled) {
     if (!target || !isOwnerAccount || selectedNetID !== target.id || refresh.disabled) return;
     const updating = typeof enabled === 'boolean';
-    if (updating && (!plan || enabled === (plan.remaining > 0))) return;
+    if (updating && (!plan || enabled === (plan.remaining > 0) || (enabled && setup.hidden))) return;
     const rounds = Number(byId('scheduleRounds').value);
     if (enabled && (!Number.isInteger(rounds) || rounds < 1 || rounds > 12)) {
       status.textContent = '请输入 1 到 12 的整数轮数。';
@@ -219,13 +250,13 @@ schedulePanel = (() => {
       plan = p;
       const active = p.remaining > 0;
       stop.hidden = !active;
-      setup.hidden = result.paused || active || !members || members > 256;
+      setup.hidden = result.paused || active || !!patrolSizeHint(members);
       const pending = pendingPatrolLabel(result.pending_closure);
       const timing = pending || (p.running ? '已领取 #' + p.running :
         p.next ? '最早执行 ' + fmtTime(new Date(p.next * 1000).toISOString()) : '暂无执行时间');
       status.textContent = active ? '计划 rev ' + p.revision + ' · 每 ' + p.minutes + ' 分钟 · 剩余 ' +
         p.remaining + ' 轮（含已领取） · ' + timing :
-        (setup.hidden ? '未启用，成员数需在 1 到 256 之间。' : '未启用。首次将在下一次可用的调度周期运行。');
+        (patrolSizeHint(members) || '未启用。首次将在下一次可用的调度周期运行。');
       if (result.paused) status.textContent = 'Hub 已暂停后台执行。' +
         (active ? '保留计划，剩余 ' + p.remaining + ' 轮，可停用。' : '未启用计划。');
       if (result.paused && pending) status.textContent += ' ' + pending + '。';
@@ -240,7 +271,7 @@ schedulePanel = (() => {
       if (stale()) return;
       clear();
       status.textContent = ({401:'请核对登录与动态码后刷新。',403:'仅允许 owner 登录会话管理后台巡检。',
-        409:'计划、网络版本或范围有变化，请刷新核对。'})[err.status] || '结果未确认，请刷新计划核实。';
+        409:'计划、网络版本或范围有变化，请刷新核对。',422:patrolNotReady})[err.status] || '结果未确认，请刷新计划核实。';
     } finally {
       clearTimeout(timeout);
       if (!stale()) refresh.disabled = false;

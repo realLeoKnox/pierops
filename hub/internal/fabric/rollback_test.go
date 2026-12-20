@@ -31,7 +31,7 @@ func TestScheduledAuditFailureRollsBackAllEvidence(t *testing.T) {
  BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	sample := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
+	sample := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", Fingerprint: v2.WireGuardFingerprint(fixtureWGPub(1)), ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
 	samples := map[string]SnapshotObservation{"node-a": sample}
 	if err := s.SavePatrol(ctx, p, samples); err == nil || !strings.Contains(err.Error(), "fixture audit failure") {
 		t.Fatal("did not reach final audit", err)

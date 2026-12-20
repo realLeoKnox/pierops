@@ -11,10 +11,9 @@ import (
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 )
 
-func patrolFixture(t *testing.T) (*Store, PatrolPlan) {
+func patrolNetwork(t *testing.T) (*Store, uint) {
 	t.Helper()
 	t.Setenv("PIEROPS_FABRIC_PAUSED", "false")
-	ctx := context.Background()
 	s := testStore(t)
 	if err := s.db.AutoMigrate(&models.User{}, &models.OperationAudit{}); err != nil {
 		t.Fatal(err)
@@ -29,7 +28,26 @@ func patrolFixture(t *testing.T) (*Store, PatrolPlan) {
 	if _, err := s.AllocateNodeIP(n.ID, "node-a", ""); err != nil {
 		t.Fatal(err)
 	}
-	n, err = s.GetNetwork(n.ID)
+	return s, n.ID
+}
+
+func patrolFixture(t *testing.T) (*Store, PatrolPlan) {
+	t.Helper()
+	ctx := context.Background()
+	s, id := patrolNetwork(t)
+	if _, err := s.AllocateNodeIP(id, "node-core", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigureMember(id, "node-core", RoleHub, "203.0.113.1:51820", 51820); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordNodePublicKey(id, "node-core", fixtureWGPub(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordNodePublicKey(id, "node-a", fixtureWGPub(1)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.GetNetwork(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +92,7 @@ func TestPatrolRevocationAndAtomicSnapshot(t *testing.T) {
 			if mode != "success" && s.PatrolAllowed(ctx, p, "node-a", "pf0") {
 				t.Fatal("revoked grant still usable")
 			}
-			obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
+			obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", Fingerprint: v2.WireGuardFingerprint(fixtureWGPub(1)), ObservedAt: time.Now().UTC(), CommittedRevision: p.Revision}, PeerIssues: map[string]int{"missing": 1}}
 			earliest := time.Now().Add(15 * time.Minute).Unix()
 			err := s.SavePatrol(ctx, p, map[string]SnapshotObservation{"node-a": obs})
 			latest := time.Now().Add(15 * time.Minute).Unix()
@@ -164,5 +182,51 @@ func TestPatrolRecoveryDoesNotDispatchExpiredWork(t *testing.T) {
 		if restarted.PatrolAllowed(ctx, p, "node-a", "pf0") {
 			t.Fatal("old claim still authorized")
 		}
+	}
+}
+
+func TestPatrolAdmissionRequiresReadyStar(t *testing.T) {
+	ctx := context.Background()
+	s, id := patrolNetwork(t)
+	reject := func() {
+		t.Helper()
+		net, err := s.GetNetwork(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ConfigurePatrol(ctx, id, 0, net.Revision, "owner-a", true, 15, 1); !errors.Is(err, ErrInspectionUnavailable) {
+			t.Fatal("unready topology accepted", err)
+		}
+		p, runs, err := s.PatrolStatus(id)
+		if err != nil || p.Version != 0 || p.Remaining != 0 || len(runs) != 0 {
+			t.Fatal("rejection mutated plan", p, runs, err)
+		}
+		var audits int64
+		if err := s.db.Model(&models.OperationAudit{}).Where("action = ? AND outcome = ?", "network.patrol.configure", "success").Count(&audits).Error; err != nil || audits != 0 {
+			t.Fatal("unexpected successful grant audit", audits, err)
+		}
+	}
+	reject()
+	if _, err := s.AllocateNodeIP(id, "node-core", ""); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	if _, err := s.ConfigureMember(id, "node-core", RoleHub, "203.0.113.1:51820", 51820); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+}
+
+func TestPatrolRevocationAfterTopologyLoss(t *testing.T) {
+	s, p := patrolFixture(t)
+	if err := s.ReleaseNodeIPReviewed(p.NetworkID, "node-a", p.Revision, p.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigurePatrol(context.Background(), p.NetworkID, p.Version, p.Revision, p.Owner, false, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	next, runs, err := s.PatrolStatus(p.NetworkID)
+	if err != nil || next.Remaining != 0 || next.Running != 0 || len(runs) != 1 || runs[0].Outcome != "cancelled" {
+		t.Fatal("invalid topology prevented revocation", next, runs, err)
 	}
 }

@@ -61,6 +61,10 @@ func HandleConfigurePatrol(c *gin.Context) {
 	switch {
 	case errors.Is(err, store.ErrBackgroundPaused):
 		api.RespondError(c, 423, "Fabric background work paused")
+	case errors.Is(err, store.ErrInspectionUnavailable):
+		api.RespondError(c, 422, "star plan not ready for inspection")
+	case errors.Is(err, store.ErrNotFound):
+		api.RespondError(c, 404, "network not found")
 	case errors.Is(err, store.ErrRevisionConflict):
 		api.RespondError(c, 409, "schedule or network changed, or unsupported limits")
 	case errors.Is(err, access.ErrDenied):

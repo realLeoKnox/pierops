@@ -17,7 +17,7 @@ func TestAlertEvidenceOrderingAndAcknowledgement(t *testing.T) {
 		t.Helper()
 		samples := map[string]SnapshotObservation{}
 		if missing >= 0 {
-			samples["node-a"] = SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", CommittedRevision: p.Revision, ObservedAt: at.Add(time.Duration(offset) * time.Second)}, PeerIssues: map[string]int{"missing": missing}}
+			samples["node-a"] = SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", Fingerprint: v2.WireGuardFingerprint(fixtureWGPub(1)), CommittedRevision: p.Revision, ObservedAt: at.Add(time.Duration(offset) * time.Second)}, PeerIssues: map[string]int{"missing": missing}}
 		}
 		row, err := s.SaveSnapshot(ctx, p.NetworkID, p.Revision, p.Owner, samples)
 		if err != nil {
@@ -91,7 +91,7 @@ func TestAlertRejoinDoesNotReportRecovery(t *testing.T) {
 	save := func(rev int64) {
 		t.Helper()
 		at = at.Add(time.Second)
-		obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", ObservedAt: at, CommittedRevision: rev}, PeerIssues: map[string]int{"missing": 1}}
+		obs := SnapshotObservation{ManagedInspection: v2.ManagedInspection{Interface: "pf0", Fingerprint: v2.WireGuardFingerprint(fixtureWGPub(1)), ObservedAt: at, CommittedRevision: rev}, PeerIssues: map[string]int{"missing": 1}}
 		if _, err := s.SaveSnapshot(ctx, p.NetworkID, rev, p.Owner, map[string]SnapshotObservation{"node-a": obs}); err != nil {
 			t.Fatal(err)
 		}

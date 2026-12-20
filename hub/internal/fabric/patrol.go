@@ -93,16 +93,25 @@ func (s *Store) ConfigurePatrol(ctx context.Context, id, version uint, revision 
 		now := time.Now().UTC()
 		reason := "disabled"
 		if enable {
-			var net FabricNetwork
-			if err := tx.First(&net, id).Error; err != nil {
-				return err
-			}
 			var count int64
 			if err := tx.Model(&FabricAllocation{}).Where("network_id = ?", id).Count(&count).Error; err != nil {
 				return err
 			}
-			if net.Revision != revision || count < 1 || count > 256 {
+			if count > 256 {
 				return ErrRevisionConflict
+			}
+			// Check the same star plan as InspectionTarget within the grant
+			// transaction. Revocation must work even for a broken topology.
+			source := Store{db: tx}
+			plan, err := source.BuildStarPlan(id)
+			if err != nil {
+				return err
+			}
+			if plan.BaseRevision != revision {
+				return ErrRevisionConflict
+			}
+			if !plan.Ready {
+				return ErrInspectionUnavailable
 			}
 			reason = "enabled"
 			p = PatrolPlan{NetworkID: id, Owner: actor, Revision: revision, Minutes: minutes, Remaining: rounds, Next: now.Unix(), Version: version}

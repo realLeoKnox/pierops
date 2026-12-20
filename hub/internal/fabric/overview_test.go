@@ -12,11 +12,11 @@ func TestOverviewKeepsEvidenceScopedAcrossNetworks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample := FabricSnapshot{NetworkID: p.NetworkID, Revision: p.Revision, Members: 1, Samples: 1, Payload: []byte("not loaded")}
+	sample := FabricSnapshot{NetworkID: p.NetworkID, Revision: p.Revision, Members: 2, Samples: 1, Payload: []byte("not loaded")}
 	if err := s.db.Create(&sample).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.Create(&FabricSnapshot{NetworkID: p.NetworkID, Revision: p.Revision, Members: 1, Payload: []byte("config only")}).Error; err != nil {
+	if err := s.db.Create(&FabricSnapshot{NetworkID: p.NetworkID, Revision: p.Revision, Members: 2, Payload: []byte("config only")}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.Create(&FabricAlert{NetworkID: p.NetworkID, Kind: "missing"}).Error; err != nil {
@@ -30,7 +30,7 @@ func TestOverviewKeepsEvidenceScopedAcrossNetworks(t *testing.T) {
 		t.Fatal("overview", err)
 	}
 	a, b := rows[0], rows[1]
-	if a.NetworkID != p.NetworkID || a.Evidence == nil || a.Evidence.ID != sample.ID || len(a.Evidence.Payload) != 0 || a.Members != 1 || a.Unread != 1 || a.LastRun == nil || a.LastRun.ID != p.Running || a.DeliveryIssues != 0 {
+	if a.NetworkID != p.NetworkID || a.Evidence == nil || a.Evidence.ID != sample.ID || len(a.Evidence.Payload) != 0 || a.Members != 2 || a.Unread != 1 || a.LastRun == nil || a.LastRun.ID != p.Running || a.DeliveryIssues != 0 {
 		t.Fatal("unexpected summary", a)
 	}
 	if b.NetworkID != other.ID || b.Members != 0 || b.Evidence != nil || b.Unread != 0 || b.DeliveryIssues != 1 || b.LastRun != nil {
