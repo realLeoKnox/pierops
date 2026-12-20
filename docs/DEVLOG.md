@@ -1524,3 +1524,8 @@
 
 - 固定代码基线 12bd8a5，新增 docs/acceptance/FABRIC-MONITORING-R1.md 并从 FABRIC-MONITORING.md 链接。按 M01–M15 安排权限、采样、浏览器、通知与暂停恢复验收，区分模拟故障、真实重启和隔离接收证据，附停止条件、清理步骤及报告模板。
 - 已核对本地与远端分支、Makefile、Dockerfile.hub、巡检及通知的时间边界、拒绝码与文档链接。仅静态核对，未运行测试、构建、CI、部署或发送通知。所有验收项仍未执行。对应提交为本次提交。
+
+### 142 · 2026-12-20 · R1.1 验收环境与失败诊断
+
+- 基于 fd04608 的 R1 报告，agent/internal/nethelper 测试按唯一允许 UID 选择不同的模拟 UID，保留已消费票据与 unauthorized 断言。agent/server 的 Unix 命令测试预检账号数据库的主目录，缺失时明确失败，不以临时目录替换执行策略。hub/internal/provisioninge2e 记录三次构建耗时及总预算、上下文状态，不扩大超时或跳过范围。
+- 静态核对 uidAllowed、PrepareCommand、测试账号初始化与超时上下文，Go 格式和差异空白检查通过。未运行测试、构建、CI、部署或通知。需以普通账号和 UID 65534 分别复验适用用例。对应提交为本次提交。

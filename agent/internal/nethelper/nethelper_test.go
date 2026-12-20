@@ -379,7 +379,13 @@ func TestUnixSocketPeerCredTicketAndReplayProtection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unauthSrv.peerUIDFn = func(_ *net.UnixConn) (int, error) { return 65534, nil }
+	// The runner itself can be nobody (65534). Pick a different non-root
+	// identity from the single permitted UID, and keep the real policy intact.
+	deniedUID := 65534
+	if deniedUID == policy.AllowedUIDs[0] {
+		deniedUID = 65533
+	}
+	unauthSrv.peerUIDFn = func(_ *net.UnixConn) (int, error) { return deniedUID, nil }
 	go func() { _ = unauthSrv.Serve(ctx) }()
 	for i := 0; i < 40; i++ {
 		if _, err := os.Stat(unauthSockPath); err == nil {

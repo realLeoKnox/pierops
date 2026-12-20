@@ -50,8 +50,12 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	if releaseProfileEnabled() {
 		budget = 12 * time.Minute
 	}
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
+	defer func() {
+		t.Logf("provisioning elapsed=%s budget=%s context=%v", time.Since(started), budget, ctx.Err())
+	}()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +76,10 @@ func TestFormalHubAgentProvisioning(t *testing.T) {
 	hubBinary, agentBinary := filepath.Join(dir, "hub"), filepath.Join(dir, "agent")
 	build := func(source, output string) {
 		t.Helper()
+		begin := time.Now()
+		defer func() {
+			t.Logf("build %s elapsed=%s", filepath.Base(output), time.Since(begin))
+		}()
 		args := []string{"build", "-race", "-o", output, "."}
 		if releaseProfileEnabled() {
 			args = []string{"build", "-trimpath", "-ldflags=-s -w", "-o", output, "."}

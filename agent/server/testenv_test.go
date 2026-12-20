@@ -3,6 +3,8 @@ package server
 import (
 	"os"
 	"testing"
+
+	"github.com/komari-monitor/komari-agent/internal/localpolicy"
 )
 
 // requireNetwork gates tests that contact fixed public hosts and need raw
@@ -22,5 +24,13 @@ func requireNonRootRunner(t *testing.T) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("command execution refuses UID 0; run the suite as a non-root user")
+	}
+	// PrepareCommand uses the account database, not the runner's HOME.
+	home, err := localpolicy.ExecutionHome(flags.ExecutionUser)
+	if err != nil {
+		t.Fatalf("command test execution identity: %v", err)
+	}
+	if info, err := os.Stat(home); err != nil || !info.IsDir() {
+		t.Fatal("command tests require a non-root account with an existing home directory in the account database; setting HOME alone is insufficient")
 	}
 }
