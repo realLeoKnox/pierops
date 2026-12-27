@@ -104,6 +104,7 @@ vuln: stub-frontend
 	cd agent && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 check-public:
+	python3 scripts/test-check-public.py
 	python3 scripts/check-public.py
 
 clean:
