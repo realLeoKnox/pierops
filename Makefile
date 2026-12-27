@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub pki-tool config-tool agent net-helper agent-linux stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
+.PHONY: all frontend hub pki-tool config-tool agent net-helper agent-linux hub-candidate stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
 
 all: frontend hub pki-tool config-tool agent net-helper
 
@@ -26,6 +26,10 @@ agent:
 net-helper:
 	mkdir -p bin
 	cd agent && GOWORK=off go build -o ../bin/pierops-net-helper ./cmd/net-helper
+
+hub-candidate:
+	python3 scripts/test-package-hub.py
+	python3 scripts/package-hub.py
 
 agent-linux:
 	./scripts/package-agent.sh

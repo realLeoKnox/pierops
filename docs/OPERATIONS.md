@@ -137,3 +137,19 @@ E10 增加 owner 只读活动状态面板；候选 ACK、活动自报和签名�
 ## Fabric 隔离验收与回收
 
 使用[逐机清理规范](acceptance/FABRIC-CLEANUP.md)登记运行前基线、测试账号和进程权限。验收结束后分别核对接口、策略规则、各路由表、nftables、自动重启、凭据副本与共享资源。Helper 拒绝接管时保留现场，先确认所有权。恢复测试库前按 [Fabric 暂停说明](FABRIC.md)隔离出站并暂停所有 Hub 实例。
+
+## 同一提交的 Hub 和 Linux 节点候选产物
+
+以下步骤用于获准后的隔离构建机。需要可信的完整检出、Python 3.9+、Git、Go 和可用的本地 Docker 引擎。确认 Docker 上下文指向构建机。先固定候选提交，记录完整 SHA、工具链与架构。用同一份检出完成所有步骤，构建期间不要切换分支。
+
+1. 执行 `make hub-candidate`。先运行不依赖 Docker 的清单回归，再按 HEAD 归档 Dockerfile.hub、.dockerignore、hub 和 scripts。相关已跟踪文件有改动即停止，未跟踪的本地文件不进入归档。Docker 构建仍需获取基础镜像、固定版本的前端及依赖。默认不编入通知，不启动容器，不推送镜像。保留构建日志中的实际工具链信息。
+2. 记录命令输出的本地镜像 ID、标签和 `bin/releases/pilot-提交前缀-随机批次号/BUILD.json`。只有清单核对通过的产物才可进入下一步。构建后核对失败时，按批次标签记录并检查残留镜像。本地镜像 ID 与镜像仓库分发摘要是不同标识。默认 Compose 仍使用 dev 镜像，候选工具不替换它。若需跨机传输，另行记录导出文件摘要，在目标端重新核对加载后的完整镜像 ID。
+3. 执行 `make agent-linux`，按上节核验压缩包与包内 SHA256SUMS。选取已解压的 Agent 包。以下命令中的路径替换为两份真实清单。在同一 HEAD 与持有候选镜像的 Docker 上下文中执行。
+
+```sh
+python3 scripts/package-hub.py --verify /path/to/hub/BUILD.json --agent /path/to/agent/BUILD.json
+```
+
+核对本地镜像的完整 ID、版本标签、通知选项、Linux 架构与运行用户。传入 Agent 清单时另核对项目、阶段、完整提交和支持的 Linux 架构。允许 Hub 与节点使用不同架构。通知专用隔离构建须显式执行 `python3 scripts/package-hub.py --notifications`，核对时也加同一选项。首轮试跑采用默认构建。
+
+清单只提供版本比对，不提供签名、可复现构建证明或运行健康证明。不得用清单替代产物来源、Agent 与 Helper 文件摘要、启动后实际镜像、备份与回退演练的核验。

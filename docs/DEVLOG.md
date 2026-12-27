@@ -1569,3 +1569,8 @@
 
 - 基于 320107c，针对 R1 逐文件启动 Git 的超时记录，scripts/check-public.py 使用常驻 cat-file 批量读取器，按对象缓存内容检查结果，保留各提交、各路径及工作树检查。Makefile 接入 scripts/test-check-public.py，更新 CORE-PILOT.md。
 - 静态核对路径更名、重复对象、二进制长度、缺失对象、异常退出及原有匹配规则，差异空白检查通过。未运行测试、全历史扫描、构建、CI 或部署，耗时改善待同一检出对照。对应提交为本次提交。
+
+### 151 · 2026-12-28 · 为首次生产试运行固定 Hub 候选来源
+
+- 基于 d8d48d1，在 Makefile 增加独立 hub-candidate 目标。scripts/package-hub.py 使用已提交的构建输入，核对本地镜像 ID、提交、通知构建选项、用户及架构，允许额外核对 Linux Agent 包清单。仅本地构建与比对，不改 Compose 默认镜像。新增 scripts/test-package-hub.py 和 OPERATIONS、CORE-PILOT 说明。
+- 静态核对 Dockerfile.hub 输入、既有 Agent 清单字段及差异空白。未运行用例、构建、CI、部署或通知。本地 Docker 对实际镜像 ID 的处理、跨机核验和试跑仍需验证。对应提交为本次提交。
