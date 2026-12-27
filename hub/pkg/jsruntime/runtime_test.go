@@ -588,3 +588,44 @@ func TestCallVoidIgnoresFalsyResult(t *testing.T) {
 		t.Fatal("Call must still reject a falsy result")
 	}
 }
+
+func TestRequireBaseAliasStaysConfined(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	alias := filepath.Join(parent, "alias")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "ok.js"), filepath.Join(parent, "outside.js")} {
+		if err := os.WriteFile(path, []byte("module.exports = {value: 42}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside.js", filepath.Join(root, "link.js")); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf(`
+		function verify() {
+			const mod = require(%q);
+			if (mod.value !== 42 || mod !== require("./ok.js")) throw Error("alias cache");
+			for (const name of [%q, %q]) {
+				try { require(name); } catch (e) {
+					if (String(e).includes("escapes BaseDir")) continue;
+					throw e;
+				}
+				throw Error("outside module loaded");
+			}
+			return true;
+		}`, filepath.Join(alias, "ok.js"), filepath.Join(alias, "link.js"), filepath.Join(parent, "outside.js"))
+	rt, err := New(script, Options{BaseDir: alias, Console: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	if err := rt.Call("verify"); err != nil {
+		t.Fatal(err)
+	}
+}

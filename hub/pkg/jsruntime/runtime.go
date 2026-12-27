@@ -180,10 +180,19 @@ func New(script string, options Options) (*Runtime, error) {
 	if fileRoot != "" && !options.AllowAllFileAccess {
 		loader = confinedSourceLoader(fileRoot, loader)
 	}
+	// Preserve the configured spelling (e.g. /var on macOS) as an alias
+	// for the same confined root. Never resolve arbitrary caller paths.
+	var alias string
+	if options.BaseDir != "" && !options.AllowAllFileAccess {
+		alias, err = filepath.Abs(options.BaseDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	registryOptions := make([]require.Option, 0, 3)
 	if fileRoot != "" {
 		registryOptions = append(registryOptions,
-			require.WithPathResolver(baseDirPathResolver(fileRoot)),
+			require.WithPathResolver(baseDirPathResolver(fileRoot, alias)),
 			require.WithGlobalFolders(filepath.Join(fileRoot, "node_modules")),
 		)
 	}
@@ -365,10 +374,15 @@ func resolveExtraRoots(extraRoots []string, storageDir string) (roots []string, 
 	return roots, resolvedStorage, nil
 }
 
-func baseDirPathResolver(baseDir string) require.PathResolver {
+func baseDirPathResolver(baseDir, alias string) require.PathResolver {
 	return func(base, modulePath string) string {
 		modulePath = filepath.FromSlash(modulePath)
 		if filepath.IsAbs(modulePath) {
+			if alias != "" && alias != baseDir {
+				if rel, err := filepath.Rel(alias, modulePath); err == nil && filepath.IsLocal(rel) {
+					return filepath.Join(baseDir, rel)
+				}
+			}
 			return filepath.Clean(modulePath)
 		}
 		if base == "" || base == "." {

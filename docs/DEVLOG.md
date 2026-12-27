@@ -1574,3 +1574,9 @@
 
 - 基于 d8d48d1，在 Makefile 增加独立 hub-candidate 目标。scripts/package-hub.py 使用已提交的构建输入，核对本地镜像 ID、提交、通知构建选项、用户及架构，允许额外核对 Linux Agent 包清单。仅本地构建与比对，不改 Compose 默认镜像。新增 scripts/test-package-hub.py 和 OPERATIONS、CORE-PILOT 说明。
 - 静态核对 Dockerfile.hub 输入、既有 Agent 清单字段及差异空白。未运行用例、构建、CI、部署或通知。本地 Docker 对实际镜像 ID 的处理、跨机核验和试跑仍需验证。对应提交为本次提交。
+
+### 152 · 2026-12-28 · 恢复本地验证并修复 Hub JavaScript 运行时的 macOS 兼容问题
+
+- 7f38228 隔离副本在 Darwin arm64 执行 make test，Hub 的 TestNodeOSAndProcessMetrics 和 TestRequireLoadsAndCachesCommonJSModule 失败，Make 未继续执行 Agent。前者缺少 Darwin 指标，后者因临时目录别名与已解析的 BaseDir 不同而拒绝合法模块。
+- hub/pkg/jsruntime 在 Darwin + cgo 下以 Mach、sysctl 和 getrusage 读取指标，区分当前 RSS 字节与峰值 KiB。无 cgo 时沿用原有不支持行为。CommonJS 只将配置目录的原始路径映射到同一已解析根，保留受限加载器。新增别名与相对路径共享缓存、拒绝外部模块和越界符号链接的回归。
+- Go 1.26.12 隔离副本 go test -count=1 ./pkg/jsruntime/... 通过，未放宽原断言。双模块复跑和候选重建另记，不代表 Linux 实机验收。对应提交为本次提交。
