@@ -153,11 +153,12 @@ func TestRPCScopePreflightAndPositionalParameters(t *testing.T) {
 	}
 	meta := testMeta(Operator)
 	for _, params := range []any{
+		map[string]any{"command": "test-only-command", "clients": []string{"node-a", "node-a"}},
 		map[string]any{"command": "test-only-command", "clients": []string{"node-a", "node-b"}},
 		[]any{"test-only-command", []string{"node-a", "node-b"}},
 	} {
 		if s.AuthorizeRPC(meta, &rpc.JsonRpcRequest{Method: "admin:exec", Params: params}) == nil {
-			t.Fatal("Mixed-scope batch allowed")
+			t.Fatal("Mixed-scope or duplicate batch allowed")
 		}
 	}
 	var count int64

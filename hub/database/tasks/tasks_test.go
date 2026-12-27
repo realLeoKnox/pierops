@@ -141,3 +141,69 @@ func TestTaskResultRejectsUnknownAndCrossNodeRequests(t *testing.T) {
 		t.Fatal("result not bound to original node")
 	}
 }
+
+func TestTaskAndPendingResultsCommitTogether(t *testing.T) {
+	flags.DatabaseType = flags.DatabaseTypeSQLite
+	flags.DatabaseFile = "file:task-atomic?mode=memory&cache=shared"
+	db := dbcore.GetDBInstance()
+	const id = "atomic-fixture"
+	if err := CreateTask(id, []string{"same", "same"}, "true"); err == nil {
+		t.Fatal("duplicate target accepted")
+	}
+	if err := db.Exec("CREATE TEMP TRIGGER rc1_reject_result BEFORE INSERT ON task_results WHEN NEW.task_id = 'atomic-fixture' BEGIN SELECT RAISE(ABORT, 'fixture'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP TRIGGER IF EXISTS rc1_reject_result")
+	if err := CreateTask(id, []string{"a", "b"}, "true"); err == nil {
+		t.Fatal("missing insert failure")
+	}
+	for _, model := range []any{&models.Task{}, &models.TaskResult{}} {
+		var count int64
+		if err := db.Model(model).Where("task_id = ?", id).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("partial task rows: %d %v", count, err)
+		}
+	}
+}
+
+func TestTaskCompletionIsImmutableAndRetrySafe(t *testing.T) {
+	flags.DatabaseType = flags.DatabaseTypeSQLite
+	flags.DatabaseFile = "file:task-completion?mode=memory&cache=shared"
+	db := dbcore.GetDBInstance()
+	const id = "immutable-fixture"
+	if err := CreateTask(id, []string{"a", "b"}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Where("task_id = ?", id).Delete(&models.Task{})
+	defer db.Where("task_id = ?", id).Delete(&models.TaskResult{})
+	start := time.Now().UTC().Truncate(time.Second)
+	later := start.Add(time.Minute)
+	if err := SaveTaskResult(id, "a", "done", 0, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveTaskResult(id, "a", "done", 0, later); err != nil {
+		t.Fatal(err)
+	}
+	if SaveTaskResult(id, "a", "changed", 0, later) == nil || SaveTaskResult(id, "a", "done", 1, later) == nil {
+		t.Fatal("conflicting completion accepted")
+	}
+	got, err := GetSpecificTaskResult(id, "a")
+	if err != nil || got.FinishedAt == nil || !got.FinishedAt.Equal(start) || got.Result != "done" || got.ExitCode == nil || *got.ExitCode != 0 {
+		t.Fatal("completion changed")
+	}
+	if err := db.Create(&models.TaskResult{TaskId: id, Client: "a"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if SaveTaskResult(id, "a", "changed", 1, later) == nil {
+		t.Fatal("mixed legacy rows accepted")
+	}
+	if err := db.Create(&models.TaskResult{TaskId: id, Client: "b"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if SaveTaskResult(id, "b", "ambiguous", 0, later) == nil {
+		t.Fatal("duplicate legacy rows accepted")
+	}
+	var count int64
+	if err := db.Model(&models.TaskResult{}).Where("task_id = ? AND client = ? AND finished_at IS NULL", id, "b").Count(&count).Error; err != nil || count != 2 {
+		t.Fatal("ambiguous updates not rolled back")
+	}
+}

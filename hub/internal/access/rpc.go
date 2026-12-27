@@ -19,10 +19,12 @@ func RPCScope(req *rpc.JsonRpcRequest) (string, []string, error) {
 		if req.BindParams(&p) != nil || len(p.Clients) == 0 || len(p.Clients) > 100 {
 			return "", nil, ErrDenied
 		}
+		seen := make(map[string]bool, len(p.Clients))
 		for _, node := range p.Clients {
-			if node == "" {
+			if node == "" || seen[node] {
 				return "", nil, ErrDenied
 			}
+			seen[node] = true
 		}
 		return CommandExec, p.Clients, nil
 	}
