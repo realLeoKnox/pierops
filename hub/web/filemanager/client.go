@@ -67,27 +67,7 @@ func Call(ctx context.Context, uuid, op string, args map[string]any, options ...
 	if err != nil {
 		return nil, err
 	}
-	defer operation.CancelQueued()
-	if !operation.Dispatch() {
-		return nil, ErrOffline
-	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case result := <-responses:
-		if !result.OK {
-			if result.Error == "" {
-				return nil, errors.New("file operation failed")
-			}
-			return nil, errors.New(result.Error)
-		}
-		return result.Result, nil
-	case <-timer.C:
-		return nil, ErrTimeout
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return agent_runtime.Relay(ctx, operation, responses, timeout, ErrOffline, ErrTimeout)
 }
 
 func Resolve(result v2.FileResult) bool {
@@ -132,10 +112,9 @@ func CancelNode(node string) {
 	for id, call := range pending {
 		if call.uuid == node {
 			delete(pending, id)
-			select {
-			case call.response <- v2.FileResult{UUID: node, RequestID: id, OK: false, Error: "machine identity unavailable"}:
-			default:
-			}
+			// Resolve removes the entry under the same lock before sending.
+			// Closing a still-pending call is distinct from an Agent rejection.
+			close(call.response)
 		}
 	}
 }

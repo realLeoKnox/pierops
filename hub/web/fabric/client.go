@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/internal/access"
 	fabricstore "github.com/komari-monitor/komari/internal/fabric"
-	"github.com/komari-monitor/komari/pkg/rpc"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
@@ -65,7 +63,6 @@ func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMe
 		return nil, err
 	}
 
-	started := time.Now()
 	responses := make(chan v2.FabricResult, 1)
 	pendingMu.Lock()
 	pending[requestID] = pendingCall{uuid: uuid, response: responses}
@@ -81,33 +78,7 @@ func Call(ctx context.Context, uuid, op string, args map[string]any) (json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	defer operation.CancelQueued()
-	if !operation.Dispatch() {
-		return nil, ErrOffline
-	}
-
-	timer := time.NewTimer(defaultTimeout)
-	defer timer.Stop()
-	meta := rpc.MetaFromContext(ctx)
-	select {
-	case result := <-responses:
-		durationMs := time.Since(started).Milliseconds()
-		if !result.OK {
-			msg := result.Error
-			if msg == "" {
-				msg = "fabric discovery failed"
-			}
-			_ = access.Default().Audit(meta, action, uuid, "error", fmt.Sprintf("op=%s duration_ms=%d err=%s", op, durationMs, truncateDetail(msg)))
-			return nil, errors.New(msg)
-		}
-		_ = access.Default().Audit(meta, action, uuid, "ok", fmt.Sprintf("op=%s duration_ms=%d", op, durationMs))
-		return result.Result, nil
-	case <-timer.C:
-		_ = access.Default().Audit(meta, action, uuid, "timeout", fmt.Sprintf("op=%s duration_ms=%d", op, time.Since(started).Milliseconds()))
-		return nil, ErrTimeout
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return agent_runtime.Relay(ctx, operation, responses, defaultTimeout, ErrOffline, ErrTimeout)
 }
 
 func Resolve(result v2.FabricResult) bool {
@@ -141,14 +112,6 @@ func newRequestID() (string, error) {
 		return "", err
 	}
 	return "fab-" + hex.EncodeToString(raw[:]), nil
-}
-
-func truncateDetail(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 160 {
-		return s[:160]
-	}
-	return s
 }
 
 func HandleNodeStatus(c *gin.Context) {
@@ -206,10 +169,9 @@ func CancelNode(node string) {
 	for id, call := range pending {
 		if call.uuid == node {
 			delete(pending, id)
-			select {
-			case call.response <- v2.FabricResult{UUID: node, RequestID: id, OK: false, Error: "machine identity unavailable"}:
-			default:
-			}
+			// Resolve removes the entry under the same lock before sending.
+			// Closing a still-pending call is distinct from an Agent rejection.
+			close(call.response)
 		}
 	}
 }

@@ -150,7 +150,11 @@ func PrepareOperation(ctx context.Context, node, method string, params any) (*Pr
 	return &PreparedOperation{node: node, method: method, action: action, params: signed, meta: meta}, nil
 }
 func (p *PreparedOperation) Dispatch() bool {
-	if p == nil {
+	return p.dispatchContext(context.Background())
+}
+
+func (p *PreparedOperation) dispatchContext(ctx context.Context) bool {
+	if p == nil || ctx.Err() != nil {
 		return false
 	}
 	authorizer := currentMachineAuthorization()
@@ -158,9 +162,12 @@ func (p *PreparedOperation) Dispatch() bool {
 		return false
 	}
 	dispatched := false
-	err := authorizer.WithControl(context.Background(), p.node, func() error {
+	err := authorizer.WithControl(ctx, p.node, func() error {
 		if access.Default().Check(p.meta, p.action, p.node) != nil || !canControlPolicy(p.node, p.action) || !validCurrentTicket(p.node, p.method, p.params) {
 			return ErrLocalPolicy
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		dispatched = dispatchV2Event(p.node, p.method, p.params, p.meta)
 		return nil

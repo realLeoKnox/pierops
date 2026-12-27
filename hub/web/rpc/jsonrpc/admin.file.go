@@ -39,7 +39,7 @@ func adminFileListRoots(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 	if err := req.BindParams(&params); err != nil {
 		return nil, invalidFileParams(err)
 	}
-	return callAgentFile(ctx, params.UUID, "list_roots", map[string]any{"path": ""}, "", false)
+	return callAgentFile(ctx, params.UUID, "list_roots", map[string]any{"path": ""}, false)
 }
 
 func adminFileList(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -50,7 +50,7 @@ func adminFileList(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Json
 	if err := requireFilePath(params.Path); err != nil {
 		return nil, err
 	}
-	return callAgentFile(ctx, params.UUID, "list", map[string]any{"path": params.Path}, "", false)
+	return callAgentFile(ctx, params.UUID, "list", map[string]any{"path": params.Path}, false)
 }
 
 func adminFileStat(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -61,7 +61,7 @@ func adminFileStat(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Json
 	if err := requireFilePath(params.Path); err != nil {
 		return nil, err
 	}
-	return callAgentFile(ctx, params.UUID, "stat", map[string]any{"path": params.Path}, params.Path, false)
+	return callAgentFile(ctx, params.UUID, "stat", map[string]any{"path": params.Path}, false)
 }
 
 func adminFileMkdir(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -75,7 +75,7 @@ func adminFileMkdir(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Jso
 	if err := requireFilePath(params.Path); err != nil {
 		return nil, err
 	}
-	return callAgentFile(ctx, params.UUID, "mkdir", map[string]any{"path": params.Path, "mode": params.Mode}, params.Path, true)
+	return callAgentFile(ctx, params.UUID, "mkdir", map[string]any{"path": params.Path, "mode": params.Mode}, true)
 }
 
 func adminFileDelete(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -86,7 +86,7 @@ func adminFileDelete(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Js
 	if err := requireFilePath(params.Path); err != nil {
 		return nil, err
 	}
-	return callAgentFile(ctx, params.UUID, "delete", map[string]any{"path": params.Path}, params.Path, true)
+	return callAgentFile(ctx, params.UUID, "delete", map[string]any{"path": params.Path}, true)
 }
 
 func adminFileMove(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -103,7 +103,7 @@ func adminFileMove(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Json
 	}
 	return callAgentFile(ctx, params.UUID, "move", map[string]any{
 		"source": params.Source, "destination": params.Destination,
-	}, params.Source+" -> "+params.Destination, true)
+	}, true)
 }
 
 func adminFileCopy(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -120,7 +120,7 @@ func adminFileCopy(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Json
 	}
 	return callAgentFile(ctx, params.UUID, "copy", map[string]any{
 		"source": params.Source, "destination": params.Destination,
-	}, params.Source+" -> "+params.Destination, true)
+	}, true)
 }
 func adminFileChmod(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
 	var params struct {
@@ -136,7 +136,7 @@ func adminFileChmod(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Jso
 	if strings.TrimSpace(params.Mode) == "" {
 		return nil, rpc.MakeError(rpc.InvalidParams, "mode is required", nil)
 	}
-	return callAgentFile(ctx, params.UUID, "chmod", map[string]any{"path": params.Path, "mode": params.Mode}, params.Path, true)
+	return callAgentFile(ctx, params.UUID, "chmod", map[string]any{"path": params.Path, "mode": params.Mode}, true)
 }
 
 func adminFileChown(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -170,7 +170,7 @@ func adminFileChown(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Jso
 	if params.Group != "" {
 		args["group"] = params.Group
 	}
-	return callAgentFile(ctx, params.UUID, "chown", args, params.Path, true)
+	return callAgentFile(ctx, params.UUID, "chown", args, true)
 }
 
 func adminFileSearch(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -190,14 +190,14 @@ func adminFileSearch(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.Js
 	}
 	return callAgentFileWithOptions(ctx, params.UUID, "search", map[string]any{
 		"path": params.Path, "query": params.Query, "content": params.Content,
-	}, params.Path, false, filemanager.CallOptions{Timeout: 90 * time.Second})
+	}, false, filemanager.CallOptions{Timeout: 90 * time.Second})
 }
 
-func callAgentFile(ctx context.Context, uuid, operation string, args map[string]any, auditPath string, mutating bool) (any, *rpc.JsonRpcError) {
-	return callAgentFileWithOptions(ctx, uuid, operation, args, auditPath, mutating, filemanager.CallOptions{})
+func callAgentFile(ctx context.Context, uuid, operation string, args map[string]any, mutating bool) (any, *rpc.JsonRpcError) {
+	return callAgentFileWithOptions(ctx, uuid, operation, args, mutating, filemanager.CallOptions{})
 }
 
-func callAgentFileWithOptions(ctx context.Context, uuid, operation string, args map[string]any, auditPath string, mutating bool, options filemanager.CallOptions) (any, *rpc.JsonRpcError) {
+func callAgentFileWithOptions(ctx context.Context, uuid, operation string, args map[string]any, mutating bool, options filemanager.CallOptions) (any, *rpc.JsonRpcError) {
 	if strings.TrimSpace(uuid) == "" {
 		return nil, rpc.MakeError(rpc.InvalidParams, "uuid is required", nil)
 	}
@@ -216,7 +216,7 @@ func callAgentFileWithOptions(ctx context.Context, uuid, operation string, args 
 	}
 	if mutating {
 		actor, ip := auditActor(ctx)
-		auditlog.Log(ip, actor, fmt.Sprintf("file %s: %s:%s", operation, uuid, auditPath), "warn")
+		auditlog.Log(ip, actor, fmt.Sprintf("file %s: %s", operation, uuid), "warn")
 	}
 	return result, nil
 }

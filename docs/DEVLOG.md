@@ -1595,3 +1595,8 @@
 
 - 以 7622736 开始核心链路审查。hub/internal/audit 与 web/api/terminal 原先忽略录制启动、事件写入及同步失败。现启动失败关闭当前连接对，输出或缩放写入失败停止转发，文件错误不再登记 completed，元数据丢失向上报错。沿用原有输出限额及截断标志，不新增键盘输入采集。数据库本身失效时错误审计仍可能无法落库。
 - 新增回环 WebSocket 启动失败、输出/缩放失败、同步失败及元数据缺失回归，将终端包纳入 Makefile 竞态范围。独立副本 Go 1.26.12 在 hub 执行 go test -count=1 -race ./internal/audit ./web/api/terminal ./web/connection 通过。实机回放、满盘告警及恢复待验。对应提交为本次提交。
+
+### 156 · 2026-12-28 · RC1 文件、Docker 与 Fabric 转发结果审计
+
+- hub/web/agent 新增共用 Relay，接入 filemanager、docker、fabric。补文件操作结果审计，避免将 Docker 参数和 Agent 原始错误写入结果审计，移除旧文件操作日志中的路径。保留原授权、签名和派发前复核，在派发前检查请求取消，结果未知与明确否定分开处理。更新 ACCESS.md。
+- 新增八组模拟节点回归，覆盖签名校验、成功、两类否定、无效响应、派发前后取消、超时、撤权及迟到结果。Go 1.26.12 定向 -race -count=2 和 agent、docker、filemanager、fabric、rpc/jsonrpc、router 六包竞态测试通过。结果审计写入失败只能记录固定错误，已派发的动作不保证可撤销。对应提交为本次提交。

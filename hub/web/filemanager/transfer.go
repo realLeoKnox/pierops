@@ -204,7 +204,7 @@ func initRemoteUpload(c *gin.Context, clientUUID string) {
 			respondTransferError(c, err)
 			return
 		}
-		auditFileTransfer(c, "upload", clientUUID, request.Path)
+		auditFileTransfer(c, "upload", clientUUID)
 		api.RespondSuccess(c, gin.H{"complete": true, "chunk_size": chunkSize})
 		return
 	}
@@ -445,7 +445,7 @@ func mergeRemoteUpload(c *gin.Context, clientUUID string) {
 	}, CallOptions{Timeout: 90 * time.Second})
 	if err == nil {
 		finishUploadSession(session)
-		auditFileTransfer(c, "upload", clientUUID, session.Path)
+		auditFileTransfer(c, "upload", clientUUID)
 	} else if strings.Contains(err.Error(), "unknown upload session") {
 		// A previous merge request may have timed out after the agent renamed the part file.
 		raw, statErr := Call(c.Request.Context(), clientUUID, "stat", map[string]any{
@@ -457,7 +457,7 @@ func mergeRemoteUpload(c *gin.Context, clientUUID string) {
 			}
 			if json.Unmarshal(raw, &info) == nil && info.Size == session.Size {
 				finishUploadSession(session)
-				auditFileTransfer(c, "upload", clientUUID, session.Path)
+				auditFileTransfer(c, "upload", clientUUID)
 				api.RespondSuccess(c, gin.H{"complete": true})
 				return
 			}
@@ -626,7 +626,7 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 	if c.Request.Method == http.MethodHead || contentLength == 0 {
 		setHeaders()
 		rememberDownloadChunkSize(clientUUID, transferChunkSize)
-		auditFileTransfer(c, "download", clientUUID, path)
+		auditFileTransfer(c, "download", clientUUID)
 		return
 	}
 
@@ -650,7 +650,7 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 		}
 		return
 	}
-	auditFileTransfer(c, "download", clientUUID, path)
+	auditFileTransfer(c, "download", clientUUID)
 }
 
 func ifRangeAllowsRange(value, etag string, modifiedAt time.Time) bool {
@@ -1093,7 +1093,7 @@ func isUnsupportedAgentFileOperation(err error) bool {
 		strings.Contains(message, "file action is disabled by local policy")
 }
 
-func auditFileTransfer(c *gin.Context, action, clientUUID, path string) {
+func auditFileTransfer(c *gin.Context, action, clientUUID string) {
 	actor := c.GetString("uuid")
-	auditlog.Log(c.ClientIP(), actor, fmt.Sprintf("file %s: %s:%s", action, clientUUID, path), "info")
+	auditlog.Log(c.ClientIP(), actor, fmt.Sprintf("file %s: %s", action, clientUUID), "info")
 }
