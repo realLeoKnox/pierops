@@ -127,3 +127,48 @@ func TestPruneRecordingsRemovesOldAndKeepsRecent(t *testing.T) {
 		t.Fatalf("expected only recent recording to remain, got err=%v listed=%+v", err, listed)
 	}
 }
+
+func TestRecordingIOFailureCannotComplete(t *testing.T) {
+	for _, phase := range []string{"output", "resize", "sync", "metadata"} {
+		t.Run(phase, func(t *testing.T) {
+			db := openAuditTestDB(t)
+			r, err := StartRecordingWithOptions(db, t.TempDir(), 128, "session", "actor", "node")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.RecordOutput([]byte("ok")); err != nil {
+				t.Fatal(err)
+			}
+			if phase == "metadata" {
+				if err := db.Where("id = ?", r.ID()).Delete(&models.TerminalRecording{}).Error; err != nil {
+					t.Fatal(err)
+				}
+			} else if err := r.file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			switch phase {
+			case "output":
+				if r.RecordOutput([]byte("lost")) == nil || r.RecordResize(80, 24) == nil {
+					t.Fatal("lost write error")
+				}
+			case "resize":
+				if r.RecordResize(80, 24) == nil || r.RecordOutput([]byte("lost")) == nil {
+					t.Fatal("lost resize error")
+				}
+			}
+			if r.Close("completed") == nil {
+				t.Fatal("failure hidden")
+			}
+			if phase == "metadata" {
+				return
+			}
+			var row models.TerminalRecording
+			if err := db.Where("id = ?", r.ID()).First(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.Status != "failed" || row.Bytes != 2 || row.EndedAt == nil {
+				t.Fatalf("unexpected status=%s bytes=%d", row.Status, row.Bytes)
+			}
+		})
+	}
+}

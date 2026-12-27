@@ -66,6 +66,7 @@ type Recorder struct {
 	written   int64
 	truncated bool
 	closed    bool
+	writeErr  error
 }
 
 func RecordingDir() string {
@@ -132,61 +133,58 @@ func (r *Recorder) ID() string {
 	return r.id
 }
 
-func (r *Recorder) RecordOutput(data []byte) {
-	if r == nil || len(data) == 0 {
-		return
+func (r *Recorder) RecordOutput(data []byte) error {
+	if r == nil {
+		return os.ErrClosed
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed || r.file == nil {
-		return
+		return os.ErrClosed
 	}
-	if r.truncated {
-		return
+	if r.writeErr != nil || r.truncated || len(data) == 0 {
+		return r.writeErr
 	}
-	if r.written+int64(len(data)) > r.maxBytes {
-		remaining := r.maxBytes - r.written
-		if remaining > 0 {
-			data = data[:remaining]
-		} else {
-			r.truncated = true
-			return
-		}
+	if remaining := r.maxBytes - r.written; int64(len(data)) > remaining {
 		r.truncated = true
+		if remaining <= 0 {
+			return nil
+		}
+		data = data[:remaining]
 	}
-	text := sanitizeUTF8(data)
-	r.writeEventLocked(RecordingEvent{
-		OffsetMs: time.Since(r.startedAt).Milliseconds(),
-		Type:     "o",
-		Data:     text,
-	})
+	if err := r.writeEventLocked(RecordingEvent{
+		OffsetMs: time.Since(r.startedAt).Milliseconds(), Type: "o", Data: sanitizeUTF8(data),
+	}); err != nil {
+		return err
+	}
 	r.written += int64(len(data))
+	return nil
 }
 
-func (r *Recorder) RecordResize(cols, rows int) {
-	if r == nil || cols <= 0 || rows <= 0 {
-		return
+func (r *Recorder) RecordResize(cols, rows int) error {
+	if r == nil {
+		return os.ErrClosed
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.file == nil || r.truncated {
-		return
+	if r.closed || r.file == nil {
+		return os.ErrClosed
 	}
-	r.writeEventLocked(RecordingEvent{
-		OffsetMs: time.Since(r.startedAt).Milliseconds(),
-		Type:     "r",
-		Cols:     cols,
-		Rows:     rows,
+	if r.writeErr != nil || r.truncated || cols <= 0 || rows <= 0 {
+		return r.writeErr
+	}
+	return r.writeEventLocked(RecordingEvent{
+		OffsetMs: time.Since(r.startedAt).Milliseconds(), Type: "r", Cols: cols, Rows: rows,
 	})
 }
 
-func (r *Recorder) writeEventLocked(ev RecordingEvent) {
+func (r *Recorder) writeEventLocked(ev RecordingEvent) error {
 	line, err := json.Marshal(ev)
-	if err != nil {
-		return
+	if err == nil {
+		_, err = r.file.Write(append(line, '\n'))
 	}
-	line = append(line, '\n')
-	_, _ = r.file.Write(line)
+	r.writeErr = err
+	return err
 }
 
 func (r *Recorder) Close(status string) error {
@@ -201,6 +199,7 @@ func (r *Recorder) Close(status string) error {
 	r.closed = true
 	f := r.file
 	r.file = nil
+	recordErr := r.writeErr
 	written := r.written
 	truncated := r.truncated
 	started := r.startedAt
@@ -209,20 +208,25 @@ func (r *Recorder) Close(status string) error {
 	r.mu.Unlock()
 
 	if f != nil {
-		_ = f.Sync()
-		_ = f.Close()
+		recordErr = errors.Join(recordErr, f.Sync(), f.Close())
 	}
-	if status == "" {
+	if recordErr != nil {
+		status = "failed"
+	} else if status == "" {
 		status = "completed"
 	}
 	ended := time.Now().UTC()
-	return db.Model(&models.TerminalRecording{}).Where("id = ?", id).Updates(map[string]any{
+	result := db.Model(&models.TerminalRecording{}).Where("id = ?", id).Updates(map[string]any{
 		"ended_at":    &ended,
 		"duration_ms": ended.Sub(started).Milliseconds(),
 		"bytes":       written,
 		"truncated":   truncated,
 		"status":      status,
-	}).Error
+	})
+	if result.Error == nil && result.RowsAffected != 1 {
+		return errors.Join(recordErr, gorm.ErrRecordNotFound)
+	}
+	return errors.Join(recordErr, result.Error)
 }
 
 func ListRecordings(db *gorm.DB, q RecordingQuery) (*RecordingListResult, error) {

@@ -33,11 +33,18 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 		return
 	}
 
-	auditlog.Log(requesterIp, userUUID, "established, terminal id:"+id, "terminal")
-	recorder, _ := audit.StartRecording(dbcore.GetDBInstance(), id, access.Actor(authMeta), nodeUUID)
-	if recorder != nil {
-		defer func() { _ = recorder.Close("completed") }()
+	recorder, err := audit.StartRecording(dbcore.GetDBInstance(), id, access.Actor(authMeta), nodeUUID)
+	if err != nil {
+		suspendSession(id, browser, agent)
+		_ = access.Default().Audit(authMeta, access.Terminal, nodeUUID, "error", "recording_start_failed")
+		return
 	}
+	defer func() {
+		if err := recorder.Close("completed"); err != nil {
+			_ = access.Default().Audit(authMeta, access.Terminal, nodeUUID, "error", "recording_finalize_failed")
+		}
+	}()
+	auditlog.Log(requesterIp, userUUID, "established, terminal id:"+id, "terminal")
 	established_time := time.Now()
 	errChan := make(chan error, 3)
 	done := make(chan struct{})
@@ -87,8 +94,11 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 					if control.Type == "heartbeat" {
 						continue
 					}
-					if control.Type == "resize" && recorder != nil {
-						recorder.RecordResize(control.Cols, control.Rows)
+					if control.Type == "resize" {
+						if err := recorder.RecordResize(control.Cols, control.Rows); err != nil {
+							errChan <- err
+							return
+						}
 					}
 					if control.Type == "close" {
 						_ = agent.WriteJSON(gin.H{"type": "close"})
@@ -120,8 +130,9 @@ func ForwardTerminal(id string, browser, agent *connection.SafeConn) {
 				errChan <- err
 				return
 			}
-			if recorder != nil {
-				recorder.RecordOutput(data)
+			if err := recorder.RecordOutput(data); err != nil {
+				errChan <- err
+				return
 			}
 			err = browser.WriteMessage(websocket.BinaryMessage, data)
 			if err != nil {
