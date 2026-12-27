@@ -1585,3 +1585,8 @@
 
 - 0877e8b 的 make test-race 通过，但另跑 go test -race -count=1 ./pkg/jsruntime 发现 TestHTTPClientRequestErrorWithoutListenerStillCloses 读取 bytes.Buffer 与事件循环写入并发。问题位于测试采集器。hub/pkg/jsruntime/node_test.go 改用互斥快照和写入通知，在有界等待内检查原错误文本。相邻退出码用例在读取前先关闭事件循环。Makefile 将该包纳入常规竞态检查。
 - Go 1.26.12 Darwin arm64 两个定向用例带 -race 连续运行 20 次通过，扩展后 make test-race 双模块通过。未改运行代码或削弱断言，保留 0877e8b 为产物基线。Linux 进程专项另记。对应提交为本次提交。
+
+### 154 · 2026-12-28 · 固定本地候选证据与实机边界
+
+- 新增 docs/acceptance/2026-12-28-CORE-LOCAL.md，更新 CORE-PILOT 与 FABRIC-MONITORING-R1.1-REVIEW。0877e8b 双模块测试、原竞态范围、vet、格式、协议、界面、公开内容检查、Go 漏洞扫描、真实前端本机构建、Linux 双架构 Agent 包及 arm64 Hub 镜像构建均通过。125566d 的扩展竞态范围另行通过。
+- 本地 Linux 进程测试两次节奏超限，观察到客机时钟反复跳变，隔离重复校时后按原断言通过。记录环境、实测值与未覆盖项。临时虚拟机和数据盘已移除，产物只在本地忽略目录保存。未触发 CI、部署、外发通知或合并 main。对应提交为本次提交。
