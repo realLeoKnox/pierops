@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -234,9 +235,33 @@ func TestAsyncProcessExitZeroIsNotReportedAsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(80 * time.Millisecond)
+	runtime.Close() // Join the event loop before reading its console buffer.
 	if strings.Contains(output.String(), "callback failed") {
 		t.Fatalf("process.exit(0) in a timer was reported as a failure: %s", output.String())
 	}
+}
+
+type asyncConsole struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	updated chan struct{}
+}
+
+func (c *asyncConsole) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, err := c.buf.Write(p)
+	select {
+	case c.updated <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (c *asyncConsole) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
 }
 
 func TestHTTPClientRequestErrorWithoutListenerStillCloses(t *testing.T) {
@@ -244,7 +269,7 @@ func TestHTTPClientRequestErrorWithoutListenerStillCloses(t *testing.T) {
 	url := server.URL
 	server.Close()
 
-	var output bytes.Buffer
+	output := asyncConsole{updated: make(chan struct{}, 1)}
 	runtime, err := New(`
 		function sendMessage(url) {
 			return new Promise((resolve) => {
@@ -260,9 +285,15 @@ func TestHTTPClientRequestErrorWithoutListenerStillCloses(t *testing.T) {
 	if err := runtime.Call("sendMessage", url); err != nil {
 		t.Fatalf("request close did not fire after connection failure: %v", err)
 	}
-	time.Sleep(80 * time.Millisecond)
-	if !strings.Contains(output.String(), "setTimeout callback failed") {
-		t.Fatalf("unhandled request error was not surfaced: %s", output.String())
+	// The request can close before the timer logs the unhandled error.
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for !strings.Contains(output.String(), "setTimeout callback failed") {
+		select {
+		case <-output.updated:
+		case <-deadline.C:
+			t.Fatalf("unhandled request error was not surfaced: %s", output.String())
+		}
 	}
 }
 

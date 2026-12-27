@@ -1580,3 +1580,8 @@
 - 7f38228 隔离副本在 Darwin arm64 执行 make test，Hub 的 TestNodeOSAndProcessMetrics 和 TestRequireLoadsAndCachesCommonJSModule 失败，Make 未继续执行 Agent。前者缺少 Darwin 指标，后者因临时目录别名与已解析的 BaseDir 不同而拒绝合法模块。
 - hub/pkg/jsruntime 在 Darwin + cgo 下以 Mach、sysctl 和 getrusage 读取指标，区分当前 RSS 字节与峰值 KiB。无 cgo 时沿用原有不支持行为。CommonJS 只将配置目录的原始路径映射到同一已解析根，保留受限加载器。新增别名与相对路径共享缓存、拒绝外部模块和越界符号链接的回归。
 - Go 1.26.12 隔离副本 go test -count=1 ./pkg/jsruntime/... 通过，未放宽原断言。双模块复跑和候选重建另记，不代表 Linux 实机验收。对应提交为本次提交。
+
+### 153 · 2026-12-28 · 修复异步控制台回归中的数据竞争
+
+- 0877e8b 的 make test-race 通过，但另跑 go test -race -count=1 ./pkg/jsruntime 发现 TestHTTPClientRequestErrorWithoutListenerStillCloses 读取 bytes.Buffer 与事件循环写入并发。问题位于测试采集器。hub/pkg/jsruntime/node_test.go 改用互斥快照和写入通知，在有界等待内检查原错误文本。相邻退出码用例在读取前先关闭事件循环。Makefile 将该包纳入常规竞态检查。
+- Go 1.26.12 Darwin arm64 两个定向用例带 -race 连续运行 20 次通过，扩展后 make test-race 双模块通过。未改运行代码或削弱断言，保留 0877e8b 为产物基线。Linux 进程专项另记。对应提交为本次提交。
