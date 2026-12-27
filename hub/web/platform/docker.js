@@ -26,6 +26,16 @@
 
   let selectedContainer = "";
   let selfInfo = null;
+  let listing = 0, selection = 0, detail = 0;
+  const code = document.getElementById("sensitiveCode");
+
+  function resetAction() {
+    selection++;
+    detail++;
+    confirmIdInput.value = writeReasonInput.value = code.value = "";
+    writeStatus.textContent = "";
+    startBtn.disabled = stopBtn.disabled = restartBtn.disabled = false;
+  }
 
   function canWriteDocker(uuid) {
     if (!selfInfo) return false;
@@ -102,7 +112,11 @@
   async function loadDocker() {
     const uuid = nodeSelect.value;
     if (!uuid) return;
+    const request = ++listing;
+    resetAction();
     selectedContainer = "";
+    clearChildren(containerRows);
+    inspectPre.textContent = statsPre.textContent = logsPre.textContent = "";
     detailCard.hidden = true;
     infoCard.hidden = true;
     listCard.hidden = true;
@@ -112,6 +126,7 @@
         apiGet("/api/admin/client/" + encodeURIComponent(uuid) + "/docker/info"),
         apiGet("/api/admin/client/" + encodeURIComponent(uuid) + "/docker/containers?all=" + (showAll.checked ? "true" : "false")),
       ]);
+      if (request !== listing) return;
       clearChildren(infoGrid);
       addStat("Engine", info.engine_version || "-");
       addStat("API", info.api_version || "-");
@@ -150,13 +165,14 @@
             }
             tr.appendChild(td);
           });
-          tr.addEventListener("click", () => selectContainer(tr, c.short_id || c.id, name));
+          tr.addEventListener("click", () => request === listing && selectContainer(tr, c.short_id || c.id, name));
           containerRows.appendChild(tr);
         }
       }
       listCard.hidden = false;
       setStatus("", false);
     } catch (err) {
+      if (request !== listing) return;
       setStatus("读取失败：" + err.message, true);
     }
   }
@@ -164,14 +180,13 @@
   async function selectContainer(rowEl, id, name) {
     for (const r of containerRows.querySelectorAll("tr.selected")) r.classList.remove("selected");
     if (rowEl) rowEl.classList.add("selected");
+    resetAction();
     selectedContainer = id;
     detailTitle.textContent = "容器详情 · " + name + " (" + id + ")";
     const writable = canWriteDocker(nodeSelect.value);
     writeBox.hidden = !writable;
     modeBadge.textContent = writable ? "只读 + 受控启停（docker.write · 二次确认）" : "仅只读（docker.read · Ed25519 票据）";
-    confirmIdInput.value = "";
- document.getElementById("sensitiveCode").value="";
-    writeStatus.textContent = "";
+
     detailCard.hidden = false;
     await loadContainerDetail();
   }
@@ -179,12 +194,17 @@
   async function runLifecycleAction(action) {
     const uuid = nodeSelect.value;
     if (!uuid || !selectedContainer) return;
+    if (startBtn.disabled || !canWriteDocker(uuid)) return;
     const confirmVal = confirmIdInput.value.trim();
     if (confirmVal !== selectedContainer) {
       writeStatus.className = "err";
       writeStatus.textContent = "请先准确输入容器短 ID：" + selectedContainer;
       return;
     }
+    const request = selection;
+    const otp = code.value.trim();
+    code.value = confirmIdInput.value = "";
+    startBtn.disabled = stopBtn.disabled = restartBtn.disabled = true;
     writeStatus.className = "muted";
     writeStatus.textContent = "正在签发 Ed25519 票据并执行 " + action + "...";
     try {
@@ -194,29 +214,38 @@
           method: "POST",
           credentials: "same-origin",
           redirect: "error",
-          headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
+          headers: { "Content-Type": "application/json", "X-2FA-Code": otp },
           body: JSON.stringify({ confirm: confirmVal, timeout: 10, reason: writeReasonInput.value.trim() }),
         }
       );
       const body = await resp.json().catch(() => ({}));
+      if (request !== selection) return;
       if (!resp.ok || body.status === "error") {
         throw new Error(body.message || "HTTP " + resp.status);
       }
-      const data = body.status === "success" ? body.data : body;
-      writeStatus.className = "muted";
-      writeStatus.textContent = "执行完成：" + action + " (" + (data.status || "ok") + ")";
-      confirmIdInput.value = "";
- document.getElementById("sensitiveCode").value="";
+      const data = body.data;
+      if (body.status !== "success" || data?.id !== confirmVal || data.action !== action ||
+          !["ok", "not_modified"].includes(data.status)) {
+        throw new Error("未收到匹配的操作回执，请核对容器状态");
+      }
+      const previous = listing;
       await loadDocker();
+      if (listing === previous + 1 && !infoCard.hidden && !selectedContainer) {
+        setStatus("容器 " + confirmVal + " · " + action + " · " + data.status, false);
+      }
     } catch (err) {
+      if (request !== selection) return;
       writeStatus.className = "err";
-      writeStatus.textContent = "失败：" + err.message;
+      writeStatus.textContent = "操作未确认：" + err.message;
+    } finally {
+      if (request === selection) startBtn.disabled = stopBtn.disabled = restartBtn.disabled = false;
     }
   }
 
   async function loadContainerDetail() {
     const uuid = nodeSelect.value;
     if (!uuid || !selectedContainer) return;
+    const current = ++detail;
     const tail = Math.max(1, Math.min(500, parseInt(tailInput.value, 10) || 100));
     inspectPre.textContent = "加载中...";
     statsPre.textContent = "加载中...";
@@ -227,6 +256,7 @@
       apiGet(base + "/stats"),
       apiGet(base + "/logs?tail=" + tail + "&timestamps=true"),
     ]);
+    if (current !== detail) return;
     inspectPre.textContent = ins.status === "fulfilled" ? JSON.stringify(ins.value, null, 2) : "错误: " + ins.reason.message;
     statsPre.textContent = st.status === "fulfilled" ? JSON.stringify(st.value, null, 2) : "错误: " + st.reason.message;
     if (lg.status === "fulfilled") {

@@ -24,6 +24,32 @@
 
   let selfInfo = null;
   let nodes = [];
+  let selection = 0, listing = 0, preview = 0, reload = 0;
+  const code = document.getElementById("sensitiveCode");
+  const runBtn = document.getElementById("runCmdBtn");
+  const mkdirBtn = document.getElementById("mkdirBtn");
+  const delBtn = document.getElementById("delBtn");
+
+  function writeHeaders() {
+    const otp = code.value.trim();
+    code.value = "";
+    return { "Content-Type": "application/json", "X-2FA-Code": otp };
+  }
+
+  function resetSelection() {
+    selection++;
+    listing++;
+    preview++;
+    code.value = cmdInput.value = mkdirNameInput.value = "";
+    delPathInput.value = delConfirmInput.value = "";
+    filePreviewPre.textContent = filePreviewTitle.textContent = "";
+    fileWriteStatus.textContent = cmdOutput.textContent = "";
+    filePreviewBox.hidden = fileCard.hidden = execCard.hidden = fileWriteBox.hidden = true;
+    runBtn.disabled = mkdirBtn.disabled = delBtn.disabled = false;
+    clearEl(fileRows);
+    clearEl(nodeMeta);
+    clearEl(grantBadges);
+  }
 
   function setStatus(msg, isErr) {
     statusBox.textContent = msg;
@@ -36,7 +62,7 @@
   }
 
   async function apiFetch(url, opts) {
-    const resp = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
+    const resp = await fetch(url, Object.assign({ credentials: "same-origin", redirect: "error" }, opts || {}));
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.status === "error") throw new Error(body.message || "HTTP " + resp.status);
     return body.status === "success" ? body.data : body;
@@ -47,12 +73,12 @@
       method: "POST",
       credentials: "same-origin",
       redirect: "error",
-      headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
+      headers: method === "admin:fileList" ? { "Content-Type": "application/json" } : writeHeaders(),
       body: JSON.stringify({ jsonrpc: "2.0", id: String(Date.now()), method, params }),
     });
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error((body.error && body.error.message) || "HTTP " + resp.status);
- document.getElementById("sensitiveCode").value="";
+    if (!Object.hasOwn(body, "result")) throw new Error("未收到操作结果，请先核对目标状态");
     return body.result;
   }
 
@@ -96,12 +122,13 @@
   }
 
   function renderSelectedNode() {
+    resetSelection();
+    setStatus("", false);
     const uuid = nodeSelect.value;
     const node = nodes.find(n => n.uuid === uuid);
     if (!node) return;
     const granted = grantsForNode(uuid);
 
-    clearEl(grantBadges);
     for (const action of granted) {
       const b = document.createElement("span");
       b.className = "badge ok";
@@ -109,7 +136,6 @@
       grantBadges.appendChild(b);
     }
 
-    clearEl(nodeMeta);
     addStat("节点名称", node.name || node.uuid);
     addStat("操作系统", node.os || "-");
     addStat("CPU / 架构", (node.cpu_name || "-") + " (" + (node.cpu_cores || 0) + "c / " + (node.arch || "-") + ")");
@@ -119,11 +145,6 @@
     fileCard.hidden = !granted.has("file.read");
     fileWriteBox.hidden = !granted.has("file.write");
     execCard.hidden = !granted.has("command.exec");
-    filePreviewBox.hidden = true;
-    delPathInput.value = "";
-    delConfirmInput.value = "";
-    fileWriteStatus.textContent = "";
-    clearEl(fileRows);
     cmdOutput.textContent = "等待执行...";
     if (granted.has("file.read")) {
       filePathInput.value = "/";
@@ -134,12 +155,19 @@
   async function loadFiles() {
     const uuid = nodeSelect.value;
     if (!uuid) return;
+    const request = ++listing;
+    delPathInput.value = delConfirmInput.value = "";
+    fileWriteStatus.textContent = "";
+    preview++;
+    clearEl(fileRows);
     setStatus("", false);
     filePreviewBox.hidden = true;
     try {
       const path = filePathInput.value.trim() || "/";
       const res = await rpcCall("admin:fileList", { uuid, path });
-      const entries = Array.isArray(res && res.entries) ? res.entries : (Array.isArray(res) ? res : []);
+      if (request !== listing) return;
+      const entries = Array.isArray(res) ? res : res?.entries;
+      if (!Array.isArray(entries)) throw new Error("目录响应格式无效");
       clearEl(fileRows);
       if (entries.length === 0) {
         const tr = document.createElement("tr");
@@ -162,25 +190,28 @@
           tr.appendChild(td);
         });
         tr.addEventListener("click", () => {
-          if (!fileWriteBox.hidden) {
-            delPathInput.value = fullPath;
-            delConfirmInput.value = "";
-          }
+          if (request !== listing) return;
           if (isDir) {
             filePathInput.value = fullPath;
             loadFiles();
           } else {
             previewFile(fullPath);
           }
+          if (!fileWriteBox.hidden && path !== "/") {
+            delPathInput.value = fullPath;
+            delConfirmInput.value = "";
+          }
         });
         fileRows.appendChild(tr);
       }
     } catch (err) {
+      if (request !== listing) return;
       setStatus("目录读取失败：" + err.message, true);
     }
   }
 
   async function previewFile(path) {
+    const request = ++preview;
     const uuid = nodeSelect.value;
     filePreviewTitle.textContent = "文件内容 · " + path;
     filePreviewPre.textContent = "读取中...";
@@ -188,9 +219,11 @@
     try {
       const resp = await fetch("/api/admin/client/" + encodeURIComponent(uuid) + "/file/download?path=" + encodeURIComponent(path), { credentials: "same-origin" });
       const text = await resp.text();
+      if (request !== preview) return;
       if (!resp.ok) throw new Error(text || "HTTP " + resp.status);
       filePreviewPre.textContent = text.slice(0, 65536);
     } catch (err) {
+      if (request !== preview) return;
       filePreviewPre.textContent = "读取失败：" + err.message;
     }
   }
@@ -198,39 +231,64 @@
   async function runCommand() {
     const uuid = nodeSelect.value;
     const command = cmdInput.value.trim();
-    if (!uuid || !command) return;
+    if (!uuid || !command || runBtn.disabled) return;
+    const active = selection;
+    runBtn.disabled = true;
     cmdOutput.textContent = "正在签发 Ed25519 票据并下发命令...";
     try {
       const created = await apiFetch("/api/admin/task/exec", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-2FA-Code": document.getElementById("sensitiveCode").value.trim() },
+        headers: writeHeaders(),
         body: JSON.stringify({ command, clients: [uuid] }),
       });
+      if (active !== selection) return;
       const taskId = created && (created.task_id || created.id);
       if (!taskId) throw new Error("未返回 task_id");
+      if (!grantsForNode(uuid).has("command.read")) {
+        cmdOutput.textContent = "任务已提交，无结果读取权限。任务 " + taskId;
+        return;
+      }
       for (let i = 0; i < 20; i++) {
         await new Promise(r => setTimeout(r, 800));
+        if (active !== selection) return;
         try {
           const res = await apiFetch("/api/admin/task/" + encodeURIComponent(taskId) + "/result/" + encodeURIComponent(uuid));
+          if (active !== selection) return;
           if (res && res.finished_at) {
             cmdOutput.textContent = "[Exit Code: " + res.exit_code + "]\n" + (res.result || "");
             return;
           }
-        } catch (_) {}
+        } catch (err) {
+          if (active !== selection) return;
+          cmdOutput.textContent = "任务已提交，查询失败，请勿重复执行。任务 " + taskId + " · " + err.message;
+          return;
+        }
       }
       cmdOutput.textContent = "任务已提交（task_id=" + taskId + "），等待结果超时，请稍后刷新查看。";
     } catch (err) {
-      cmdOutput.textContent = "执行失败：" + err.message;
+      if (active !== selection) return;
+      cmdOutput.textContent = "未确认执行结果，请先核对任务：" + err.message;
+    } finally {
+      if (active === selection) runBtn.disabled = false;
     }
   }
 
   async function init() {
+    const current = ++reload;
+    resetSelection();
+    selfInfo = null;
+    nodes = [];
+    nodeCard.hidden = navAudit.hidden = navAccess.hidden = true;
+    roleBadge.textContent = "";
+    clearEl(nodeSelect);
     setStatus("正在加载账户权限与节点列表...", false);
     try {
-      [selfInfo, nodes] = await Promise.all([
+      const result = await Promise.all([
         apiFetch("/api/admin/access/self"),
         apiFetch("/api/admin/client/list"),
       ]);
+      if (current !== reload) return;
+      [selfInfo, nodes] = result;
       nodes = Array.isArray(nodes) ? nodes : [];
       const role = currentRole();
       const uname = (selfInfo && selfInfo.user && selfInfo.user.username) ? selfInfo.user.username + " · " : "";
@@ -254,6 +312,7 @@
       setStatus("", false);
       renderSelectedNode();
     } catch (err) {
+      if (current !== reload) return;
       setStatus("初始化失败：" + err.message, true);
     }
   }
@@ -271,6 +330,8 @@
   }
 
   async function doMkdir() {
+    if (mkdirBtn.disabled || delBtn.disabled) return;
+    const active = selection;
     const uuid = nodeSelect.value;
     const base = (filePathInput.value.trim() || "/").replace(/\/+$/, "");
     const name = mkdirNameInput.value.trim();
@@ -279,25 +340,37 @@
       fileWriteStatus.textContent = "请输入合法的子目录名（不含 /）";
       return;
     }
-    const target = (base === "" ? "" : base) + "/" + name;
+    if (!base) {
+      fileWriteStatus.textContent = "请先进入已授权目录";
+      return;
+    }
+    const target = base + "/" + name;
     fileWriteStatus.className = "muted";
     fileWriteStatus.textContent = "正在创建目录 " + target + "...";
+    mkdirBtn.disabled = delBtn.disabled = true;
+    const dir = listing;
     try {
       await rpcCall("admin:fileMkdir", { uuid, path: target });
+      if (active !== selection || dir !== listing) return;
       mkdirNameInput.value = "";
       fileWriteStatus.className = "muted";
-      fileWriteStatus.textContent = "已创建目录：" + target;
       await loadFiles();
+      if (active === selection && listing === dir + 1) fileWriteStatus.textContent = "已创建目录：" + target;
     } catch (err) {
+      if (active !== selection || dir !== listing) return;
       fileWriteStatus.className = "err";
       fileWriteStatus.textContent = "创建失败：" + err.message;
+    } finally {
+      if (active === selection) mkdirBtn.disabled = delBtn.disabled = false;
     }
   }
 
   async function doDelete() {
+    if (mkdirBtn.disabled || delBtn.disabled) return;
+    const active = selection;
     const uuid = nodeSelect.value;
-    const target = delPathInput.value.trim();
-    if (!uuid || !target || target === "/") {
+    const target = delPathInput.value;
+    if (!uuid || !target || target !== target.trim() || target === "/") {
       fileWriteStatus.className = "err";
       fileWriteStatus.textContent = "请先从列表中选择要删除的文件或目录";
       return;
@@ -310,8 +383,11 @@
     }
     fileWriteStatus.className = "muted";
     fileWriteStatus.textContent = "正在删除 " + target + "...";
+    mkdirBtn.disabled = delBtn.disabled = true;
+    const dir = listing;
     try {
       await rpcCall("admin:fileDelete", { uuid, path: target });
+      if (active !== selection || dir !== listing) return;
       const curDir = (filePathInput.value.trim() || "/").replace(/\/+$/, "");
       const cleanTarget = target.replace(/\/+$/, "");
       if (curDir === cleanTarget || curDir.startsWith(cleanTarget + "/")) {
@@ -322,11 +398,14 @@
       delConfirmInput.value = "";
       filePreviewBox.hidden = true;
       fileWriteStatus.className = "muted";
-      fileWriteStatus.textContent = "已删除：" + target;
       await loadFiles();
+      if (active === selection && listing === dir + 1) fileWriteStatus.textContent = "已删除：" + target;
     } catch (err) {
+      if (active !== selection || dir !== listing) return;
       fileWriteStatus.className = "err";
       fileWriteStatus.textContent = "删除失败：" + err.message;
+    } finally {
+      if (active === selection) mkdirBtn.disabled = delBtn.disabled = false;
     }
   }
 

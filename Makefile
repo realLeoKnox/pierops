@@ -94,6 +94,8 @@ protocol-check:
 
 ui-check:
 	python3 scripts/test-fabric-handoff.py
+	node --check hub/web/platform/docker.js
+	node --check hub/web/platform/ops.js
 	node --check hub/web/platform/identity.js
 	node --check hub/web/platform/dashboard.js
 	node --check hub/web/platform/fabric.js
@@ -101,7 +103,7 @@ ui-check:
 	node --check hub/web/platform/fabric-alerts.js
 	node --check hub/web/platform/fabric-patrol.js
 	node --check hub/web/platform/fabric-overview.js
-	node --test scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
+	node --test scripts/test-ops.mjs scripts/test-identity-candidate.mjs scripts/test-fabric-lifecycle.mjs
 
 vuln: stub-frontend
 	cd hub && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@latest ./...
