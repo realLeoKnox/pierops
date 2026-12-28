@@ -1621,3 +1621,10 @@
 - 新增 docs/acceptance/RC1-REVIEW.md 与 RC1-MUSE.md，更新 ROADMAP、CORE-PILOT 和 OPERATIONS。固定 929e07d 构建基线，记录 e45d0b3 测试补丁。纠正旧回滚说明中只依赖主卷和票据密钥的假设。任务书按 R0–R9 划分版本、接入、运维、撤权、恢复、浏览器与清理证据。
 - 首轮失败见 159。复测 make test（Hub 56 包、Agent 16 包）、test-race（46 包）、vet、fmt-check、protocol-check、ui-check（42+6）均退出 0。运行基线 make vuln、check-public、make all、真实主题六包复测及 make agent-linux 通过。两套 Agent 归档和包内摘要已核对，产物仅存本地忽略目录。审查报告和任务书的本地链接逐项核对。
 - 未执行同版 Hub 镜像构建、Linux 正式进程与三节点 netns 专项、实机、真实浏览器、外发、远端 CI、部署或合并 main。当前仅进入隔离验收准备，不得按生产已通过交接。对应提交为本次提交。
+
+### 161 · 2026-12-28 · RC1 同版 Linux 补验，转入实机待验
+
+- 开发分支与远端起点 0ca7f7d。独立检出 929e07d，补充 docs/acceptance/RC1-REVIEW.md 和 RC1-MUSE.md，未变更运行代码。使用临时 Linux arm64 虚拟机。宿主默认 Go 缓存访问受限，改用独立缓存；客机 DNS 缺失按 DHCP 补齐，Docker 初始化中断后待就绪重试。
+- make hub-candidate 通过，通知关闭，核对两套 Agent 清单和包内摘要通过，通知选项不符按预期拒绝。已导出本地镜像。直接比较配置与镜像 ID 失败，确认本机 ID 指向 OCI 索引，按索引复核 arm64 清单、配置及五层摘要通过。归档摘要见审查报告，产物不入库。
+- Go 1.26.12 下三节点 netns 受挂载、只读 sysctl 限制两次未通过，仅调整一次性断网容器权限后原用例 PASS（21.38 秒）。另用非 root 断网容器执行正式进程 -race 用例 PASS（221.02 秒），六阶段共 24 次上报。已清理本次虚拟机和数据盘。
+- 本地结果不替代目标架构镜像启动、实机身份和日常运维、C2 浏览器证据、撤权及备份恢复。未部署、外发、触发 CI 或合并。等待负责人指定隔离环境及窗口。对应提交为本次提交。

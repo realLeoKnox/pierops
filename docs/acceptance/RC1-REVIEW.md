@@ -41,3 +41,43 @@
 |---|---|
 | pierops-acceptance-929e07dd7f93-linux-amd64.tar.gz | `a41f87d1a69e4d955b5873be3604af699a805061c8376782cc1993ddb06de5e5` |
 | pierops-acceptance-929e07dd7f93-linux-arm64.tar.gz | `43355df12f9cf8c09a8b3d5a4042032f6ce9b39175d1c233a5a0282479d94de4` |
+
+<a id="linux-rc1"></a>
+
+## 2026-12-28 · 同版 Linux 本地补验
+
+本节补充上文最初未执行的 Linux 项。使用 929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd 独立检出，临时 Colima Linux arm64 虚拟机，未挂载宿主目录。无目标机器接入。现场各项仍按 [Muse 任务书](RC1-MUSE.md)独立判定。
+
+### R0 构建与交付
+
+- 客机解析文件缺失，按客机 DHCP 临时补齐。Docker 初始化中断过一次构建，待就绪后重跑原版 `make hub-candidate` 通过。固定前端 0321789bc1989e53df729dfc98bed2a2800c39c6，保留上游 npm 弃用警告。未启动 Hub 镜像。
+- `scripts/package-hub.py --verify` 分别与 amd64、arm64 Agent 清单比对通过，包内文件摘要通过。镜像用户 pierops，通知关闭。追加 `--notifications` 后明确拒绝。清单匹配只证明版本元数据，不证明跨架构运行。
+- 本地目录 `bin/rc1-929e07dd7f93/hub-linux-arm64/`。归档和清单不进 Git。对照下表后仍须核对实际接收的文件及可信来源。重新构建可能产生其他摘要，须另存本次记录。
+
+| 对象 | SHA-256 |
+|---|---|
+| hub-linux-arm64.tar | `0157aafc7d62fde8846eac4870299ba5e3c971582517f980b1bc9ed18735b066` |
+| BUILD.json | `331086dacfb7d091ff6b520c67cc04f3eb7e28415aa6e4d8291b7f6e4e4eb30e` |
+| 本机 Docker 镜像 ID（OCI 索引） | `02e6f6707c05f07d4fec78ac43a3125d825786687081d2185e611877555f4420` |
+| linux/arm64 配置 | `05a2e097a91c3bff4887c1a25323822213927479511a36488b9596a9ec3e5b83` |
+
+初次直接拿配置摘要对比镜像 ID 不相等。复核归档 index.json 的顶层引用与 BUILD.json 一致。沿该引用逐级重算索引、linux/arm64 清单、配置和五层内容的摘要及长度，复查配置中的用户、提交和通知标签，均符合。没有修改校验器或重写清单。
+
+### R7 三节点回归
+
+Go 1.26.12，断网测试容器内执行 `sh scripts/test-fabric-netns.sh`。首次创建 netns 遭拒，第二次设置 pf0 转发因只读挂载失败并报告回滚。仅本轮临时测试容器使用 NET_ADMIN、SYS_ADMIN 和针对 AppArmor、systempaths 的放宽，无宿主挂载、端口映射或外部连接。此权限组合不适用于部署。原用例 TestLinuxNetnsThreeNodeStarFabric 明确 PASS（21.38 秒），覆盖 TCP、UDP、ACL 撤回及重新授权、Peer 撤权、轮换与崩溃超时回滚。未覆盖真实宿主转发策略、实际节点或 C2 浏览器行为。
+
+### R6 正式进程回归
+
+Go 1.26.12，Linux arm64 Alpine，使用同一检出的双模块 vendor 依赖和占位主题。镜像构建结束后以 UID 10001 在断网容器运行任务书中的 TestFormalHubAgentProvisioning，保留竞态检测、原断言和超时。明确 PASS，耗时 221.02 秒。测试自行编译 Hub、Agent 和配置工具，仅使用回环与临时身份。此项不覆盖导出镜像或交付包的启动。
+
+| 阶段 | 目标间隔（秒） | 实际收到 4 次上报的首末跨度（秒） |
+|---|---:|---:|
+| 本地基线 | 7 | 22.976 |
+| 签名配置 | 2 | 9.001 |
+| 重启恢复 | 2 | 7.007 |
+| 第二次签名配置 | 4 | 13.001 |
+| 过期恢复本地值 | 7 | 22.998 |
+| 以新修订回退 | 2 | 8.006 |
+
+基础信息刷新间隔 61.017 秒，空闲观察 10.012 秒内配置活动审计增量为零。接收跨度含调度和传输延迟，不作为生产性能承诺。临时虚拟机及测试盘已清理，原 Docker 上下文和两个已停止的环境保持原状。下一步为获准后的隔离实机验收，尚未执行部署、外发、远端 CI 或合并。
