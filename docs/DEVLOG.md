@@ -1610,3 +1610,8 @@
 
 - hub/internal/access 对重复节点在批量授权前拒绝，hub/database/tasks 同事务建立任务和待处理结果。只更新未完成结果，内容及退出码相同的重复回执可确认但不覆盖时间，冲突或历史多行歧义时回滚。没有批改历史数据。数据库事务无法保证跨机执行或断线结果必达。
 - 新增重复目标、结果插入失败回滚、相同及冲突回执、重复历史行和混合完成状态用例。Go 1.26.12 在隔离副本运行 tasks、access、api/client 和 rpc/jsonrpc 的竞态测试通过；补充混合状态后再次逐文件核对副本，复跑 tasks 竞态与 tasks、access 的 vet 通过。对应提交为本次提交。
+
+### 159 · 2026-12-28 · RC1 消除两项异步回归的计时干扰
+
+- 暂停后确认开发分支仍为 929e07d，之前的临时副本已失效，重新独立检出。并行构建期间 make test 出现 Agent HTTPS 回环拨号超时，make test-race 暴露子进程和 fetch 取消用例时序问题。未修改运行代码、传输超时、功能断言或跳过条件。
+- hub/pkg/jsruntime/node_test.go 只在测试辅助子进程取消竞态检测器退出后的额外等待。webapi_test.go 用本地服务收到请求的信号代替固定 10 毫秒延时。Go 1.26.12 下两项带 -race 各执行 10 次通过；未改动的 Agent TestVerifiedTransportForHTTPAndWSS 带 -race 重跑 5 次通过，首次拨号超时原因未单独证明。完整重跑另记。对应提交为本次提交。

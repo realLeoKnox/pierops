@@ -943,6 +943,10 @@ func childHelperEnvironment(mode string) map[string]string {
 			environment[name] = value
 		}
 	}
+	// The race runtime normally sleeps before a successful process exit.
+	// These helpers run serially inside a single JS deadline. Keep race
+	// instrumentation and exit codes, omit only its post-execution delay.
+	environment["GORACE"] = strings.TrimSpace(environment["GORACE"] + " atexit_sleep_ms=0")
 	environment[childHelperModeEnvironment] = mode
 	return environment
 }

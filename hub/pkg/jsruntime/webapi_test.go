@@ -152,8 +152,10 @@ func TestFetchFormDataAndResponseFormData(t *testing.T) {
 }
 
 func TestAbortControllerCancelsFetch(t *testing.T) {
+	requestStarted := make(chan struct{}, 1)
 	requestCanceled := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requestStarted <- struct{}{}
 		select {
 		case <-request.Context().Done():
 			requestCanceled <- struct{}{}
@@ -164,10 +166,12 @@ func TestAbortControllerCancelsFetch(t *testing.T) {
 	defer server.Close()
 
 	runtime, err := New(`
-		async function verify(url) {
+		async function verify(url, started) {
 			const controller = new AbortController();
 			const pending = fetch(url, { signal: controller.signal });
-			setTimeout(() => controller.abort(), 10);
+			// Cancel an in-flight request, not an arbitrary moment after fetch().
+			while (!started()) await new Promise(resolve => setTimeout(resolve, 1));
+			controller.abort();
 			try { await pending; return false; }
 			catch (error) { return controller.signal.aborted && error === controller.signal.reason && error.name === "AbortError"; }
 		}
@@ -177,7 +181,15 @@ func TestAbortControllerCancelsFetch(t *testing.T) {
 	}
 	defer runtime.Close()
 
-	if err := runtime.Call("verify", server.URL); err != nil {
+	started := func() bool {
+		select {
+		case <-requestStarted:
+			return true
+		default:
+			return false
+		}
+	}
+	if err := runtime.Call("verify", server.URL, started); err != nil {
 		t.Fatalf("Fetch abort failed: %v", err)
 	}
 	select {
