@@ -1615,3 +1615,9 @@
 
 - 暂停后确认开发分支仍为 929e07d，之前的临时副本已失效，重新独立检出。并行构建期间 make test 出现 Agent HTTPS 回环拨号超时，make test-race 暴露子进程和 fetch 取消用例时序问题。未修改运行代码、传输超时、功能断言或跳过条件。
 - hub/pkg/jsruntime/node_test.go 只在测试辅助子进程取消竞态检测器退出后的额外等待。webapi_test.go 用本地服务收到请求的信号代替固定 10 毫秒延时。Go 1.26.12 下两项带 -race 各执行 10 次通过；未改动的 Agent TestVerifiedTransportForHTTPAndWSS 带 -race 重跑 5 次通过，首次拨号超时原因未单独证明。完整重跑另记。对应提交为本次提交。
+
+### 160 · 2026-12-28 · RC1 审查收尾及 Muse 实机任务书
+
+- 新增 docs/acceptance/RC1-REVIEW.md 与 RC1-MUSE.md，更新 ROADMAP、CORE-PILOT 和 OPERATIONS。固定 929e07d 构建基线，记录 e45d0b3 测试补丁。纠正旧回滚说明中只依赖主卷和票据密钥的假设。任务书按 R0–R9 划分版本、接入、运维、撤权、恢复、浏览器与清理证据。
+- 首轮失败见 159。复测 make test（Hub 56 包、Agent 16 包）、test-race（46 包）、vet、fmt-check、protocol-check、ui-check（42+6）均退出 0。运行基线 make vuln、check-public、make all、真实主题六包复测及 make agent-linux 通过。两套 Agent 归档和包内摘要已核对，产物仅存本地忽略目录。审查报告和任务书的本地链接逐项核对。
+- 未执行同版 Hub 镜像构建、Linux 正式进程与三节点 netns 专项、实机、真实浏览器、外发、远端 CI、部署或合并 main。当前仅进入隔离验收准备，不得按生产已通过交接。对应提交为本次提交。
