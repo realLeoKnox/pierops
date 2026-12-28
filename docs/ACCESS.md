@@ -8,7 +8,7 @@
 | --- | --- |
 | owner | 平台管理与全部节点操作；不通过受限账户 API 修改 owner |
 | operator | 下表全部节点动作 |
-| viewer | `node.read`、`file.read`、`command.read`、预留的 `docker.read` |
+| viewer | `node.read`、`file.read`、`command.read`、`docker.read`、`network.read` |
 | disabled | 拒绝所有运维操作，删除已有登录会话 |
 
 | 动作 | 范围 |
@@ -19,7 +19,10 @@
 | file.write | 上传、创建目录、删除、移动、复制、权限和所有者修改 |
 | command.exec | 在指定节点运行命令 |
 | command.read | 读取指定节点的单项命令结果 |
-| docker.read | 授权字段已预留；Docker 适配器尚未实现 |
+| docker.read | 查看引擎、容器列表与详情、有限日志和指标。管理页还需同一节点的 node.read 来列出目标 |
+| docker.write | 经确认启动、停止或重启容器 |
+| network.read | 查看授权节点的 Fabric 网络状态 |
+| network.interface.write、network.peer.write、network.acl.write、network.key.rotate | 分别控制接口、Peer、ACL 和密钥轮换。平台管理仍有独立门禁，详见 [Fabric](FABRIC.md) |
 
 节点和动作都使用精确匹配，不支持 `*`。查看完整任务列表、任务的跨节点聚合结果、Agent token、平台设置、主题、插件、备份与恢复等操作限 owner。
 
