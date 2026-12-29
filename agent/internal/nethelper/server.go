@@ -140,7 +140,7 @@ func (s *Server) handleConn(ctx context.Context, rawConn net.Conn) {
 	}
 
 	uid, err := s.peerUIDFn(uconn)
-	if err != nil || !s.uidAllowed(uid) {
+	if err != nil || !s.policy.AllowsPeerUID(uid) {
 		_ = uconn.SetDeadline(time.Now().Add(rejectDrainDeadline))
 		writeResult(uconn, v2.FabricResult{Error: "unauthorized unix socket peer"})
 		_ = uconn.CloseWrite()
@@ -321,11 +321,16 @@ func (s *Server) saveReplayCacheLocked() error {
 	return writeFileAtomic0600(s.replayPath, raw)
 }
 
-func (s *Server) uidAllowed(uid int) bool {
-	if len(s.policy.AllowedUIDs) == 0 {
+// AllowsPeerUID checks only the local UID gate. Runtime callers must obtain
+// the UID via SO_PEERCRED and independently verify the signed operation.
+func (p Policy) AllowsPeerUID(uid int) bool {
+	if uid < 0 || uint64(uid) >= 1<<32-1 {
+		return false
+	}
+	if len(p.AllowedUIDs) == 0 {
 		return uid == 0 || uid == os.Getuid()
 	}
-	for _, allowed := range s.policy.AllowedUIDs {
+	for _, allowed := range p.AllowedUIDs {
 		if allowed == uid {
 			return true
 		}

@@ -1664,3 +1664,8 @@
 
 - 对照 R3 现场记录，旧 MOTD 中 root 指服务账号，终端按主目录子串选择 Shell 还可能误选共用目录的另一账号。agent/internal/localpolicy、cmd、terminal 在启动和运行时检查主目录，Linux 交互终端精确核对本地用户记录和 Shell，禁用或不可用时拒绝。命令执行沿用非 root 凭据和环境过滤。Linux MOTD 区分服务身份与执行账户。更新 docs/AGENT-POLICY.md。
 - Go 1.26.12 本机 cmd、internal/localpolicy、terminal、server 四包竞态通过。独立临时 Linux arm64 虚拟机非 root 执行前三包测试程序，23 项通过，无跳过，含共享主目录、失效 Shell、MOTD 提示与恢复。未改真实账户或服务。仅目录服务提供的 Linux 账号不满足交互终端新前提，实机还需验证服务沙箱和身份切换。对应提交为本次提交。
+
+### 168 · 2026-12-29 · RC1.1 网络助手调用方 UID 只读预检
+
+- 针对验收中 keygen 被拒的配置问题，agent/cmd/net-helper 增加 --check-agent-uid，解析本机配置后直接返回，先于管理器、状态恢复和 Socket 初始化。与 agent/internal/nethelper 共用 UID 判定，保留 SO_PEERCRED、票据和防重放。未显式列出 UID 时对非 root 预检提示无法推断助手运行身份。packaging/agent/README.md 说明示例 [0] 与普通 Agent 账户的区别。
+- 新增子进程检查允许、拒绝、空参数、负数和无效 UID，检查未创建状态或 Socket。Go 1.26.12 下 cmd/net-helper、internal/nethelper、server 竞态通过；临时 Linux arm64 非 root 执行前两包 11 项通过，含 Unix 凭据和重放测试。检查不证明真实目录与 Socket 可达，未改系统权限、网络或现网。对应提交为本次提交。

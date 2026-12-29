@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/komari-monitor/komari-agent/internal/nethelper"
@@ -19,7 +20,20 @@ import (
 
 func main() {
 	configPath := flag.String("config", "/etc/pierops/net-helper.json", "Path to pierops-net-helper JSON policy file")
+	var checkUID *int
+	flag.Func("check-agent-uid", "Check the Agent service UID against allowed_uids and exit without starting the helper", func(value string) error {
+		n, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || n == 1<<32-1 || int(n) < 0 || checkUID != nil {
+			return fmt.Errorf("expected one decimal Agent UID")
+		}
+		uid := int(n)
+		checkUID = &uid
+		return nil
+	})
 	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("unexpected positional argument")
+	}
 
 	raw, err := os.ReadFile(*configPath)
 	if err != nil {
@@ -28,6 +42,18 @@ func main() {
 	var policy nethelper.Policy
 	if err := json.Unmarshal(raw, &policy); err != nil {
 		log.Fatalf("failed to parse net-helper config: %v", err)
+	}
+
+	// Do not initialize state, replay storage, recovery or the network backend.
+	if checkUID != nil {
+		if len(policy.AllowedUIDs) == 0 && *checkUID != 0 {
+			log.Fatal("no explicit allowed_uids: non-root access depends on the running helper UID")
+		}
+		if !policy.AllowsPeerUID(*checkUID) {
+			log.Fatal("Agent service UID denied by allowed_uids; check the Agent service account, not execution_user")
+		}
+		fmt.Println("Agent UID allowed by policy; socket permissions and tickets not checked")
+		return
 	}
 
 	mgr, err := nethelper.NewManager(policy, nethelper.NewPlatformBackend())

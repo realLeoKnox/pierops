@@ -757,3 +757,20 @@ func TestP101PreexistingResourceOwnershipAndKernelVerification(t *testing.T) {
 		t.Fatal("spoke with forward allow rules in kernel nftables must fail verification")
 	}
 }
+
+func TestPeerUIDPolicyMatchesRuntime(t *testing.T) {
+	p := Policy{AllowedUIDs: []int{1234}}
+	if !p.AllowsPeerUID(1234) || p.AllowsPeerUID(0) || p.AllowsPeerUID(1235) {
+		t.Fatal("explicit UID policy mismatch")
+	}
+	p.AllowedUIDs = []int{-1}
+	if p.AllowsPeerUID(-1) {
+		t.Fatal("invalid peer UID accepted")
+	}
+	if os.Getuid() >= 0 {
+		p.AllowedUIDs = nil
+		if !p.AllowsPeerUID(0) || !p.AllowsPeerUID(os.Getuid()) || p.AllowsPeerUID(os.Getuid()+1) {
+			t.Fatal("implicit UID policy changed")
+		}
+	}
+}
