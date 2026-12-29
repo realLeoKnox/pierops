@@ -1669,3 +1669,9 @@
 
 - 针对验收中 keygen 被拒的配置问题，agent/cmd/net-helper 增加 --check-agent-uid，解析本机配置后直接返回，先于管理器、状态恢复和 Socket 初始化。与 agent/internal/nethelper 共用 UID 判定，保留 SO_PEERCRED、票据和防重放。未显式列出 UID 时对非 root 预检提示无法推断助手运行身份。packaging/agent/README.md 说明示例 [0] 与普通 Agent 账户的区别。
 - 新增子进程检查允许、拒绝、空参数、负数和无效 UID，检查未创建状态或 Socket。Go 1.26.12 下 cmd/net-helper、internal/nethelper、server 竞态通过；临时 Linux arm64 非 root 执行前两包 11 项通过，含 Unix 凭据和重放测试。检查不证明真实目录与 Socket 可达，未改系统权限、网络或现网。对应提交为本次提交。
+
+### 169 · 2026-12-29 · RC1.1 同版构建、Linux 复核与 Muse 交接
+
+- 固定运行源码 dcccca4，含登录修复 8edaba2 及 165–168。新增 docs/acceptance/RC1.1-MUSE.md，更新 README、ROADMAP 和 CORE-PILOT。分开记录旧版自然续期、临时 HTTP 入口回收、C2 代理计数、同点备份与新候选的 A–H 复验。旧版证据保留在 main 的 c7e7e9f。
+- 独立检出 Go 1.26.12 的 make test、test-race、vet、fmt-check、protocol-check、ui-check、vuln 通过。make agent-linux 双架构包内外校验通过。2 CPU、2 GiB 临时机 make hub-candidate 因前端堆耗尽失败，改用 4 CPU、6 GiB 同版重建成功。仅产出 arm64 Hub，离线镜像、双端清单和通知开关负对照通过，未运行交付镜像。产物在本地忽略目录，摘要见任务书。
+- 隔离 Linux arm64 的三节点 netns（22.58 秒）和非 root 正式进程竞态联合测试（219.61 秒）均通过。实收上报验证签名配置、重启恢复和过期回退，临时身份续期不替代现场观察。已清理本轮临时机。未部署、外发、合并或修改旧现场，真实浏览器和分域恢复等仍待复验。对应提交为本次提交。

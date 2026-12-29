@@ -4,9 +4,9 @@
 
 PierOps 是一套自托管的服务器监控与受控运维平台。安装在 Linux 节点上的 **PierOps Agent** 主动连接 **Hub**。维护者通过浏览器查看节点状态、执行获准的操作、管理 WireGuard 私网，并从审计记录追查操作结果。
 
-> **RC1 稳定化中，尚未批准生产上线。** 同版 Linux 本地回归已通过，真实节点、浏览器操作和备份恢复仍待隔离验收。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
+> **RC1.1 稳定化中，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
 
-[快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [实机验收任务书](docs/acceptance/RC1-MUSE.md) · [开发路线](docs/ROADMAP.md)
+[快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [实机验收任务书](docs/acceptance/RC1.1-MUSE.md) · [开发路线](docs/ROADMAP.md)
 
 ## 当前能做什么
 
@@ -56,7 +56,7 @@ flowchart TB
 
 ### 选择版本
 
-GitHub 默认分支为 `main`。本轮 RC1 的开发代码和最新验收文档在 `feature/fabric-batch-inspection`。如需复现实机验收，按[任务书](docs/acceptance/RC1-MUSE.md)独立检出 [`929e07d`](https://github.com/realLeoKnox/pierops/commit/929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd)。旧标签 `v0.10.0-rc1` 属于早期版本。
+GitHub 默认分支为 `main`。本轮 RC1.1 的开发代码和最新验收文档在 `feature/fabric-batch-inspection`。如需复现实机验收，按[任务书](docs/acceptance/RC1.1-MUSE.md)独立检出 [`dcccca4`](https://github.com/realLeoKnox/pierops/commit/dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8)。旧标签 `v0.10.0-rc1` 属于早期版本。
 
 以下命令用于在本机体验开发分支。需要 Git、Docker Engine 和 Docker Compose，首次构建需要联网获取固定版本的上游 Web UI 和构建依赖。
 
@@ -103,14 +103,16 @@ make agent-linux
 
 ## 验收状态与下一步
 
+当前候选为 **dcccca4**，见[本地验证与交付摘要](docs/acceptance/RC1.1-MUSE.md#本地交付记录)。[现场验收归档](https://github.com/realLeoKnox/pierops/tree/c7e7e9f/docs/acceptance/2026-12-29-rc1-929e07d) 对应旧版 **929e07d**。新版已修正登录、身份状态、文件拒绝响应和终端账户检查，新增网络助手 UID 预检，仍需独立复验。
+
 | 范围 | 当前证据 |
 |---|---|
-| 本地回归 | Hub 与 Agent 测试、竞态检测、静态检查及界面模拟回归通过。测试时序修复见 `e45d0b3` |
+| 本地回归 | Hub 与 Agent 测试、竞态检测、静态检查及界面模拟回归通过。两个 Go 模块的 govulncheck 扫描未报告可达漏洞 |
 | Linux 构建 | 已构建 arm64 Hub 镜像及 amd64、arm64 Agent 和网络助手。目标机器仍需核对架构、实际启动版本与健康状态 |
 | 隔离 Linux 测试 | 正式进程测试覆盖签名配置、重启恢复和过期回退。三节点网络命名空间测试覆盖 ACL、撤权、换钥和崩溃回滚 |
 | 现场待验 | 目标环境接入、浏览器日常运维、权限拒绝、撤权断连、Fabric 巡检、备份恢复和清理 |
 
-详见 [RC1 审查与 Linux 补验](docs/acceptance/RC1-REVIEW.md)。[此前五节点复验](docs/acceptance/2026-12-17-5node-18dac64.md)仅供历史对照。下一步按[实机任务书](docs/acceptance/RC1-MUSE.md)复验，处理阻塞项后再评估核心版本冻结、前端重写与[小规模试运行](docs/acceptance/CORE-PILOT.md)。
+历史对照见 [RC1 审查与 Linux 补验](docs/acceptance/RC1-REVIEW.md)和[此前五节点复验](docs/acceptance/2026-12-17-5node-18dac64.md)。下一步按[实机任务书](docs/acceptance/RC1.1-MUSE.md)复验，处理阻塞项后再评估核心版本冻结、前端重写与[小规模试运行](docs/acceptance/CORE-PILOT.md)。
 
 ## 开发与文档
 

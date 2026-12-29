@@ -1,12 +1,13 @@
 # PierOps 后续开发路线（执行版）
 
-## 当前分支与验收入口 · 2026-12-28
+## 当前分支与验收入口 · 2026-12-29
 
 | 用途 | 位置 |
 |---|---|
-| GitHub 默认主线 | `main`，尚未纳入本轮 RC1 工作 |
+| GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
 | RC1 开发和验收记录 | `feature/fabric-batch-inspection`，沿用原名，包含核心运维、身份与 Fabric 的收尾 |
-| 实机验收源码 | 固定提交 `929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd`，按[任务书](acceptance/RC1-MUSE.md)独立检出 |
+| RC1.1 隔离复验 | 固定提交 `dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8`，见[新版任务书](acceptance/RC1.1-MUSE.md) |
+| RC1 历史验收源码 | 固定提交 `929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd`，按[任务书](acceptance/RC1-MUSE.md)独立检出 |
 
 查阅最新[审查报告](acceptance/RC1-REVIEW.md)用开发分支。旧标签 `v0.10.0-rc1` 属于早期版本。本轮验收期间继续使用现有开发分支。获准合并后，核对主线已包含全部变更、没有待处理 PR 和占用该分支的工作树，再清理开发分支。
 
