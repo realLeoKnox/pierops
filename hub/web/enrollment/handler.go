@@ -337,6 +337,10 @@ func (h *Handler) HandleAdminCreateGrant(c *gin.Context) {
 		CreatedBy:                  actor,
 	})
 	if err != nil {
+		if errors.Is(err, pki.ErrRevocationIntegrityLost) {
+			api.RespondError(c, http.StatusServiceUnavailable, "PKI revocation state unavailable")
+			return
+		}
 		api.RespondError(c, http.StatusBadRequest, err.Error())
 		return
 	}

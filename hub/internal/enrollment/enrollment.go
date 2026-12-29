@@ -344,6 +344,11 @@ func (s *Service) buildGrant(req CreateGrantRequest, boundNode string) (*Created
 	return &CreatedGrant{Grant: grant, RawToken: rawToken}, nil
 }
 func (s *Service) createGrantTx(tx *gorm.DB, created *CreatedGrant, auditRef string) error {
+	// Ordinary and migration grants share this transaction. Issuance still
+	// rechecks the ledger when the credential is redeemed.
+	if err := s.pki.CheckRevocationWatermarkTx(tx); err != nil {
+		return err
+	}
 	grant := created.Grant
 	if auditRef == "" {
 		auditRef = "enroll-create-" + grant.GrantID

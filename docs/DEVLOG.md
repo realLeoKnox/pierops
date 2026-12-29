@@ -1647,3 +1647,9 @@
 - 固定上游 0321789bc1989e53df729dfc98bed2a2800c39c6 临时检出。空离线缓存缺包，按锁文件 npm ci 后 make frontend 通过，重复执行适配器输出一致。新 scripts/test-login-browser.mjs 初版缺 CSS 输出和 Theme 上下文，修正测试装配后 Chrome 真实组件配模拟接口三入口各普通和双因素两组均通过，含拒绝、清空和前导零。make ui-check 42 项 Node 和 6 项 Python 通过。
 - 新增 hub/web/api/public 登录回归，使用临时生成的 TOTP 验证统一拒绝、失败无 Cookie 和成功发放安全会话。真实主题下 Go 1.26.12 对 web/api/public、web/router、internal/server 和 utils 的 -race -count=1 全通过。Compose 解析确认无 Hub 发布端口、无门禁变量、网关回环绑定。Caddy 2.11.9 原配置 validate 通过；临时回环端口、一次性证书和模拟 Hub 下 200/401 均无 Basic 挑战，Cookie 含 Secure 与 HttpOnly。
 - 原 929e07d 验收结论保持。未连接 VPS、部署、合并 main 或修改现场代理。新版本仍需经实际 HTTPS 网关完成登录、退出、旧会话失效和巡检复验。对应提交为本次提交。
+
+### 165 · 2026-12-29 · RC1.1 身份中心区分 Fence 与撤销水位
+
+- 针对 c7e7e9f 的 R8 发现，hub/internal/pki 提取签发已有的水位检查。machine.ListNodes 对每页额外核对一次外部账本，保留节点认证模式并分别报告 Fence 和水位，integrity_ok 取两者交集。更新身份中心、docs/MTLS.md。两项一致不保证证书可用。
+- enrollment 在普通及迁移 Grant 共用事务中先检查水位，异常时不落待兑换记录、不改迁移状态，继续保留签发时复核。注册接口对账本故障只返回固定 503，迁移沿用 409。未自动修复或重置账本。
+- 独立副本 Go 1.26.12 运行 -race -count=1，internal/pki、machine、enrollment 及 web/enrollment 通过，web/platform 编译通过无 Go 测试。覆盖双向水位回退、账本缺失、模式正常但证书不可用、两类 Grant 拒绝。身份中心 Node 回归 13 项通过。未执行现场恢复或部署，原验收基线保持。对应提交为本次提交。

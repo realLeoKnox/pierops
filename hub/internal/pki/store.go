@@ -252,16 +252,9 @@ func (s *Service) IssueAndRegisterTx(tx *gorm.DB, req IssueAndRegisterRequest) (
 
 	// Refuse issuance if the external revocation ledger marks this node or issuing CA revoked.
 	if authority.revocationLedgerPath != "" {
-		ledger, lErr := loadRevocationLedger(authority.revocationLedgerPath)
-		if lErr != nil && !errors.Is(lErr, os.ErrNotExist) {
-			return nil, lErr
-		}
-		dbSeq, err := readDBWatermark(tx)
+		ledger, err := checkedRevocationLedgerTx(tx, authority.revocationLedgerPath)
 		if err != nil {
 			return nil, err
-		}
-		if (ledger == nil && dbSeq != 0) || (ledger != nil && ledger.LastSeq != dbSeq) {
-			return nil, ErrRevocationIntegrityLost
 		}
 		if ledger != nil {
 			if _, rev := ledger.RevokedIdentities[nodeID]; rev {
@@ -859,6 +852,33 @@ func (s *Service) appendLedgerRevocation(mutate func(*RevocationLedger), now tim
 	ledger.LastSeq++
 	ledger.UpdatedAt = now
 	return saveRevocationLedger(path, ledger)
+}
+
+// CheckRevocationWatermarkTx checks the shared revocation state independently
+// of certificate validity and machine mode. Never expose ledger I/O details.
+func (s *Service) CheckRevocationWatermarkTx(tx *gorm.DB) error {
+	if !s.Enabled() || tx == nil || s.authority.revocationLedgerPath == "" {
+		return ErrDisabled
+	}
+	if _, err := checkedRevocationLedgerTx(tx, s.authority.revocationLedgerPath); err != nil {
+		return ErrRevocationIntegrityLost
+	}
+	return nil
+}
+
+func checkedRevocationLedgerTx(tx *gorm.DB, path string) (*RevocationLedger, error) {
+	ledger, err := loadRevocationLedger(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	seq, err := readDBWatermark(tx)
+	if err != nil {
+		return nil, err
+	}
+	if (ledger == nil && seq != 0) || (ledger != nil && ledger.LastSeq != seq) {
+		return nil, ErrRevocationIntegrityLost
+	}
+	return ledger, nil
 }
 
 func readDBWatermark(db *gorm.DB) (uint64, error) {

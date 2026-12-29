@@ -170,7 +170,7 @@
  resetConfig(true);
  resetActive(true);
   resetCandidate(true);selected=node;$('selected').textContent=node.name||node.node_uuid;$('operations').hidden=false;$('confirmUUID').value='';$('serial').replaceChildren();$('metadata').replaceChildren();$('certificates').replaceChildren();$('audits').replaceChildren();
-  for(const [label,value] of [['Node UUID',node.node_uuid],['认证模式',node.auth_mode],['状态一致性',node.integrity_ok?'正常':'数据库与外部账本不一致，已拒绝认证'],['当前连接',(node.connections||[]).join(', ')||'离线'],['最近成功续期',date(node.last_renewed_at)],['迁移 Grant',node.migration?`${node.migration.id} · ${node.migration.status} · 到期 ${date(node.migration.expires_at)}`:'—']]){$('metadata').append(text('dt',label),text('dd',value));}
+  for(const [label,value] of [['Node UUID',node.node_uuid],['认证模式',node.auth_mode],['认证模式与 Fence',node.fence_ok===true?'一致':'不一致或未验证'],['PKI 撤销水位',node.revocation_watermark_ok===true?'一致':'不一致或不可用，请核对撤销账本'],['当前连接',(node.connections||[]).join(', ')||'离线'],['最近成功续期',date(node.last_renewed_at)],['迁移 Grant',node.migration?`${node.migration.id} · ${node.migration.status} · 到期 ${date(node.migration.expires_at)}`:'—']]){$('metadata').append(text('dt',label),text('dd',value));}
   for(const cert of node.certificates||[]){
    const row=document.createElement('tr');const serial=text('td',cert.serial+(cert.serial===node.current_serial?'（当前登记）':'')+'\n'+cert.status);serial.style.whiteSpace='pre-wrap';
    const fingerprint=text('td',cert.fingerprint+'\nCA: '+cert.issuing_ca_id);fingerprint.style.whiteSpace='pre-wrap';
@@ -188,7 +188,7 @@
  async function refresh(){
   const version=++loadVersion;clearCredential();resetCandidate(false);resetActive(false);$('notice').textContent='读取身份状态…';
   try{const result=await request('/api/admin/identity/nodes?page='+page);if(version!==loadVersion)return;nodes=result||[];$('nodes').replaceChildren();$('page').textContent=String(page+1);$('previous').disabled=page===0;$('next').disabled=nodes.length<100;
-   for(const node of nodes){const button=text('button',(node.name||'未命名节点')+'\n'+node.node_uuid+'\n'+node.auth_mode);button.className='node';button.type='button';button.dataset.uuid=node.node_uuid;button.style.whiteSpace='pre-wrap';button.addEventListener('click',()=>choose(node));$('nodes').append(button);}
+   for(const node of nodes){const button=text('button',(node.name||'未命名节点')+'\n'+node.node_uuid+'\n'+node.auth_mode+(node.integrity_ok===true?'':' · 一致性异常'));button.className='node';button.type='button';button.dataset.uuid=node.node_uuid;button.style.whiteSpace='pre-wrap';button.addEventListener('click',()=>choose(node));$('nodes').append(button);}
    const current=selected&&nodes.find(n=>n.node_uuid===selected.node_uuid);if(current)await choose(current);else if(nodes.length)await choose(nodes[0]);else{resetCandidate(false);resetActive(false);resetConfig(false);selected=null;$('selected').textContent='暂无节点';$('metadata').replaceChildren();$('certificates').replaceChildren();$('audits').replaceChildren();$('operations').hidden=true;}
    $('notice').textContent='状态已更新。证书可用性仍以每次实际认证结果为准。';
   }catch(error){$('notice').textContent=error.message;}

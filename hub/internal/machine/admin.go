@@ -32,6 +32,8 @@ type NodeView struct {
 	NodeUUID      string            `json:"node_uuid"`
 	Name          string            `json:"name"`
 	Mode          string            `json:"auth_mode"`
+	FenceOK       bool              `json:"fence_ok"`
+	WatermarkOK   bool              `json:"revocation_watermark_ok"`
 	Integrity     bool              `json:"integrity_ok"`
 	Connections   []string          `json:"connections"`
 	CurrentSerial string            `json:"current_serial"`
@@ -56,10 +58,11 @@ func (s *Service) ListNodes(ctx context.Context, page int, now time.Time) ([]Nod
 	if err := s.db.WithContext(ctx).Raw(`SELECT uuid AS node_uuid, name FROM clients UNION ALL SELECT node_uuid, '' AS name FROM pki_node_identities WHERE node_uuid NOT IN (SELECT uuid FROM clients) ORDER BY node_uuid LIMIT 100 OFFSET ?`, page*100).Scan(&nodes).Error; err != nil {
 		return nil, err
 	}
+	watermarkOK := s.pki.CheckRevocationWatermarkTx(s.db.WithContext(ctx)) == nil
 	result := make([]NodeView, 0, len(nodes))
 	for _, node := range nodes {
 		mode, err := s.Mode(ctx, node.NodeUUID)
-		view := NodeView{NodeUUID: node.NodeUUID, Name: node.Name, Mode: mode.Mode, Integrity: err == nil, LastRenewedAt: mode.LastRenewedAt, Connections: s.ConnectionModes(node.NodeUUID), Certificates: []CertificateView{}}
+		view := NodeView{NodeUUID: node.NodeUUID, Name: node.Name, Mode: mode.Mode, FenceOK: err == nil, WatermarkOK: watermarkOK, Integrity: err == nil && watermarkOK, LastRenewedAt: mode.LastRenewedAt, Connections: s.ConnectionModes(node.NodeUUID), Certificates: []CertificateView{}}
 		if err != nil {
 			view.Mode = "integrity_error"
 		}

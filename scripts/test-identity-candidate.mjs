@@ -19,7 +19,7 @@ class Element {
   click() { return this.listeners.get('click')?.({ preventDefault() {} }); }
 }
 
-async function fixture() {
+async function fixture(identity = {}) {
   const elements = new Map(); const requests = []; const replies = [];
   const get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const document = { getElementById: get, createElement: () => new Element(), querySelectorAll: () => get('nodes').children };
@@ -31,7 +31,7 @@ async function fixture() {
     }
     if (url.includes('/audits')) return response(200, {});
     assert.match(url, /identity\/nodes\?page=0$/);
-    return response(200, [{ node_uuid: uuid, name: 'Test node', auth_mode: 'mtls_only', integrity_ok: true }, { node_uuid: other, name: 'Other node', auth_mode: 'mtls_only', integrity_ok: true }]);
+    return response(200, [{ node_uuid: uuid, name: 'Test node', auth_mode: 'mtls_only', integrity_ok: true, ...identity }, { node_uuid: other, name: 'Other node', auth_mode: 'mtls_only', integrity_ok: true }]);
   };
   vm.runInNewContext(script, { document, window: { addEventListener() {} }, fetch, crypto:webcrypto, AbortController, setTimeout, clearTimeout, console });
   await new Promise(resolve => setImmediate(resolve));
@@ -154,4 +154,12 @@ test('late configuration context and preview cannot overwrite another selected n
 
 test('retained overlay with application disabled never displays current application',async()=>{
  const f=await fixture();const d=activeData();d.activity.report.apply_status='apply_disabled';d.activity.report.failure_code='monitoring_application_disabled';d.activity.report.effective_monitoring={report_interval_seconds:7,basic_info_minutes:3};f.replies.push(response(200,d));await f.get('readActive').click();assert.match(f.get('activeNotice').textContent,/本次进程未启用监控参数应用/);assert.match(activeDetails(f),/7 秒/);
+});
+
+test('identity distinguishes a consistent fence from an unavailable revocation watermark', async () => {
+  const f = await fixture({ integrity_ok:false, fence_ok:true, revocation_watermark_ok:false });
+  assert.match(f.get('nodes').children[0].textContent, /一致性异常/);
+  const metadata = f.get('metadata').children.map(el => el.textContent).join(' ');
+  assert.match(metadata, /Fence 一致/);
+  assert.match(metadata, /撤销水位 不一致或不可用/);
 });

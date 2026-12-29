@@ -44,6 +44,9 @@ func TestIssuanceRejectsBothDirectionsOfRevocationRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := svc.CheckRevocationWatermarkTx(svc.db); !errors.Is(err, ErrRevocationIntegrityLost) {
+				t.Fatal("watermark check missed inconsistent state", err)
+			}
 			_, fresh, err := GenerateNodeCSR("new-node", DefaultTrustDomain)
 			if err != nil {
 				t.Fatal(err)
