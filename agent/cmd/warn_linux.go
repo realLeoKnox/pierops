@@ -42,10 +42,11 @@ func startSecurityWarning(ctx context.Context) func() {
 		}
 		return func() {}
 	}
-	cleanup, err := installMOTDWarning(
-		linuxMOTDPath,
-		newSecurityWarning(flags.Endpoint, warningCurrentUser()),
-	)
+	warning := newSecurityWarning(flags.Endpoint, warningCurrentUser())
+	if flags.Allows("terminal.open") || flags.Allows("command.exec") {
+		warning.ExecutionUser = warningSingleLine(flags.ExecutionUser)
+	}
+	cleanup, err := installMOTDWarning(linuxMOTDPath, warning)
 	if err != nil {
 		log.Printf("[warn] could not maintain MOTD warning: %v", err)
 		return func() {}
@@ -165,11 +166,15 @@ func installMOTDWarning(path string, warning securityWarning) (func(), error) {
 }
 
 func renderMOTDWarning(warning securityWarning) string {
+	execution := "Commands and terminals disabled by local policy."
+	if warning.ExecutionUser != "" {
+		execution = "Configured non-root command/terminal account: " + warning.ExecutionUser + "."
+	}
 	return fmt.Sprintf("%s\n"+
 		"\x1b[33m%s\x1b[0m can request locally enabled \x1b[31mexecute commands\x1b[0m and read/\x1b[31mmodify files\x1b[0m operations. Agent service account: \x1b[33m%s\x1b[0m.\n"+
-		"Commands and terminals require the configured non-root execution user; file access is restricted to configured roots.\n"+
+		"%s File manager access is restricted to configured roots.\n"+
 		"%s\n%s\n\nUninstall Komari Agent: %s\n",
-		motdWarningStart, warning.PanelHost, warning.RunAsUser, warningAdvice, warningCompromise, warningUninstallURL)
+		motdWarningStart, warning.PanelHost, warning.RunAsUser, execution, warningAdvice, warningCompromise, warningUninstallURL)
 }
 
 func removeMOTDWarning(content string) (string, bool, error) {

@@ -14,3 +14,5 @@ func PrepareCommand(cmd *exec.Cmd, name string) error { return ValidateExecution
 func ExecutionHome(name string) (string, error)       { return "", ValidateExecutionUser(name) }
 
 const nonblockingOpen = 0
+
+func TerminalShell(name string) (string, error) { return "", ValidateExecutionUser(name) }

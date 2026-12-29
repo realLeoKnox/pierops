@@ -82,7 +82,11 @@ var RootCmd = &cobra.Command{
 		if err := server.ConfigureFileRoots(splitFileRoots(flags.FileRoots)); err != nil {
 			return err
 		}
-		if flags.EnableTerminal || flags.EnableExec {
+		if flags.EnableTerminal {
+			if _, err := localpolicy.TerminalShell(flags.ExecutionUser); err != nil {
+				return err
+			}
+		} else if flags.EnableExec {
 			if err := localpolicy.ValidateExecutionUser(flags.ExecutionUser); err != nil {
 				return err
 			}

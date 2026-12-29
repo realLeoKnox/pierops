@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
 	"time"
 
@@ -15,65 +14,12 @@ import (
 	"github.com/komari-monitor/komari-agent/internal/localpolicy"
 )
 
-// newTerminalImpl 创建一个新的终端实例。
-// 它会尝试根据用户配置文件查找默认 shell，如果失败则回退到常见 shell。
-// 优先以交互模式启动 shell，如果不支持则回退到非交互模式。
 func newTerminalImpl() (*terminalImpl, error) {
-	shell := ""
-	// 从 /etc/passwd 获取用户默认 shell
-	userHomeDir, err := localpolicy.ExecutionHome(flags.ExecutionUser) // 获取当前用户的主目录
-	if err == nil {
-		passwdContent, err := os.ReadFile("/etc/passwd")
-		if err == nil {
-			for _, line := range strings.Split(string(passwdContent), "\n") {
-				if strings.Contains(line, userHomeDir) {
-					parts := strings.Split(line, ":")
-					if len(parts) >= 7 && parts[6] != "" {
-						shell = parts[6]
-						//log.Printf("Found shell from /etc/passwd: %s for user home: %s\n", shell, userHomeDir)
-						break
-					}
-				}
-			}
-		} else {
-			log.Printf("Error reading /etc/passwd: %v\n", err)
-		}
-	} else {
-		log.Printf("Error getting user home directory: %v\n", err)
+	shell, err := localpolicy.TerminalShell(flags.ExecutionUser)
+	if err != nil {
+		return nil, err
 	}
-
-	// 验证从 /etc/passwd 获取的 shell 是否可用
-	if shell != "" {
-		if _, err := exec.LookPath(shell); err != nil {
-			log.Printf("Shell '%s' from /etc/passwd not found in PATH, falling back.\n", shell)
-			shell = "" // 默认 shell 不可用，清空以进入回退逻辑
-		}
-	}
-
-	// 回退到默认 shell 列表
-	defaultShells := []string{"zsh", "bash", "sh"}
-	if shell == "" {
-		log.Println("Shell not found or invalid, trying default shells.")
-		for _, s := range defaultShells {
-			if _, err := exec.LookPath(s); err == nil {
-				shell = s
-				log.Printf("Using default shell: %s\n", shell)
-				break
-			}
-		}
-	}
-
-	if shell == "" {
-		return nil, fmt.Errorf("no supported shell found among %v", defaultShells)
-	}
-
 	cmd := buildMotdShellCommand(shell)
-	cmd.Env = append(os.Environ(), // 继承系统环境变量
-		"TERM=xterm-256color", // 设置终端类型，提高兼容性
-		"LANG=C.UTF-8",        // 设置语言环境为 UTF-8
-		"LC_ALL=C.UTF-8",      // 强制所有本地化变量为 UTF-8
-	)
-
 	if err := localpolicy.PrepareCommand(cmd, flags.ExecutionUser); err != nil {
 		return nil, err
 	}
@@ -81,11 +27,6 @@ func newTerminalImpl() (*terminalImpl, error) {
 	if err != nil {
 		// 回退到原始启动逻辑（直接启动 shell，再无参数）
 		cmd = exec.Command(shell)
-		cmd.Env = append(os.Environ(),
-			"TERM=xterm-256color",
-			"LANG=C.UTF-8",
-			"LC_ALL=C.UTF-8",
-		)
 		if err := localpolicy.PrepareCommand(cmd, flags.ExecutionUser); err != nil {
 			return nil, err
 		}

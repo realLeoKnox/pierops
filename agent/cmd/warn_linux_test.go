@@ -296,3 +296,15 @@ func TestLegacyUpdateMOTDHookCleanup(t *testing.T) {
 		t.Fatal("unmanaged legacy hook was changed")
 	}
 }
+
+func TestMOTDSeparatesServiceAndExecutionAccounts(t *testing.T) {
+	w := newSecurityWarning("https://hub.example.invalid", "root")
+	if !strings.Contains(renderMOTDWarning(w), "Commands and terminals disabled") {
+		t.Fatal("missing disabled state")
+	}
+	w.ExecutionUser = "ops"
+	message := renderMOTDWarning(w)
+	if !strings.Contains(message, "Agent service account: \x1b[33mroot\x1b[0m") || !strings.Contains(message, "non-root command/terminal account: ops.") {
+		t.Fatal("ambiguous execution identity")
+	}
+}

@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -31,6 +34,9 @@ func executionIdentity(name string) (*user.User, uint32, uint32, []uint32, error
 	if os.Geteuid() != 0 && uint64(os.Geteuid()) != uid {
 		return nil, 0, 0, nil, errors.New("Agent must run as root or as its configured execution user")
 	}
+	if err := validateExecutionHome(u.HomeDir); err != nil {
+		return nil, 0, 0, nil, err
+	}
 	groupIDs, e := u.GroupIds()
 	if e != nil {
 		return nil, 0, 0, nil, e
@@ -45,6 +51,63 @@ func executionIdentity(name string) (*user.User, uint32, uint32, []uint32, error
 	}
 	return u, uint32(uid), uint32(gid), groups, nil
 }
+func validateExecutionHome(home string) error {
+	if !filepath.IsAbs(home) {
+		return errors.New("execution user requires an absolute home directory")
+	}
+	if info, err := os.Stat(home); err != nil || !info.IsDir() {
+		return errors.New("execution home is missing or inaccessible; check the account and service sandbox")
+	}
+	return nil
+}
+
+// TerminalShell checks the same local account at startup and on each open.
+// A shared home directory does not identify an account.
+func TerminalShell(name string) (string, error) {
+	u, _, _, _, err := executionIdentity(name)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", errors.New("cannot read local terminal accounts")
+	}
+	return accountShell(u, string(data), runtime.GOOS == "linux")
+}
+
+func accountShell(u *user.User, passwd string, localRequired bool) (string, error) {
+	shell := ""
+	found := false
+	for _, line := range strings.Split(passwd, "\n") {
+		fields := strings.Split(line, ":")
+		if fields[0] != u.Username {
+			continue
+		}
+		if found || len(fields) != 7 || fields[2] != u.Uid || fields[3] != u.Gid || fields[5] != u.HomeDir {
+			return "", errors.New("terminal account does not match local passwd entry")
+		}
+		found, shell = true, fields[6]
+	}
+	if !found {
+		if localRequired {
+			return "", errors.New("terminal requires a local execution account in /etc/passwd")
+		}
+		// macOS directory-service accounts may not appear in /etc/passwd.
+		shell = "/bin/sh"
+	}
+	if !filepath.IsAbs(shell) || filepath.Base(shell) == "nologin" || filepath.Base(shell) == "false" {
+		return "", errors.New("terminal requires an enabled login shell with an absolute path")
+	}
+	target, err := filepath.EvalSymlinks(shell)
+	if err != nil || filepath.Base(target) == "nologin" || filepath.Base(target) == "false" {
+		return "", errors.New("terminal shell is missing or disabled")
+	}
+	if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", errors.New("terminal shell must be an executable file")
+	}
+	return shell, nil
+}
+
 func ValidateExecutionUser(name string) error { _, _, _, _, e := executionIdentity(name); return e }
 func PrepareCommand(cmd *exec.Cmd, name string) error {
 	u, uid, gid, groups, e := executionIdentity(name)

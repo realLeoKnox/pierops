@@ -1659,3 +1659,8 @@
 - 针对 c7e7e9f 的 R4 发现，hub/web/filemanager 对 Agent v2 两种固定路径策略回执精确分类，拒绝时 HTTP 403 且不重试，文件 RPC 返回通用 PermissionDenied。保留 413 分块调整、旧 Agent 不支持及超时分类。未改传输协议、文件根或 Agent 执行逻辑。
 - 下载失败日志去除文件路径与原始错误，传输错误响应及 Gin 错误列表使用固定描述，已提交响应中断时不追加 JSON。更新 docs/ACCESS.md，增加 Agent 根外 stat、Hub 误匹配、脱敏、重试与 RPC 回归。
 - 独立副本 Go 1.26.12 下 -race -count=1，Hub web/filemanager、web/rpc/jsonrpc、web/router 及 Agent internal/localpolicy、server 五包通过。尚需在新版真实节点复核下载、预览和审计，未部署。对应提交为本次提交。
+
+### 167 · 2026-12-29 · RC1.1 执行用户预检与终端身份提示
+
+- 对照 R3 现场记录，旧 MOTD 中 root 指服务账号，终端按主目录子串选择 Shell 还可能误选共用目录的另一账号。agent/internal/localpolicy、cmd、terminal 在启动和运行时检查主目录，Linux 交互终端精确核对本地用户记录和 Shell，禁用或不可用时拒绝。命令执行沿用非 root 凭据和环境过滤。Linux MOTD 区分服务身份与执行账户。更新 docs/AGENT-POLICY.md。
+- Go 1.26.12 本机 cmd、internal/localpolicy、terminal、server 四包竞态通过。独立临时 Linux arm64 虚拟机非 root 执行前三包测试程序，23 项通过，无跳过，含共享主目录、失效 Shell、MOTD 提示与恢复。未改真实账户或服务。仅目录服务提供的 Linux 账号不满足交互终端新前提，实机还需验证服务沙箱和身份切换。对应提交为本次提交。

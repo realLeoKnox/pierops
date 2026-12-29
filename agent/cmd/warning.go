@@ -20,8 +20,9 @@ const (
 )
 
 type securityWarning struct {
-	PanelHost string
-	RunAsUser string
+	PanelHost     string
+	RunAsUser     string
+	ExecutionUser string
 }
 
 func newSecurityWarning(endpoint, runAsUser string) securityWarning {
