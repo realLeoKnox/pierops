@@ -1,0 +1,36 @@
+=== RUN   TestLinuxNetnsThreeNodeStarFabric
+    linux_netns_integration_test.go:365: Hub WireGuard handshakes:
+        <test-pubkey-redacted>	1798477246
+        <test-pubkey-redacted>	1798477247
+    linux_netns_integration_test.go:502: Hub nftables table:
+        table inet pierops_fabric_pf0 {
+        	chain input {
+        		type filter hook input priority filter; policy accept;
+        		iifname "pf0" ct state established,related accept
+        		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.1 icmp type { echo-reply, echo-request } accept
+        		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 icmp type { echo-reply, echo-request } accept
+        		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 tcp dport 18080 accept
+        		iifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 udp dport 18081 accept
+        		iifname "pf0" drop comment "pierops-fabric:pf0"
+        	}
+        
+        	chain forward {
+        		type filter hook forward priority filter; policy accept;
+        		iifname "pf0" oifname "pf0" ct state established,related accept
+        		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.1 icmp type { echo-reply, echo-request } accept
+        		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 icmp type { echo-reply, echo-request } accept
+        		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 tcp dport 18080 accept
+        		iifname "pf0" oifname "pf0" ip saddr 10.66.0.2 ip daddr 10.66.0.3 udp dport 18081 accept
+        		iifname "pf0" drop comment "pierops-fabric:pf0"
+        		oifname "pf0" drop comment "pierops-fabric:pf0"
+        	}
+        
+        	chain output {
+        		type filter hook output priority filter; policy accept;
+        		oifname "pf0" ip daddr 10.66.0.0/24 accept
+        		oifname "pf0" drop comment "pierops-fabric:pf0"
+        	}
+        }
+--- PASS: TestLinuxNetnsThreeNodeStarFabric (23.89s)
+PASS
+ok  	github.com/komari-monitor/komari-agent/internal/nethelper	23.898s

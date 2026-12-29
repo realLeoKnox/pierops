@@ -1,0 +1,24 @@
+go: downloading golang.org/x/crypto v0.60.0
+=== RUN   TestFormalHubAgentProvisioning
+    process_test.go:81: build hub elapsed=20.695550257s
+    process_test.go:81: build agent elapsed=9.570441218s
+    process_test.go:81: build pierops-config elapsed=2.224398681s
+2026/12/28 15:48:46 INFO Metric store initialized successfully (driver=sqlite) component=metricstore
+    process_test.go:585: local base seven-second cadence: 4 actual reports, receive window=23.965761881s
+    process_test.go:585: signed two-second cadence: 4 actual reports, receive window=7.999591203s
+    process_test.go:776: actual basic-info refresh gap=1m1.397450569s
+    process_test.go:846: AGENT_IDLE wall_seconds=10.010 total_agent_cpu_seconds=0.100 rss=55672 kB activity_audit_growth=0 (includes ordinary monitoring; isolated Linux race binary)
+    process_test.go:585: restart restores active two-second cadence: 4 actual reports, receive window=6.99351913s
+    process_test.go:976: formal offline trust rotation A → B complete; next revision retains exact A anchor
+    process_test.go:992: formal unsigned preview → owner review-publish signed cross-key revision 2
+    process_test.go:585: second signed four-second cadence: 4 actual reports, receive window=12.997952687s
+    process_test.go:585: expiration restores seven-second local base: 4 actual reports, receive window=23.995603002s
+    process_test.go:1140: formal trust generation 1 → 3 installed offline; A revoked, B retired, C active; revision 2 anchor retained
+    process_test.go:1183: formal Agent verified two immutable recovery pages before accepting/activating revision 19
+    process_test.go:585: rollback as new revision restores two-second cadence: 4 actual reports, receive window=9.006113591s
+    process_test.go:1222: formal rollback of original A parameters produced C-signed revision 20, actual two-second reports observed
+    process_test.go:1285: formal Hub/Agent: owner publication, automatic mTLS sync, durable candidate ACK, observed monitoring cadence, separate active audit/report, renewal, restart, outage and expiry executed
+    process_test.go:57: provisioning elapsed=4m0.983617696s budget=8m0s context=<nil>
+--- PASS: TestFormalHubAgentProvisioning (241.00s)
+PASS
+ok  	github.com/komari-monitor/komari/internal/provisioninge2e	242.094s

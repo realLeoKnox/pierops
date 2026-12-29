@@ -1,0 +1,5 @@
+./scripts/package-agent.sh
+Building Linux Agent: amd64
+go: downloading golang.org/x/net v0.64.0
+Building Linux Agent: arm64
+Packages: ~/workspace/pierops-rc1-929e07d/repo/bin/releases/pierops-acceptance-929e07dd7f93

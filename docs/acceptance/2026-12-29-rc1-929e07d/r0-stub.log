@@ -1,0 +1,2 @@
+cd hub && GOWORK=off go run ./internal/stubfrontend
+stubfrontend: placeholder frontend written to web/public/defaultTheme
