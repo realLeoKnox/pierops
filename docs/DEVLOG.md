@@ -1653,3 +1653,9 @@
 - 针对 c7e7e9f 的 R8 发现，hub/internal/pki 提取签发已有的水位检查。machine.ListNodes 对每页额外核对一次外部账本，保留节点认证模式并分别报告 Fence 和水位，integrity_ok 取两者交集。更新身份中心、docs/MTLS.md。两项一致不保证证书可用。
 - enrollment 在普通及迁移 Grant 共用事务中先检查水位，异常时不落待兑换记录、不改迁移状态，继续保留签发时复核。注册接口对账本故障只返回固定 503，迁移沿用 409。未自动修复或重置账本。
 - 独立副本 Go 1.26.12 运行 -race -count=1，internal/pki、machine、enrollment 及 web/enrollment 通过，web/platform 编译通过无 Go 测试。覆盖双向水位回退、账本缺失、模式正常但证书不可用、两类 Grant 拒绝。身份中心 Node 回归 13 项通过。未执行现场恢复或部署，原验收基线保持。对应提交为本次提交。
+
+### 166 · 2026-12-29 · RC1.1 文件越界拒绝与下载错误脱敏
+
+- 针对 c7e7e9f 的 R4 发现，hub/web/filemanager 对 Agent v2 两种固定路径策略回执精确分类，拒绝时 HTTP 403 且不重试，文件 RPC 返回通用 PermissionDenied。保留 413 分块调整、旧 Agent 不支持及超时分类。未改传输协议、文件根或 Agent 执行逻辑。
+- 下载失败日志去除文件路径与原始错误，传输错误响应及 Gin 错误列表使用固定描述，已提交响应中断时不追加 JSON。更新 docs/ACCESS.md，增加 Agent 根外 stat、Hub 误匹配、脱敏、重试与 RPC 回归。
+- 独立副本 Go 1.26.12 下 -race -count=1，Hub web/filemanager、web/rpc/jsonrpc、web/router 及 Agent internal/localpolicy、server 五包通过。尚需在新版真实节点复核下载、预览和审计，未部署。对应提交为本次提交。

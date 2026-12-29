@@ -197,3 +197,32 @@ func resetUploadSessionsForTest() {
 	}
 	uploadMu.Unlock()
 }
+
+func TestTransferDenialsAreNonRetryableAndRedacted(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{errors.New("file path is outside allowed roots"), 403},
+		{errors.New("file path must be absolute and inside an allowed root"), 403},
+		{errors.New("stat /private/marker/file path is outside allowed roots: bad response"), 502},
+		{errors.New("agent returned 413 payload too large /private/marker"), 413},
+		{ErrLocalPolicy, 409}, {ErrOffline, 503}, {ErrTimeout, 504},
+		{nil, 502},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/file", nil)
+		respondTransferError(c, tc.err)
+		if w.Code != tc.status || len(c.Errors) != 1 {
+			t.Fatalf("status %d, want %d", w.Code, tc.status)
+		}
+		raw := w.Body.String() + c.Errors.String()
+		if strings.Contains(raw, "/private/marker") || strings.Contains(raw, "allowed root") {
+			t.Fatal("transfer error leaked policy or path")
+		}
+		if tc.status == 403 && (!isNonRetryableStreamError(tc.err) || !strings.Contains(w.Body.String(), "File operation not permitted")) {
+			t.Fatal("denial is retryable or missing generic message")
+		}
+	}
+}

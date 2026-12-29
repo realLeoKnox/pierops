@@ -528,7 +528,7 @@ func Download(c *gin.Context) {
 func downloadFile(c *gin.Context, clientUUID, path string, options downloadResponseOptions) {
 	raw, err := Call(c.Request.Context(), clientUUID, "stat", map[string]any{"path": path}, CallOptions{Timeout: 60 * time.Second})
 	if err != nil {
-		logger.Errorf("file-transfer", "download stat failed client=%s path=%q: %v", clientUUID, path, err)
+		logger.Errorf("file-transfer", "download stat failed client=%s", clientUUID)
 		respondTransferError(c, err)
 		return
 	}
@@ -539,12 +539,12 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 		ModifiedAt time.Time `json:"modified_at"`
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
-		logger.Errorf("file-transfer", "download stat response invalid client=%s path=%q: %v", clientUUID, path, err)
+		logger.Errorf("file-transfer", "download stat response invalid client=%s", clientUUID)
 		api.RespondError(c, http.StatusBadGateway, "invalid file metadata from agent")
 		return
 	}
 	if info.IsDir {
-		logger.Warnf("file-transfer", "download rejected for directory client=%s path=%q", clientUUID, path)
+		logger.Warnf("file-transfer", "download rejected for directory client=%s", clientUUID)
 		api.RespondError(c, http.StatusBadRequest, "cannot download a directory")
 		return
 	}
@@ -642,11 +642,11 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 		committed = true
 	}
 	if err := streamDownloadRelay(c, clientUUID, path, info.Size, info.ModifiedAt, start, contentLength, transferChunkSize, commitHeaders); err != nil {
-		logger.Errorf("file-transfer", "download stream failed client=%s path=%q start=%d length=%d file_size=%d committed=%t: %v", clientUUID, path, start, contentLength, info.Size, committed, err)
+		logger.Errorf("file-transfer", "download stream failed client=%s committed=%t", clientUUID, committed)
 		if !committed {
 			respondTransferError(c, err)
 		} else {
-			_ = c.Error(err)
+			_ = c.Error(errors.New("download interrupted after response started"))
 		}
 		return
 	}
@@ -1034,26 +1034,33 @@ func parseInt64Query(c *gin.Context, name string) (int64, error) {
 	return strconv.ParseInt(value, 10, 64)
 }
 
-func respondTransferError(c *gin.Context, err error) {
+// IsFileAccessDenied recognizes the exact path-policy replies emitted by v2
+// Agents. Never infer a denial from a substring in an arbitrary file name.
+func IsFileAccessDenied(err error) bool {
 	if err == nil {
-		err = errors.New("file transfer failed")
+		return false
 	}
-	if err != nil {
-		// Keep the public response concise, but retain the complete cause in
-		// Gin's request error list so the access log identifies the failing
-		// transfer stage instead of showing a bare 502.
-		_ = c.Error(err)
+	if errors.Is(err, access.ErrDenied) {
+		return true
 	}
+	switch err.Error() {
+	case "file path is outside allowed roots", "file path must be absolute and inside an allowed root":
+		return true
+	}
+	return false
+}
+
+func respondTransferError(c *gin.Context, err error) {
 	status := http.StatusBadGateway
 	switch {
+	case IsFileAccessDenied(err):
+		status = http.StatusForbidden
 	case isPayloadTooLargeError(err):
 		// Preserve a proxy/body-size rejection so the browser can renegotiate
 		// the logical chunk instead of retrying the same request forever.
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, ErrLocalPolicy):
 		status = http.StatusConflict
-	case errors.Is(err, access.ErrDenied):
-		status = http.StatusForbidden
 	case errors.Is(err, ErrUnsupported):
 		status = http.StatusNotImplemented
 	case isUnsupportedAgentFileOperation(err):
@@ -1075,10 +1082,20 @@ func respondTransferError(c *gin.Context, err error) {
 	case errors.Is(err, ErrTooManyUploads):
 		status = http.StatusTooManyRequests
 	}
-	message := err.Error()
-	if isUnsupportedAgentFileOperation(err) || errors.Is(err, ErrUnsupported) {
+	// Agent and transport errors may contain local paths or proxy responses.
+	// Only fixed descriptions belong in the browser and Gin error list.
+	message := http.StatusText(status)
+	switch status {
+	case http.StatusForbidden:
+		message = "File operation not permitted"
+	case http.StatusBadGateway:
+		message = "File transfer failed"
+	case http.StatusConflict:
+		message = ErrLocalPolicy.Error()
+	case http.StatusNotImplemented:
 		message = "Agent does not support real-time file transfer; update the Agent binary"
 	}
+	_ = c.Error(errors.New(message))
 	api.RespondError(c, status, message)
 }
 

@@ -355,7 +355,7 @@ func streamDownloadRelay(c *gin.Context, clientUUID, path string, fileSize int64
 				if chunkErr == nil {
 					chunkErr = fmt.Errorf("download chunk %d returned %d of %d bytes", chunkIndex, copyResult.bytes, length)
 				}
-				logger.Warnf("file-transfer", "download chunk failed client=%s path=%q chunk=%d offset=%d length=%d attempt=%d/%d bytes=%d: %v", clientUUID, path, chunkIndex, offset, length, attempt, streamChunkAttempts, copyResult.bytes, chunkErr)
+				logger.Warnf("file-transfer", "download chunk failed client=%s chunk=%d attempt=%d/%d bytes=%d", clientUUID, chunkIndex, attempt, streamChunkAttempts, copyResult.bytes)
 
 				// A 413 is a deterministic request-size rejection. Retry the same
 				// offset with a smaller logical block before considering normal
@@ -368,7 +368,7 @@ func streamDownloadRelay(c *gin.Context, clientUUID, path string, fileSize int64
 						currentChunkSize = next
 						c.Set(downloadChunkSizeContextKey, currentChunkSize)
 						length = min(currentChunkSize, end-offset)
-						logger.Warnf("file-transfer", "reducing download chunk size after 413 client=%s path=%q from=%d to=%d", clientUUID, path, previousLength, currentChunkSize)
+						logger.Warnf("file-transfer", "reducing download chunk size after 413 client=%s from=%d to=%d", clientUUID, previousLength, currentChunkSize)
 						resized = true
 						break
 					}
@@ -383,7 +383,7 @@ func streamDownloadRelay(c *gin.Context, clientUUID, path string, fileSize int64
 						currentChunkSize = next
 						c.Set(downloadChunkSizeContextKey, currentChunkSize)
 						length = min(currentChunkSize, end-offset)
-						logger.Warnf("file-transfer", "reducing download chunk size after transport failure client=%s path=%q from=%d to=%d: %v", clientUUID, path, previousLength, currentChunkSize, chunkErr)
+						logger.Warnf("file-transfer", "reducing download chunk size after transport failure client=%s from=%d to=%d", clientUUID, previousLength, currentChunkSize)
 						resized = true
 						break
 					}
@@ -587,7 +587,7 @@ func isNonRetryableStreamError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if isUnsupportedAgentFileOperation(err) {
+	if IsFileAccessDenied(err) || isUnsupportedAgentFileOperation(err) {
 		return true
 	}
 	message := strings.ToLower(err.Error())

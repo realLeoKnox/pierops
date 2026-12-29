@@ -191,3 +191,19 @@ func TestDeletePathRejectsFilesystemRoot(t *testing.T) {
 		t.Fatalf("deletePath(%q) did not reject filesystem root", root)
 	}
 }
+
+func TestDownloadStatOutsideRootReturnsStablePolicyDenial(t *testing.T) {
+	previous := fileFS
+	if err := ConfigureFileRoots([]string{t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { fileFS.Close(); fileFS = previous }()
+	path := filepath.Join(t.TempDir(), "private-marker")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reply := runFileOperation(v2.FileOperation{Op: "stat", Args: map[string]any{"path": path}})
+	if reply.OK || reply.Error != "file path is outside allowed roots" || len(reply.Result) != 0 {
+		t.Fatal("outside stat must return only the stable denial")
+	}
+}

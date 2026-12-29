@@ -235,6 +235,8 @@ func requireFilePath(path string) *rpc.JsonRpcError {
 func fileOperationError(err error) *rpc.JsonRpcError {
 	code := rpc.InternalError
 	switch {
+	case filemanager.IsFileAccessDenied(err):
+		return rpc.MakeError(rpc.PermissionDenied, "File operation not permitted", nil)
 	case errors.Is(err, filemanager.ErrOffline):
 		code = rpc.Unavailable
 	case errors.Is(err, filemanager.ErrLocalPolicy):
@@ -252,7 +254,7 @@ func fileOperationError(err error) *rpc.JsonRpcError {
 		switch {
 		case strings.Contains(message, "unsupported file operation") || strings.Contains(message, "file action is disabled by local policy"):
 			code = rpc.Unimplemented
-		case strings.Contains(message, "permission denied") || strings.Contains(message, "operation not permitted") || strings.Contains(message, "outside allowed roots") || strings.Contains(message, "ticket rejected"):
+		case strings.Contains(message, "permission denied") || strings.Contains(message, "operation not permitted") || strings.Contains(message, "ticket rejected"):
 			code = rpc.PermissionDenied
 		case strings.Contains(message, "no such file") || strings.Contains(message, "cannot find") || strings.Contains(message, "not found"):
 			code = rpc.NotFound
