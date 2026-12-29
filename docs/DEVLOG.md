@@ -1639,3 +1639,11 @@
 - 重写 README.md，按当前能力、架构、安全边界、Docker 体验、节点注册、验收证据和开发文档组织。保留长期愿景与上游分发说明，明确开发分支、929e07d 实机基线和旧标签的区别。前端截图待重写验收后补入。
 - 对照 Hub 路由、节点列表过滤、Docker handler 与 Grantable 修订 docs/ACCESS.md 的旧权限表。Docker 页面通过 node.read 列出节点，通过 docker.read 查询容器。默认 Compose 未配置机器入口，体验示例显式暂停 Fabric 后台巡检。
 - Marked 解析出三张表，Mermaid 11 解析架构图成功。首次检查没有解码中文锚点，修正校验方式后 34 处仓库链接和页内锚点通过，四段 Shell 示例通过 sh -n。Compose config 核对回环映射、通知关闭与巡检暂停通过。未运行安装示例、产品测试或部署，未验证 GitHub 最终页面展示，未合并 main。对应提交为本次提交。
+
+### 164 · 2026-12-29 · RC1.1 修复双因素网页登录并移除网关 Basic Auth
+
+- 对照 main 的 c7e7e9f 验收发现，在 4ce7029 开发分支上修复。原三个表单依赖后端不返回的英文提示才显示动态码。scripts/brand-frontend.mjs 与 frontend-login.mjs 在构建时适配固定上游的管理页、首页弹窗、受限弹窗和五种语言。显示可选动态码，保留前导零，提交结束清空，不跟随登录重定向。保留统一 401、限流、会话和敏感操作二次验证。未改变服务端认证协议。
+- deploy/gateway 移除 Basic 及其账号变量，继续使用 HTTPS，默认绑定从所有地址改为 127.0.0.1，向下行 Cookie 添加 Secure。可信代理须显式配置。更新 README、docs/ACCESS.md 和网关迁移说明。旧公网绑定、临时 HTTP 代理和既有会话需另行核对。
+- 固定上游 0321789bc1989e53df729dfc98bed2a2800c39c6 临时检出。空离线缓存缺包，按锁文件 npm ci 后 make frontend 通过，重复执行适配器输出一致。新 scripts/test-login-browser.mjs 初版缺 CSS 输出和 Theme 上下文，修正测试装配后 Chrome 真实组件配模拟接口三入口各普通和双因素两组均通过，含拒绝、清空和前导零。make ui-check 42 项 Node 和 6 项 Python 通过。
+- 新增 hub/web/api/public 登录回归，使用临时生成的 TOTP 验证统一拒绝、失败无 Cookie 和成功发放安全会话。真实主题下 Go 1.26.12 对 web/api/public、web/router、internal/server 和 utils 的 -race -count=1 全通过。Compose 解析确认无 Hub 发布端口、无门禁变量、网关回环绑定。Caddy 2.11.9 原配置 validate 通过；临时回环端口、一次性证书和模拟 Hub 下 200/401 均无 Basic 挑战，Cookie 含 Secure 与 HttpOnly。
+- 原 929e07d 验收结论保持。未连接 VPS、部署、合并 main 或修改现场代理。新版本仍需经实际 HTTPS 网关完成登录、退出、旧会话失效和巡检复验。对应提交为本次提交。

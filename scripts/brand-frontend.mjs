@@ -1,3 +1,4 @@
+import { prepareLogin } from "./frontend-login.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,3 +34,5 @@ let panelSource = fs.readFileSync(panelPath, "utf8");
 panelSource = panelSource.replace('window.open("/api/logout", "_self");',
   'void fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }).then((response) => { if (response.ok) window.location.assign("/"); else window.alert("Logout failed"); });');
 fs.writeFileSync(panelPath, panelSource);
+
+prepareLogin(frontendDir);

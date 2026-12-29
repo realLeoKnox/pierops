@@ -2,9 +2,11 @@ package public
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
+	"github.com/pquerna/otp/totp"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -112,4 +114,58 @@ func TestLoginIPBudgetIgnoresUntrustedForwardedHeaders(t *testing.T) {
 			t.Fatalf("IP limit bypassed: %d %d", i, response.Code)
 		}
 	}
+}
+
+func TestLoginSecondFactorAndGenericFailure(t *testing.T) {
+	loginGuardMu.Lock()
+	old := loginGuard
+	loginGuard = newLoginAdmission()
+	loginGuardMu.Unlock()
+	t.Cleanup(func() { loginGuardMu.Lock(); loginGuard = old; loginGuardMu.Unlock() })
+	user, err := accounts.CreateAccount("login-factor-test", "temporary-login-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { accounts.DeleteAccountByUsername(user.Username) })
+	secret, _, err := accounts.Generate2Fa(user.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Enable2Fa(user, secret); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/api/login", Login)
+	request := func(password, code string) *httptest.ResponseRecorder {
+		t.Helper()
+		data := map[string]string{"username": user.Username, "password": password}
+		if code != "" {
+			data["2fa_code"] = code
+		}
+		body, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "https://hub.example.test/api/login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	rejected := request("incorrect", "")
+	for _, w := range []*httptest.ResponseRecorder{rejected, request("temporary-login-test", ""), request("temporary-login-test", "invalid")} {
+		if w.Code != 401 || w.Body.String() != rejected.Body.String() || !strings.Contains(w.Body.String(), "Invalid credentials") || len(w.Result().Cookies()) != 0 {
+			t.Fatal("credential rejection disclosed factor state or issued a cookie")
+		}
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := request("temporary-login-test", code)
+	cookies := w.Result().Cookies()
+	if w.Code != 200 || len(cookies) != 1 || cookies[0].Name != "session_token" || cookies[0].Value == "" || !cookies[0].HttpOnly || !cookies[0].Secure {
+		t.Fatal("valid code did not issue a secure session", w.Code)
+	}
+	accounts.DeleteSession(cookies[0].Value)
 }
