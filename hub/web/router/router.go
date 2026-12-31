@@ -172,6 +172,7 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	g.GET("/audit/recordings", platform.AuditRecordings)
 	g.POST("/audit/recordings/prune", platform.AuditRecordingsPrune)
 	g.GET("/audit/recordings/:id", platform.AuditRecordingDetail)
+	g.GET("/access/capabilities", platform.Capabilities)
 	g.GET("/access/self", jsonRpc.Bind("admin:accessGetSelf"))
 	g.GET("/access/users", jsonRpc.Bind("admin:accessListUsers"))
 	g.POST("/access/users", api.RequireSensitive2FA(), jsonRpc.Bind("admin:accessCreateUser"))

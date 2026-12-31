@@ -40,7 +40,7 @@
   </style>
 </head>
 <body>
-  <nav style="padding:8px"><a href="/api/admin/identity/ui">Identity Center · 机器身份</a></nav>
+  <nav style="padding:8px"><a id="navIdentity" hidden href="/api/admin/identity/ui">Identity Center · 机器身份</a></nav>
   <header>
     <div class="row">
       <h1>PierOps · 节点总览</h1>
@@ -48,9 +48,9 @@
     </div>
     <nav>
       <a href="/api/admin/dashboard/ui" class="active">总览</a>
-      <a href="/api/admin/ops/ui">运维工作台</a>
-      <a href="/api/admin/docker/ui">Docker</a>
-      <a href="/api/admin/fabric/ui">Fabric</a>
+      <a id="navOps" hidden href="/api/admin/ops/ui">运维工作台</a>
+      <a id="navDocker" hidden href="/api/admin/docker/ui">Docker</a>
+      <a id="navFabric" hidden href="/api/admin/fabric/ui">Fabric</a>
       <button id="factorOpen" type="button">账号安全</button>
       <a id="navAccess" href="/api/admin/access/ui" hidden>授权管理</a>
       <a id="navAudit" href="/api/admin/audit/ui" hidden>审计与回放</a>
@@ -70,7 +70,7 @@
     <section class="card">
       <div style="overflow-x:auto">
         <table>
-          <thead><tr><th>节点</th><th>状态</th><th>CPU</th><th>内存</th><th>磁盘</th><th>网络 (↑/↓)</th><th>策略与本地能力</th><th>入口</th></tr></thead>
+          <thead><tr><th>节点</th><th>状态</th><th>CPU</th><th>内存</th><th>磁盘</th><th>网络 (↑/↓)</th><th>授权与上报能力</th><th>入口</th></tr></thead>
           <tbody id="nodeRows"></tbody>
         </table>
       </div>

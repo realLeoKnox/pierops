@@ -1503,7 +1503,7 @@ async function loadInitial() {
     }
 
     observations.clear();
-    summaryNodes = Array.isArray(data.nodes) ? data.nodes : [];
+    summaryNodes = (data.nodes || []).filter(n => isOwnerAccount || n.modules?.includes('fabric'));
     const allocSel = byId('allocNodeSelect');
     if (allocSel) {
       allocSel.replaceChildren();
@@ -1516,10 +1516,17 @@ async function loadInitial() {
 
     const params = new URLSearchParams(location.search);
     const preferred = params.get('node') || '';
-    if (preferred && summaryNodes.some(n => n.uuid === preferred)) {
+    if (preferred && !summaryNodes.some(n => n.uuid === preferred)) {
+      selectedUUID = '';
+      renderTable();
+      renderDetail();
+      setStatus('指定节点不在当前 Fabric 范围内。', true);
+      return;
+    }
+    if (preferred) {
       selectedUUID = preferred;
-    } else if (!selectedUUID && summaryNodes.length) {
-      selectedUUID = summaryNodes[0].uuid;
+    } else if (!summaryNodes.some(n => n.uuid === selectedUUID)) {
+      selectedUUID = summaryNodes[0]?.uuid || '';
     }
     renderTable();
     renderDetail();

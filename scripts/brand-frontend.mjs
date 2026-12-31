@@ -1,4 +1,4 @@
-import { patchTerminal } from "./frontend-terminal.mjs";
+import { patchTerminal, patchTerminalSelector } from "./frontend-terminal.mjs";
 import { prepareLogin } from "./frontend-login.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,3 +40,5 @@ prepareLogin(frontendDir);
 
 const terminalPath = path.join(frontendDir, "src/pages/terminal/TerminalSession.tsx");
 fs.writeFileSync(terminalPath, patchTerminal(fs.readFileSync(terminalPath, "utf8")));
+const selectorPath = path.join(frontendDir, "src/pages/terminal/useTerminalPage.ts");
+fs.writeFileSync(selectorPath, patchTerminalSelector(fs.readFileSync(selectorPath, "utf8")));

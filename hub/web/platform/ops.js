@@ -22,7 +22,6 @@
   const cmdInput = document.getElementById("cmdInput");
   const cmdOutput = document.getElementById("cmdOutput");
 
-  let selfInfo = null;
   let nodes = [];
   let selection = 0, listing = 0, preview = 0, reload = 0;
   const code = document.getElementById("sensitiveCode");
@@ -82,24 +81,8 @@
     return body.result;
   }
 
-  function currentRole() {
-    if (!selfInfo) return "unknown";
-    if (selfInfo.user && selfInfo.user.access_role) return selfInfo.user.access_role;
-    if (selfInfo.role) return selfInfo.role;
-    return "unknown";
-  }
-
   function grantsForNode(uuid) {
-    if (!selfInfo) return new Set();
-    if (currentRole() === "owner") {
-      return new Set(["node.read", "docker.read", "docker.write", "file.read", "file.write", "command.exec", "command.read", "terminal.open"]);
-    }
-    const set = new Set();
-    const list = Array.isArray(selfInfo.grants) ? selfInfo.grants : [];
-    for (const g of list) {
-      if (g.client_uuid === uuid) set.add(g.action);
-    }
-    return set;
+    return new Set(nodes.find(n => n.uuid === uuid)?.actions || []);
   }
 
   function addStat(k, v) {
@@ -137,10 +120,12 @@
     }
 
     addStat("节点名称", node.name || node.uuid);
-    addStat("操作系统", node.os || "-");
-    addStat("CPU / 架构", (node.cpu_name || "-") + " (" + (node.cpu_cores || 0) + "c / " + (node.arch || "-") + ")");
-    addStat("内存 / 磁盘", formatGiB(node.mem_total) + " / " + formatGiB(node.disk_total));
-    addStat("Agent 版本", node.version || "-");
+    if (granted.has("node.read")) {
+      addStat("操作系统", node.os || "-");
+      addStat("CPU / 架构", (node.cpu_name || "-") + " (" + (node.cpu_cores || 0) + "c / " + (node.arch || "-") + ")");
+      addStat("内存 / 磁盘", formatGiB(node.mem_total) + " / " + formatGiB(node.disk_total));
+      addStat("Agent 版本", node.version || "-");
+    }
 
     fileCard.hidden = !granted.has("file.read");
     fileWriteBox.hidden = !granted.has("file.write");
@@ -276,23 +261,17 @@
   async function init() {
     const current = ++reload;
     resetSelection();
-    selfInfo = null;
     nodes = [];
     nodeCard.hidden = navAudit.hidden = navAccess.hidden = true;
     roleBadge.textContent = "";
     clearEl(nodeSelect);
     setStatus("正在加载账户权限与节点列表...", false);
     try {
-      const result = await Promise.all([
-        apiFetch("/api/admin/access/self"),
-        apiFetch("/api/admin/client/list"),
-      ]);
+      const result = await apiFetch("/api/admin/dashboard/summary");
       if (current !== reload) return;
-      [selfInfo, nodes] = result;
-      nodes = Array.isArray(nodes) ? nodes : [];
-      const role = currentRole();
-      const uname = (selfInfo && selfInfo.user && selfInfo.user.username) ? selfInfo.user.username + " · " : "";
-      roleBadge.textContent = "账户：" + uname + role;
+      nodes = (result.nodes || []).filter(n => n.modules?.includes("ops"));
+      const role = result.role;
+      roleBadge.textContent = "角色：" + role;
       if (role === "owner") {
         navAccess.hidden = false;
         navAudit.hidden = false;
@@ -308,6 +287,12 @@
         opt.textContent = (n.name || n.uuid) + " (" + n.uuid.slice(0, 8) + ")";
         nodeSelect.appendChild(opt);
       }
+      const preferred = new URLSearchParams(location.search).get("node");
+      if (preferred && !nodes.some(n => n.uuid === preferred)) {
+        setStatus("指定节点不在当前运维范围内。", true);
+        return;
+      }
+      if (preferred) nodeSelect.value = preferred;
       nodeCard.hidden = false;
       setStatus("", false);
       renderSelectedNode();

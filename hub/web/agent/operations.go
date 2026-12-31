@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -52,29 +53,60 @@ func CanControl(node, action string) bool {
 	return authorizer != nil && authorizer.CanControl(node) && canControlPolicy(node, action)
 }
 func canControlPolicy(node, action string) bool {
-	_, _, keyID, ok := currentSigningKey()
-	if !ok {
-		return false
-	}
-	mu.RLock()
-	defer mu.RUnlock()
-	report := latestReport[node]
-	if report == nil || report.ControlPolicy == nil || report.ControlPolicy.Version != v2.ControlPolicyVersion || len(report.ControlPolicy.Epoch) != 32 || report.ControlPolicy.Node != node || report.ControlPolicy.KeyID != keyID {
-		return false
-	}
-	online := connectedClients[node] != nil
-	if presence, ok := presenceOnly[node]; ok && presence.expire.After(time.Now()) {
-		online = true
-	}
-	if !online {
-		return false
-	}
-	for _, capability := range report.ControlPolicy.Capabilities {
-		if capability == action {
-			return true
+	caps, reason := policySnapshot(node)
+	return reason == "" && slices.Contains(caps, action)
+}
+
+// ControlReadiness is a read-only hint for one selected node. The real operation
+// still revalidates the session, machine identity and policy at dispatch.
+func ControlReadiness(node string, actions []string) map[string]string {
+	states := make(map[string]string, len(actions))
+	caps, reason := policySnapshot(node)
+	if reason == "" {
+		authorizer := currentMachineAuthorization()
+		if authorizer == nil || !authorizer.CanControl(node) {
+			reason = "identity_unavailable"
 		}
 	}
-	return false
+	for _, action := range actions {
+		switch {
+		case action == access.NodeRead || action == access.CommandRead:
+			states[action] = "hub_read"
+		case action == access.NetworkACLWrite || action == access.NetworkPeerWrite:
+			states[action] = "network_workflow"
+		case reason != "":
+			states[action] = reason
+		case !slices.Contains(caps, action):
+			states[action] = "not_advertised"
+		default:
+			states[action] = "ready"
+		}
+	}
+	return states
+}
+
+func policySnapshot(node string) ([]string, string) {
+	_, _, keyID, ok := currentSigningKey()
+	mu.RLock()
+	defer mu.RUnlock()
+	if connectedClients[node] == nil && !presenceOnly[node].expire.After(time.Now()) {
+		return nil, "offline"
+	}
+	if !ok {
+		return nil, "signing_unavailable"
+	}
+	report := latestReport[node]
+	if report == nil || report.ControlPolicy == nil {
+		return nil, "policy_unknown"
+	}
+	p := report.ControlPolicy
+	if p.Version != v2.ControlPolicyVersion || len(p.Epoch) != 32 || p.Node != node {
+		return nil, "policy_incompatible"
+	}
+	if p.KeyID != keyID {
+		return nil, "key_mismatch"
+	}
+	return slices.Clone(p.Capabilities), ""
 }
 func ClearControlPolicy(node string) {
 	mu.Lock()

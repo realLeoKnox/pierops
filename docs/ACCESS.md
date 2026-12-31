@@ -179,3 +179,24 @@ Agent 的 v2 文件接口用固定文本表示路径超出允许根或不符合�
 3. 收到服务端 request_id 后，掉线仅使用 `?request_id=…` 在同一登录会话重连，不发送 OTP、不跨设备接管。更换登录会话或绑定因子后重新建连。拒绝未知、重复、混用参数和旧式 URL 验证码。代理日志不要记录查询串和敏感请求头。
 
 主题接入由 scripts/frontend-terminal.mjs 在构建时适配。旧主题直连不再兼容，升级前应同时准备匹配的前后端版本。该接口不会启用 Agent 未开放的终端权限。
+
+## 工作台权限与节点可用性（Clarity 第二轮）
+
+浏览器使用当前会话读取。管理页的静态资源可加载不代表操作获准。登录用户有 dashboard、account 入口。owner 可管理账户、审计、身份、注册与设置，拥有全部节点动作。operator 逐节点逐动作授权，viewer 仅接受下表中的读取动作，disabled 无权读取工作台。角色降级时按现角色过滤残留授权。API Key 不提供浏览器终端入口。
+
+| 同一节点的授权 | viewer 可授 | 对应入口和限制 |
+|---|---|---|
+| `node.read` | 是 | monitoring，允许摘要中的系统、资源、采样时间与版本。无终端或其他专项权限 |
+| `command.read` | 是 | 读取获准的命令结果，单独授予不显示执行入口 |
+| `command.exec` | 否 | ops 执行命令，不隐含结果读取 |
+| `file.read` / `file.write` | 仅前者 | ops 文件浏览需要读，修改另需写 |
+| `docker.read` / `docker.write` | 仅前者 | docker 选择容器需要读，启停另需写 |
+| `terminal.open` | 否 | terminal 选取目标，另需一次性握手 |
+| `network.read` | 是 | fabric 查看获准节点，不能读取全网计划、快照、巡检与告警 |
+| `network.interface.write` / `network.key.rotate` | 否 | 分别约束接口写入与换钥，仍检查对应流程的前置条件 |
+| `network.peer.write` / `network.acl.write` | 否 | 单项授权不会开放 owner 的网络编排路由 |
+
+- `GET /api/admin/access/capabilities` 返回当前角色、模块和可见节点。非 owner 仅见至少有一个有效授权的节点。每项含 UUID、名称、在线状态、入口 modules、授权 actions，及上报能力与授权的交集 capabilities（空时可省略）。无硬件、监控或签名密钥信息。在线按当前连接或有效心跳计算。
+- 加 `?node=<UUID>` 只返回该节点及其 readiness。节点不存在和无权查看均返回 404，空值、重复或多余参数返回 400。generated_at 表示 Hub 汇总时间。总览按需查询，不向节点发起探测或签票。
+- `ready` 表示查询时机器身份、策略版本、节点绑定、密钥及声明能力符合控制条件。`offline`、`identity_unavailable`、`signing_unavailable`、`policy_unknown`、`policy_incompatible`、`key_mismatch`、`not_advertised` 分别表示离线、身份不可用、签名不可用、缺少策略、策略不兼容、密钥不匹配和未声明能力。`hub_read`、`network_workflow`、`owner_required` 分别指 Hub 数据读取、须走网络编排流程及需要 owner。实际操作还会复核会话、权限、必要的二次验证、签票及 Agent 本地限制。快照不能作为凭据，也不能证明执行成功。
+- `GET /api/admin/dashboard/summary` 复用上述节点范围，计数仅覆盖可见节点。无 `node.read` 时省略监控字段，前端不能用零值代替。策略版本、密钥标识和匹配计数仅 owner 可见。切换账号或授权变更后重新获取，勿跨会话缓存。

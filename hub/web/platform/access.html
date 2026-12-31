@@ -38,7 +38,8 @@
         <label>角色<select id="role"><option value="viewer">viewer · 查看</option><option value="operator">operator · 运维</option><option value="disabled">disabled · 停用</option></select></label>
       </div>
       <div class="scroll"><table id="scope"><thead></thead><tbody></tbody></table></div>
-      <p class="hint">停用账户会撤销登录会话。撤销终端权限后，已有会话会在下一次输入或五秒内断开。</p>
+      <p class="hint">节点信息用于监控。终端、文件读取、Docker 只读和 Fabric 只读均可单独授予。文件和 Docker 工作台还需对应读取权限才能选取目标，授予写权限不会自动增加读权限。全网编排仍限 owner。</p>
+    <p class="hint">停用账户会撤销登录会话。撤销终端权限后，已有会话会在下一次输入或五秒内断开。</p>
       <div class="toolbar"><button class="primary" id="save" type="submit">创建账户</button><label>二次验证码（如已启用）<input id="otp" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><button id="reload" type="button">刷新</button></div>
     </form>
     <div id="message" role="status" aria-live="polite"></div>

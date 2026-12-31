@@ -18,6 +18,7 @@ class Element {
   textContent = "";
   children = [];
   dataset = {};
+  style = {};
   classList = { add() {}, remove() {} };
   querySelectorAll() { return []; }
   hidden = true;
@@ -30,20 +31,30 @@ class Element {
   addEventListener(event, handler) { this[event] = handler; }
 }
 
-async function setup(handle, role = { role: "owner" }, source = script) {
+async function setup(handle, role = { role: "owner" }, source = script, search = "") {
   const el = {}, requests = [];
   const document = {
     createElement: () => new Element(),
     getElementById: id => el[id] ??= Object.assign(new Element(), { id }),
   };
   const fetch = async (url, opts) => {
-    if (url.endsWith("/access/self")) return reply(role);
-    if (url.endsWith("/client/list")) return reply([{ uuid: "a" }, { uuid: "b" }]);
+    if (url.endsWith("/dashboard/summary") || url.endsWith("/access/capabilities")) {
+      const nodes = ["a", "b"].map(uuid => {
+        const actions = role.role === "owner" ?
+          ["node.read","command.exec","command.read","file.read","file.write","docker.read","docker.write"] :
+          role.grants.filter(g => g.client_uuid === uuid).map(g => g.action);
+        const modules = [];
+        if (actions.includes("file.read") || actions.includes("command.exec")) modules.push("ops");
+        if (actions.includes("docker.read")) modules.push("docker");
+        return {uuid, actions, modules};
+      });
+      return reply({status: "success", data: {role: role.role, nodes}});
+    }
     const req = { url, ...opts, ...JSON.parse(opts.body || "{}") };
     requests.push(req);
     return handle(req);
   };
-  vm.runInNewContext(source, { document, fetch, setTimeout: setImmediate });
+  vm.runInNewContext(source, { document, fetch, setTimeout: setImmediate, location: {search}, URLSearchParams });
   await tick();
   function select(uuid) { el.nodeSelect.value = uuid; el.nodeSelect.change(); }
   return { el, requests, select };
@@ -183,4 +194,50 @@ test("Docker rejects mismatched confirmations and accepts matching not_modified"
   el.confirmIdInput.value = "fixture";
   await el.stopBtn.click();
   assert.match(el.statusBox.textContent, /not_modified/);
+});
+
+test("dedicated grants select only matching nodes and never substitute a different deep link", async () => {
+  const role = {role:"operator", grants:[{client_uuid:"a",action:"file.read"},{client_uuid:"b",action:"docker.read"}]};
+  const respond = () => reply({result: []});
+  for (const [source, id, other] of [[script,"a","b"],[docker,"b","a"]]) {
+    const view = await setup(respond,role,source,"?node=" + id);
+    assert.deepEqual(view.el.nodeSelect.children.map(c=>c.value),[id]);
+    assert.ok(view.requests.length > 0);
+    const denied = await setup(respond,role,source,"?node=" + other);
+    assert.equal(denied.requests.length,0);
+    assert.match(denied.el.statusBox.textContent,/范围/);
+  }
+});
+
+test("dashboard ignores late owner scope and clears stale data after a failed refresh", async () => {
+  const source = readFileSync(new URL("../hub/web/platform/dashboard.js",import.meta.url),"utf8");
+  const el = {}, old = deferred();
+  const document = {
+    createElement: () => new Element(),
+    getElementById: id => el[id] ??= Object.assign(new Element(), { id }),
+  };
+  const responses = [old.promise, reply({data:{role:"operator", modules:["ops"],
+    nodes:[{uuid:"a",actions:["file.read"], modules:["ops"]}]}}),
+    reply({data:{nodes:[{uuid:"a",actions:["file.read"],readiness:{"file.read":"key_mismatch"}}]}}),
+    reply({data:{nodes:[{uuid:"b",actions:["file.read"],readiness:{"file.read":"ready"}}]}}),
+    {ok:false,json:async()=>({})}];
+  vm.runInNewContext(source, {document,window:new Element(),fetch:async()=>responses.shift()});
+  await el.refreshBtn.click();
+  old.resolve(reply({data:{role:"owner",modules:["access","identity"],hub_key_id:"old"}}));
+  await tick();
+  assert.equal(el.navAccess.hidden,true);
+  assert.equal(el.navIdentity.hidden,true);
+  assert.equal(el.navOps.hidden,false);
+  assert.equal(el.kKey.textContent,"-");
+  const cells = el.nodeRows.firstChild.children;
+  assert.equal(cells[2].textContent,"未授予监控读取");
+  assert.deepEqual(cells.at(-1).children.map(c=>c.href),["/api/admin/ops/ui?node=a"]);
+  const [button, result] = cells.at(-2).children.slice(-2);
+  await button.click();
+  assert.match(result.textContent,/签名密钥不匹配/);
+  await button.click();
+  assert.match(result.textContent,/无法确认/);
+  await el.refreshBtn.click();
+  assert.equal(el.nodeRows.children.length,0);
+  assert.equal(el.navOps.hidden,true);
 });

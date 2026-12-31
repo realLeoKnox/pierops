@@ -1,8 +1,13 @@
 (function () {
   const statusBox = document.getElementById("statusBox");
   const roleBadge = document.getElementById("roleBadge");
-  const navAccess = document.getElementById("navAccess");
-  const navAudit = document.getElementById("navAudit");
+  const navigation = ["access", "audit", "identity", "ops", "docker", "fabric"];
+  let generation = 0;
+  function updateNavigation(modules) {
+    for (const name of navigation) {
+      document.getElementById("nav" + name[0].toUpperCase() + name.slice(1)).hidden = !modules.includes(name);
+    }
+  }
   const nodeRows = document.getElementById("nodeRows");
   const autoRefresh = document.getElementById("autoRefresh");
   let timer = null;
@@ -40,21 +45,55 @@
     return td;
   }
 
+  const reasons = {
+    ready: "控制通道就绪", offline: "离线", hub_read: "Hub 读取",
+    policy_unknown: "未收到策略", policy_incompatible: "策略不兼容",
+    key_mismatch: "签名密钥不匹配", identity_unavailable: "机器身份不可用",
+    signing_unavailable: "签名不可用", not_advertised: "节点未声明能力",
+    owner_required: "需要 owner", network_workflow: "需网络编排流程"
+  };
+
+  function readinessButton(cell, node, version) {
+    const button = document.createElement("button");
+    const output = document.createElement("div");
+    button.textContent = "查看可用性";
+    button.addEventListener("click", async () => {
+      if (version !== generation || button.disabled) return;
+      button.disabled = true;
+      output.textContent = "正在读取…";
+      try {
+        const response = await fetch("/api/admin/access/capabilities?node=" + encodeURIComponent(node.uuid),
+          {credentials: "same-origin", redirect: "error", cache: "no-store"});
+        const body = await response.json();
+        if (version !== generation) return;
+        const selected = body.data?.nodes?.[0];
+        if (!response.ok || selected?.uuid !== node.uuid || !selected.readiness) throw Error();
+        output.textContent = selected.actions.map(action =>
+          action + " · " + (reasons[selected.readiness[action]] || "未知")).join(" ｜ ");
+      } catch {
+        if (version === generation) output.textContent = "无法确认可用性，请刷新总览";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    cell.appendChild(button);
+    cell.appendChild(output);
+  }
+
   async function loadSummary() {
+    const current = ++generation;
     try {
       const resp = await fetch("/api/admin/dashboard/summary", { credentials: "same-origin" });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok || body.status === "error") throw new Error(body.message || "HTTP " + resp.status);
+      if (generation !== current) return;
       const d = body.data || {};
       roleBadge.textContent = "角色：" + (d.role || "unknown");
-      if (d.role === "owner") {
-        navAccess.hidden = false;
-        navAudit.hidden = false;
-      }
+      updateNavigation(d.modules || []);
       document.getElementById("kTotal").textContent = String(d.total_nodes || 0);
       document.getElementById("kOnline").textContent = String(d.online_nodes || 0);
       document.getElementById("kOffline").textContent = String(d.offline_nodes || 0);
-      document.getElementById("kReady").textContent = String(d.ed25519_ready || 0);
+      document.getElementById("kReady").textContent = String(d.ed25519_ready ?? "—");
       document.getElementById("kKey").textContent = d.hub_key_id || "-";
 
       clearEl(nodeRows);
@@ -90,21 +129,28 @@
           tdOnline.appendChild(p);
           tr.appendChild(tdOnline);
 
-          tr.appendChild(meterCell((n.cpu_usage || 0).toFixed(1) + "% (" + (n.cpu_cores || 0) + "c)", n.cpu_usage || 0));
-          const memPct = n.mem_total > 0 ? (n.mem_used / n.mem_total) * 100 : 0;
-          tr.appendChild(meterCell(fmtBytes(n.mem_used) + " / " + fmtBytes(n.mem_total), memPct));
-          const diskPct = n.disk_total > 0 ? (n.disk_used / n.disk_total) * 100 : 0;
-          tr.appendChild(meterCell(fmtBytes(n.disk_used) + " / " + fmtBytes(n.disk_total), diskPct));
+          if (!n.actions?.includes("node.read") || !n.updated_at) {
+            const td = document.createElement("td");
+            td.colSpan = 4;
+            td.textContent = n.actions?.includes("node.read") ? "暂无采样" : "未授予监控读取";
+            tr.appendChild(td);
+          } else {
+            tr.appendChild(meterCell((n.cpu_usage || 0).toFixed(1) + "% (" + (n.cpu_cores || 0) + "c)", n.cpu_usage || 0));
+            const memPct = n.mem_total > 0 ? (n.mem_used / n.mem_total) * 100 : 0;
+            tr.appendChild(meterCell(fmtBytes(n.mem_used) + " / " + fmtBytes(n.mem_total), memPct));
+            const diskPct = n.disk_total > 0 ? (n.disk_used / n.disk_total) * 100 : 0;
+            tr.appendChild(meterCell(fmtBytes(n.disk_used) + " / " + fmtBytes(n.disk_total), diskPct));
 
-          const tdNet = document.createElement("td");
-          tdNet.textContent = fmtBytes(n.net_up) + "/s / " + fmtBytes(n.net_down) + "/s";
-          tr.appendChild(tdNet);
-
+            const tdNet = document.createElement("td");
+            tdNet.textContent = fmtBytes(n.net_up) + "/s / " + fmtBytes(n.net_down) + "/s";
+            tr.appendChild(tdNet);
+          }
           const tdCaps = document.createElement("td");
           const pol = document.createElement("span");
           pol.className = "pill " + (n.policy_version === 3 && n.key_matches_hub ? "ok" : "warn");
           pol.textContent = n.policy_version ? "v" + n.policy_version + (n.key_matches_hub ? " ✓" : " 密钥不匹配") : "无策略";
-          tdCaps.appendChild(pol);
+          if (d.role === "owner") tdCaps.appendChild(pol);
+          else tdCaps.textContent = "授权 " + (n.actions || []).join(" · ") + " ｜ 已上报 ";
           for (const cap of (n.capabilities || [])) {
             if (!opsCaps.has(cap)) continue;
             const c = document.createElement("span");
@@ -112,26 +158,20 @@
             c.textContent = cap;
             tdCaps.appendChild(c);
           }
+          readinessButton(tdCaps, n, current);
           tr.appendChild(tdCaps);
 
           const tdLinks = document.createElement("td");
-          const aOps = document.createElement("a");
-          aOps.href = "/api/admin/ops/ui";
-          aOps.textContent = "运维";
-          aOps.style.color = "var(--accent)";
-          aOps.style.marginRight = "8px";
-          const aDkr = document.createElement("a");
-          aDkr.href = "/api/admin/docker/ui";
-          aDkr.textContent = "Docker";
-          aDkr.style.color = "var(--accent)";
-          aDkr.style.marginRight = "8px";
-          const aFab = document.createElement("a");
-          aFab.href = "/api/admin/fabric/ui?node=" + encodeURIComponent(n.uuid);
-          aFab.textContent = "Fabric";
-          aFab.style.color = "var(--accent)";
-          tdLinks.appendChild(aOps);
-          tdLinks.appendChild(aDkr);
-          tdLinks.appendChild(aFab);
+          for (const [name, label] of [["ops", "运维"], ["docker", "Docker"], ["fabric", "Fabric"], ["terminal", "终端"]]) {
+            if (!n.modules?.includes(name)) continue;
+            const a = document.createElement("a");
+            const prefix = name === "terminal" ? "/terminal?uuid=" : "/api/admin/" + name + "/ui?node=";
+            a.href = prefix + encodeURIComponent(n.uuid);
+            a.textContent = label;
+            a.style.color = "var(--accent)";
+            a.style.marginRight = "8px";
+            tdLinks.appendChild(a);
+          }
           tr.appendChild(tdLinks);
 
           nodeRows.appendChild(tr);
@@ -139,6 +179,11 @@
       }
       setStatus("", false);
     } catch (err) {
+      if (generation !== current) return;
+      updateNavigation([]);
+      clearEl(nodeRows);
+      roleBadge.textContent = "权限未确认";
+      for (const name of ["kTotal", "kOnline", "kOffline", "kReady", "kKey"]) document.getElementById(name).textContent = "—";
       setStatus("加载总览失败：" + err.message, true);
     }
   }

@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {patchTerminal} from "./frontend-terminal.mjs";
+import {patchTerminal, patchTerminalSelector} from "./frontend-terminal.mjs";
 
 const fixture = [
   "    let currentOtp: string | null = null;",
@@ -29,4 +29,13 @@ test("terminal patch uses a one-shot preparation, no cached OTP on resume", () =
 test("unknown upstream handshake fails the build", () => {
   assert.throws(()=>patchTerminal(fixture.replace("2fa_code","renamed")));
   assert.throws(()=>patchTerminal(fixture.replace("disposed = true;","")));
+});
+
+test("terminal selector requires a dedicated module and rejects unknown upstream code", () => {
+  const original = 'fetch("/api/admin/client/list"); const list = Array.isArray(data) ? (data as TerminalClient[]) : [];';
+  const patched = patchTerminalSelector(original);
+  assert.equal(patchTerminalSelector(patched), patched);
+  assert.match(patched, /access\/capabilities/);
+  assert.match(patched, /n.modules.includes\("terminal"\)/);
+  assert.throws(() => patchTerminalSelector(original.replace("const list", "const nodes")));
 });

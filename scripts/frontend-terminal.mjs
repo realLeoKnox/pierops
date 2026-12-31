@@ -54,3 +54,17 @@ export function patchTerminal(source) {
   }
   return source;
 }
+
+export function patchTerminalSelector(source) {
+  const endpoint = 'fetch("/api/admin/access/capabilities")';
+  const projection = `const entries = (data as {data?: {nodes?: unknown}})?.data?.nodes;
+        const list: TerminalClient[] = Array.isArray(entries) ? entries
+          .filter(n => Array.isArray(n.modules) && n.modules.includes("terminal"))
+          .map(n => ({uuid: n.uuid, name: n.name, os: ""})) : [];`;
+  const result = source.replace('fetch("/api/admin/client/list")',endpoint)
+    .replace('const list = Array.isArray(data) ? (data as TerminalClient[]) : [];',projection);
+  if (!result.includes(endpoint) || !result.includes(projection) || result.includes("/api/admin/client/list")) {
+    throw new Error("Unexpected upstream terminal selector");
+  }
+  return result;
+}

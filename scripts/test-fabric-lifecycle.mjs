@@ -51,7 +51,7 @@ async function page({role = 'owner', write, plan, status, read, star = false, ti
     const custom = read?.(path);
     if (custom !== undefined) return custom;
     switch (path.split('/').pop()) {
-      case 'summary': return ok({role, nodes:[{uuid, online:true, capabilities:['network.read']}]});
+      case 'summary': return ok({role, nodes:[{uuid, online:true, modules:['fabric'], capabilities:['network.read']}]});
       case 'status': return ok(status || {node_uuid:uuid, planned_state:'configured', observed:{}});
       case 'networks': return ok([1, 2].map(id => ({id, name:'net'+id, revision:7, interface_name:'pf'+id})));
       case 'allocations': {
@@ -502,4 +502,21 @@ test('background activation explains a plan rejected by the Hub',async () => {
   assert.equal(writes.length,1);
   assert.match(get('scheduleStatus').textContent,/星型计划未就绪/);
   assert.equal(get('scheduleStop').hidden,true);
+});
+
+test('Fabric drops revoked selection and never probes nodes with only file grants', async () => {
+  let allowed = true;
+  const probes = [];
+  const {get} = await page({role:'operator', read(path) {
+    if (path.endsWith('/summary')) return ok({role:'operator',nodes:[
+      {uuid,online:true,modules:allowed ? ['fabric'] : ['ops'],capabilities:['network.read']},
+      {uuid:spoke,online:true,modules:['ops'],capabilities:['network.read']}
+    ]});
+    if (path.endsWith('/status')) probes.push(path);
+  }});
+  assert.deepEqual(probes,['/api/admin/fabric/nodes/' + uuid + '/status']);
+  allowed = false;
+  await get('refreshAllBtn').click();
+  await get('refreshOneBtn').click();
+  assert.equal(probes.length,1);
 });

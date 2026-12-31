@@ -25,7 +25,7 @@
   const stopBtn = document.getElementById("stopBtn");
 
   let selectedContainer = "";
-  let selfInfo = null;
+  let dockerNodes = [];
   let listing = 0, selection = 0, detail = 0;
   const code = document.getElementById("sensitiveCode");
 
@@ -38,11 +38,7 @@
   }
 
   function canWriteDocker(uuid) {
-    if (!selfInfo) return false;
-    const role = (selfInfo.user && selfInfo.user.access_role) || selfInfo.role;
-    if (role === "owner") return true;
-    const grants = Array.isArray(selfInfo.grants) ? selfInfo.grants : [];
-    return grants.some(g => g.client_uuid === uuid && g.action === "docker.write");
+    return dockerNodes.some(n => n.uuid === uuid && n.actions?.includes("docker.write"));
   }
 
   function setStatus(msg, isError) {
@@ -86,13 +82,10 @@
   async function loadNodes() {
     setStatus("正在加载节点列表...", false);
     try {
-      const [me, nodes] = await Promise.all([
-        apiGet("/api/admin/access/self").catch(() => null),
-        apiGet("/api/admin/client/list"),
-      ]);
-      selfInfo = me;
+      const data = await apiGet("/api/admin/access/capabilities");
       clearChildren(nodeSelect);
-      const list = Array.isArray(nodes) ? nodes : [];
+      const list = (data.nodes || []).filter(n => n.modules?.includes("docker"));
+      dockerNodes = list;
       if (list.length === 0) {
         setStatus("当前账户没有可见节点。", false);
         return;
@@ -103,6 +96,13 @@
         opt.textContent = (n.name || n.uuid) + " (" + n.uuid.slice(0, 8) + ")";
         nodeSelect.appendChild(opt);
       }
+      const preferred = new URLSearchParams(location.search).get("node");
+      if (preferred && !list.some(n => n.uuid === preferred)) {
+        nodeSelect.value = "";
+        setStatus("指定节点不在当前 Docker 范围内。", true);
+        return;
+      }
+      if (preferred) nodeSelect.value = preferred;
       await loadDocker();
     } catch (err) {
       setStatus("加载节点失败：" + err.message, true);

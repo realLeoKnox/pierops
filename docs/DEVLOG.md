@@ -1699,3 +1699,10 @@
 - Hub web/api/terminal、平台白名单与路由增加同源用户 POST prepare，启用的 TOTP 仅通过请求头验证。使用有容量上限的 30 秒单次记录。升级重查授权与控制能力，重连按登录会话、节点、主体及因子绑定检查，保留机器端入口、签票和转发复核。浏览器终端不再接受 API Key 或旧握手。
 - scripts/frontend-terminal.mjs、brand-frontend、Makefile 与 docs/ACCESS.md 同步。适配器不缓存 OTP，组件卸载时取消准备请求。测试原型仅用合成片段，不提交上游源码。临时副本首次构建因本地依赖不全失败，按锁文件 npm ci --offline 后重复适配并 npm run build 成功，未改工作区上游副本。
 - Go 1.26.12 临时副本五包 -race 通过（web/router、web/api/terminal、web/agent、internal/access、web/security），覆盖临时签名密钥验票、真实回环 WS、并发消费、超时、错绑、撤权、因子变更、Agent 能力消失与重连。Node 适配测试 2 项通过。未在真实浏览器或服务器验收。对应提交为本次提交。
+
+### 174 · 2027-01-01 · Clarity 第二轮工作台节点与动作隔离
+
+- 承接终端握手 5263bd7。Hub web/platform、web/agent、web/api 和 router 增加 access/capabilities，按角色过滤既有授权。总览与选择器共享节点范围，仅 node.read 可见监控，只有 owner 可见签名详情。在线状态使用当前连接和未过期心跳。指定节点按需读取控制条件，不签票、不探测。实际操作仍经过原授权、身份与本地策略检查。
+- Dashboard、Ops、Docker、Fabric、账户说明和主题终端选择器按动作显示入口。无权访问指定节点时不改选其他目标。新增 router/workspace_test.go 与脚本回归，覆盖四种角色、跨节点、撤权、残留授权、API Key、心跳失效、错误密钥、异步旧响应和模块隔离。权限矩阵与接入约束见 ACCESS，审查文档保留初始快照。
+- 临时副本重复应用主题适配并 npm run build 通过。界面测试初次缺少 pagehide 的 window 模拟，补齐后 make ui-check 通过（Python 6 项、Node 49 项）。Hub 使用独立副本、Go 1.26.12、占位主题，go vet ./... 通过。首次全量竞态通过，补充在线状态与 API Key 回归后再次执行时 55 包通过，utils/geoip 的 TestIpInfo 外部请求超时后测试自身空指针异常。未调整该测试或跳过条件。
+- 最终同版 go test -race -count=1 ./... 重跑全部通过（56 个有测试的包，含 GeoIP），git diff --cached --check 与 make check-public 通过。外部 GeoIP 依赖仍可能波动。未部署、未实机验收、未合并 main。对应提交为本次提交。
