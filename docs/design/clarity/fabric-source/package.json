@@ -1,0 +1,19 @@
+{
+  "name": "pierops-graph-demo",
+  "version": "1.0.0",
+  "description": "PierOps Clarity Fabric design comparison, simulation only",
+  "scripts": {
+    "build": "esbuild fabric-main.js --bundle --minify --format=esm --outfile=../fabric.js --legal-comments=linked"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@antv/x6": "3.1.8",
+    "@xyflow/react": "13.1.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "private": true
+}
