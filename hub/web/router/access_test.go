@@ -187,6 +187,9 @@ func TestPierOpsWebSocketRevalidatesSession(t *testing.T) {
 	if response := call("admin:listClients"); response.Error == nil || response.Error.Code != rpc.PermissionDenied {
 		t.Fatal("WebSocket cached an expired session")
 	}
+	if response := call("public:getMe"); response.Error == nil || response.Error.Code != rpc.PermissionDenied {
+		t.Fatal("public RPC retained expired identity")
+	}
 }
 
 func TestPierOpsPreviewTokenRevocation(t *testing.T) {

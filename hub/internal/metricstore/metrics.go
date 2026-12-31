@@ -1,5 +1,7 @@
 package metricstore
 
+import "slices"
+
 const (
 	MetricCPU            = "cpu.usage"
 	MetricGPU            = "gpu.usage"
@@ -93,3 +95,7 @@ func joinMetricNames(groups ...[]string) []string {
 	}
 	return names
 }
+
+// IsBuiltinMetric keeps custom and future private metric definitions out of
+// the public query surface unless they are explicitly included here.
+func IsBuiltinMetric(name string) bool { return slices.Contains(builtinMetricNames, name) }

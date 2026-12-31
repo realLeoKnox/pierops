@@ -5,15 +5,12 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/komari-monitor/komari/database"
 	"github.com/komari-monitor/komari/database/clients"
-	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/database/tasks"
-	"github.com/komari-monitor/komari/internal/config"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 	"github.com/komari-monitor/komari/utils"
@@ -219,37 +216,9 @@ func getNodes(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcEr
 		UUID string `json:"uuid"`
 	}
 	req.BindParams(&params)
-	cinfo, err := clients.GetAllClientBasicInfo()
+	cinfo, err := clients.PublicNodes()
 	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to get client info", cinfo)
-	}
-
-	SendIpAddrToGuest, _ := config.GetAs[bool](config.SendIpAddrToGuestKey)
-	if !isLoginFromCtx(ctx) {
-		// 过滤 Hidden 节点并隐藏敏感字段
-		filtered := make([]models.Client, 0, len(cinfo))
-		for _, node := range cinfo {
-			if node.Hidden { // 非 admin 不显示隐藏节点
-				continue
-			}
-			if SendIpAddrToGuest {
-				if node.IPv4 != "" {
-					node.IPv4 = strings.Split(node.IPv4, ".")[0] + ".*.*.*"
-				}
-				if node.IPv6 != "" {
-					node.IPv6 = strings.Split(node.IPv6, ":")[0] + ":*:*:*:*:*:*:*"
-				}
-			} else {
-				node.IPv4 = ""
-				node.IPv6 = ""
-			}
-
-			node.Remark = ""
-			node.Version = ""
-			node.Token = ""
-			filtered = append(filtered, node)
-		}
-		cinfo = filtered
+		return nil, rpc.MakeError(rpc.InternalError, "Public nodes unavailable", nil)
 	}
 	if params.UUID != "" {
 		for _, node := range cinfo {
@@ -257,7 +226,7 @@ func getNodes(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcEr
 				return node, nil
 			}
 		}
-		return nil, rpc.MakeError(rpc.InvalidParams, "Node not found", params.UUID)
+		return nil, rpc.MakeError(rpc.InvalidParams, "Node not found", nil)
 	}
 
 	// 返回以 uuid 为键的字典（每个 value 自身也包含 uuid 字段）
@@ -297,29 +266,20 @@ func getNodesLatestStatus(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 		onlineSet[uuid] = true
 	}
 
-	// Hidden 过滤
-	if !isLoginFromCtx(ctx) {
-		cinfo, err := clients.GetAllClientBasicInfo()
-		if err != nil {
-			return nil, rpc.MakeError(rpc.InternalError, "Failed to get client info", err.Error())
-		}
-		hidden := make(map[string]bool, len(cinfo))
-		for _, c := range cinfo {
-			if c.Hidden {
-				hidden[c.UUID] = true
-			}
-		}
-		for uuid := range latest {
-			if hidden[uuid] {
-				delete(latest, uuid)
-			}
+	ids, e := publicIDs()
+	if e != nil {
+		return nil, e
+	}
+	for uuid := range latest {
+		if !ids[uuid] {
+			delete(latest, uuid)
 		}
 	}
 
 	// 如果指定 uuid 但找不到，直接返回 not found
 	if params.UUID != "" {
 		if _, ok := latest[params.UUID]; !ok {
-			return nil, rpc.MakeError(rpc.InvalidParams, "Node not found", params.UUID)
+			return nil, rpc.MakeError(rpc.InvalidParams, "Node not found", nil)
 		}
 	}
 
@@ -356,13 +316,21 @@ func getNodesLatestStatus(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 	respMap := make(map[string]recordLike, len(latest))
 
 	// 预取所有 ping 任务
-	pingTasks, _ := tasks.GetAllPingTasks()
+	probes, e := visibleProbes(ids)
+	if e != nil {
+		return nil, e
+	}
 
 	appendOne := func(uuid string, rep *v2.Report) {
 		if rep == nil {
 			return
 		}
-		stats := getPingStatsForNode(uuid, pingTasks)
+		stats := map[string]pingStat{}
+		for id, stat := range getPingStatsForNode(uuid, probes.list) {
+			if probes.allows(id, uuid) {
+				stats[id] = stat
+			}
+		}
 		rl := recordLike{
 			Client:         uuid,
 			Time:           rep.UpdatedAt,
@@ -480,27 +448,9 @@ func getNodeRecentStatus(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rp
 	if params.UUID == "" {
 		return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", params)
 	}
-	// 登录状态检查
-	isLogin := false
-	if isLoginFromCtx(ctx) {
-		isLogin = true
+	if e := requirePublicNode(params.UUID); e != nil {
+		return nil, e
 	}
-
-	// 仅在未登录时需要 Hidden 信息做过滤
-	hiddenMap := map[string]bool{}
-	if !isLogin {
-		var hiddenClients []models.Client
-		db := dbcore.GetDBInstance()
-		_ = db.Select("uuid").Where("hidden = ?", true).Find(&hiddenClients).Error
-		for _, cli := range hiddenClients {
-			hiddenMap[cli.UUID] = true
-		}
-
-		if hiddenMap[params.UUID] {
-			return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", params) //防止未登录用户获取隐藏客户端数据
-		}
-	}
-
 	reports := agent_runtime.GetRecentReports(params.UUID)
 
 	// 扁平化为 { count, records: [] }

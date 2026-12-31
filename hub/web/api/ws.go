@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/komari-monitor/komari/database/dbcore"
-	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/database/clients"
 	"github.com/komari-monitor/komari/internal/access"
+	"github.com/komari-monitor/komari/internal/config"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 )
@@ -40,16 +40,14 @@ func GetClients(c *gin.Context) {
 		if err != nil {
 			return
 		}
-		isLogin := access.Default().Check(OperationMeta(c), access.Manage, "") == nil
-		hiddenMap := map[string]bool{}
-		if !isLogin {
-			var hiddenClients []models.Client
-			if dbcore.GetDBInstance().Select("uuid").Where("hidden = ?", true).Find(&hiddenClients).Error != nil {
-				return
-			}
-			for _, node := range hiddenClients {
-				hiddenMap[node.UUID] = true
-			}
+		// The handshake can predate logout, a private-site switch or share expiry.
+		private, err := config.GetAs[bool](config.PrivateSiteKey, false)
+		if err != nil || (private && !hasTempAccess(c) && access.Default().Check(OperationMeta(c), access.Self, "") != nil) {
+			return
+		}
+		visible, err := clients.PublicIDs()
+		if err != nil {
+			return
 		}
 		message := string(data)
 
@@ -65,7 +63,7 @@ func GetClients(c *gin.Context) {
 
 		// 在线客户端uuid列表（WebSocket 与非 WebSocket）
 		for _, key := range agent_runtime.GetAllOnlineUUIDs() {
-			if !isLogin && hiddenMap[key] {
+			if !visible[key] {
 				continue
 			}
 			if uuID != "" && key != uuID {
@@ -76,18 +74,14 @@ func GetClients(c *gin.Context) {
 
 		//过往节点数据信息
 		for key, report := range agent_runtime.GetLatestReport() {
-			if !isLogin && hiddenMap[key] {
+			if !visible[key] {
 				continue
 			}
 			if uuID != "" && key != uuID {
 				continue
 			}
 
-			report.UUID = "" // 不暴露 uuid
-			if report.CPU.Usage == 0 {
-				report.CPU.Usage = 0.01
-			}
-			resp.Data[key] = *report
+			resp.Data[key] = PublicReport(*report)
 		}
 
 		err = conn.WriteJSON(gin.H{"status": "success", "data": resp})
@@ -95,4 +89,11 @@ func GetClients(c *gin.Context) {
 			return
 		}
 	}
+}
+
+// PublicReport excludes control-plane metadata and arbitrary Agent messages.
+// Keep zero measurements intact and never modify the Agent's cached report.
+func PublicReport(r v2.Report) v2.Report {
+	return v2.Report{CPU: r.CPU, Ram: r.Ram, Swap: r.Swap, Load: r.Load, Disk: r.Disk, Network: r.Network,
+		Connections: r.Connections, GPU: r.GPU, Uptime: r.Uptime, Process: r.Process, UpdatedAt: r.UpdatedAt}
 }

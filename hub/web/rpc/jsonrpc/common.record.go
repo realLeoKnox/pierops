@@ -6,7 +6,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/komari-monitor/komari/database/clients"
 	"github.com/komari-monitor/komari/database/models"
 	recordsdb "github.com/komari-monitor/komari/database/records"
 	"github.com/komari-monitor/komari/database/tasks"
@@ -18,7 +17,6 @@ func init() {
 }
 
 func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
-	meta := rpc.MetaFromContext(ctx)
 	var params struct {
 		Type     string     `json:"type"`      // "load" | "ping"; default "load"
 		UUID     string     `json:"uuid"`      // client uuid; empty = all clients
@@ -61,22 +59,12 @@ func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpc
 		startTime = endTime.Add(-time.Duration(hours) * time.Hour)
 	}
 
-	// Hidden filtering for non-admin
-	isAdmin := meta.Principal != nil && meta.Principal.HasRole(rpc.RoleAdmin)
-	hidden := map[string]bool{}
-	if !isAdmin {
-		cinfo, err := clients.GetAllClientBasicInfo()
-		if err != nil {
-			return nil, rpc.MakeError(rpc.InternalError, "Failed to get client info", err.Error())
-		}
-		for _, c := range cinfo {
-			if c.Hidden {
-				hidden[c.UUID] = true
-			}
-		}
-		if params.UUID != "" && hidden[params.UUID] {
-			return nil, rpc.MakeError(rpc.InvalidParams, "UUID not found", params.UUID)
-		}
+	ids, e := publicIDs()
+	if e != nil {
+		return nil, e
+	}
+	if params.UUID != "" && !ids[params.UUID] {
+		return nil, rpc.MakeError(rpc.InvalidParams, "Node not found", nil)
 	}
 
 	switch params.Type {
@@ -86,17 +74,13 @@ func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpc
 		if err != nil {
 			return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch records", err.Error())
 		}
-		// hidden filter on non-admin
-		if !isAdmin {
-			filtered := recs[:0]
-			for _, r := range recs {
-				if hidden[r.Client] {
-					continue
-				}
+		filtered := recs[:0]
+		for _, r := range recs {
+			if ids[r.Client] {
 				filtered = append(filtered, r)
 			}
-			recs = filtered
 		}
+		recs = filtered
 
 		// resolve maxCount default for load
 		maxCount := params.MaxCount
@@ -178,17 +162,11 @@ func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpc
 		if err != nil {
 			return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch ping records", err.Error())
 		}
-		// hidden filter
-		if !isAdmin {
-			filtered := recs[:0]
-			for _, r := range recs {
-				if r.Client != "" && hidden[r.Client] {
-					continue
-				}
-				filtered = append(filtered, r)
-			}
-			recs = filtered
+		probes, e := visibleProbes(ids)
+		if e != nil {
+			return nil, e
 		}
+		recs = probes.filter(recs)
 
 		type RecordsResp struct {
 			TaskId uint      `json:"task_id,omitempty"`
@@ -247,9 +225,6 @@ func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpc
 		if len(clientStats) > 0 {
 			response.BasicInfo = make([]ClientBasicInfo, 0, len(clientStats))
 			for client, st := range clientStats {
-				if client != "" && !isAdmin && hidden[client] {
-					continue
-				}
 				loss := float64(0)
 				if st.total > 0 {
 					loss = float64(st.loss) / float64(st.total) * 100
@@ -264,10 +239,7 @@ func getRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpc
 		}
 
 		// tasks summary (always included for ping type; do not expose target field)
-		pingTasks, err := tasks.GetAllPingTasks()
-		if err != nil {
-			return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch ping tasks", err.Error())
-		}
+		pingTasks := probes.list
 		toList := make([]map[string]any, 0, len(pingTasks))
 		for _, t := range pingTasks {
 			if taskId != -1 && t.Id != uint(taskId) {

@@ -145,6 +145,17 @@ func serveWebSocket(c *gin.Context) {
 			conn.WriteJSON(jerr.ResponseWithID(req.ID))
 			continue
 		}
+		// Public RPC methods do not go through AuthorizeRPC. Do not let the
+		// handshake keep a revoked session or expired temporary share alive.
+		switch meta.Principal.Type {
+		case rpc.PrincipalUser, rpc.PrincipalAPIKey:
+			if _, err := access.Default().Resolve(meta); err != nil {
+				_ = conn.WriteJSON(rpc.ErrorResponse(req.ID, rpc.PermissionDenied, "Session unavailable", nil))
+				continue
+			}
+		case rpc.PrincipalAnonymous:
+			meta.TempShareValid = hasTempShareAccess(c)
+		}
 		// 同步写：SafeConn 内部有锁，串行写避免响应乱序与并发竞态。
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 40*time.Second)
 		response := dispatchWithSensitive(ctx, c, meta, &req)

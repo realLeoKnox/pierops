@@ -7,14 +7,13 @@ import (
 
 	"github.com/komari-monitor/komari/database"
 	"github.com/komari-monitor/komari/database/clients"
-	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/database/records"
 	"github.com/komari-monitor/komari/database/tasks"
-	"github.com/komari-monitor/komari/internal/access"
 	"github.com/komari-monitor/komari/pkg/rpc"
 	"github.com/komari-monitor/komari/utils"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
+	"github.com/komari-monitor/komari/web/api"
 )
 
 // public.go
@@ -37,34 +36,11 @@ func regPublic(name string, h rpc.Handler, summary string) {
 	RegisterWithGroupAndMeta(name, "public", h, &rpc.MethodMeta{Name: "public:" + name, Summary: summary})
 }
 
-// isLoginFromCtx 依据 meta 判断是否为已登录管理员。
-func isLoginFromCtx(ctx context.Context) bool {
-	if meta := rpc.MetaFromContext(ctx); meta != nil {
-		return access.Default().Check(meta, access.Manage, "") == nil
-	}
-	return false
-}
-
 func publicGetNodesInformation(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
-	clientList, err := clients.GetAllClientBasicInfo()
+	clientList, err := clients.PublicNodes()
 	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to retrieve client information: "+err.Error(), nil)
+		return nil, rpc.MakeError(rpc.InternalError, "Public nodes unavailable", nil)
 	}
-	isLogin := isLoginFromCtx(ctx)
-	j := 0
-	for i := 0; i < len(clientList); i++ {
-		if clientList[i].Hidden && !isLogin {
-			continue
-		}
-		clientList[i].IPv4 = ""
-		clientList[i].IPv6 = ""
-		clientList[i].Remark = ""
-		clientList[i].Version = ""
-		clientList[i].Token = ""
-		clientList[j] = clientList[i]
-		j++
-	}
-	clientList = clientList[:j]
 	return clientList, nil
 }
 
@@ -114,23 +90,14 @@ func publicGetClientRecentRecords(ctx context.Context, req *rpc.JsonRpcRequest) 
 	if params.UUID == "" {
 		return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", nil)
 	}
-	if !isLoginFromCtx(ctx) && isHiddenClient(params.UUID) {
-		return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", nil) // 防止未登录获取隐藏客户端
+	if e := requirePublicNode(params.UUID); e != nil {
+		return nil, e
 	}
-	return agent_runtime.GetRecentReports(params.UUID), nil
-}
-
-// isHiddenClient 查询指定 uuid 是否为隐藏节点。
-func isHiddenClient(uuid string) bool {
-	var hiddenClients []models.Client
-	db := dbcore.GetDBInstance()
-	_ = db.Select("uuid").Where("hidden = ?", true).Find(&hiddenClients).Error
-	for _, cli := range hiddenClients {
-		if cli.UUID == uuid {
-			return true
-		}
+	reports := agent_runtime.GetRecentReports(params.UUID)
+	for i := range reports {
+		reports[i] = api.PublicReport(reports[i])
 	}
-	return false
+	return reports, nil
 }
 
 func publicGetRecordsByUUID(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
@@ -140,12 +107,8 @@ func publicGetRecordsByUUID(ctx context.Context, req *rpc.JsonRpcRequest) (any, 
 		Hours    string `json:"hours"`
 	}
 	req.BindParams(&params)
-	isLogin := isLoginFromCtx(ctx)
-	if !isLogin && params.UUID != "" && isHiddenClient(params.UUID) {
-		return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", nil)
-	}
-	if params.UUID == "" {
-		return nil, rpc.MakeError(rpc.InvalidParams, "UUID is required", nil)
+	if e := requirePublicNode(params.UUID); e != nil {
+		return nil, e
 	}
 	hours := params.Hours
 	if hours == "" {
@@ -208,10 +171,15 @@ func publicGetRecordsByUUID(ctx context.Context, req *rpc.JsonRpcRequest) (any, 
 }
 
 func publicGetPublicPingTasks(_ context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
-	pingTasks, err := tasks.GetAllPingTasks()
-	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, err.Error(), nil)
+	ids, e := publicIDs()
+	if e != nil {
+		return nil, e
 	}
+	probes, e := visibleProbes(ids)
+	if e != nil {
+		return nil, e
+	}
+	pingTasks := probes.list
 	type publicPingTask struct {
 		Id        uint     `json:"id"`
 		Weight    int      `json:"weight"`
@@ -297,7 +265,6 @@ func publicGetPingRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 	if params.UUID == "" && params.TaskID == "" {
 		return nil, rpc.MakeError(rpc.InvalidParams, "UUID or task_id is required", nil)
 	}
-	isLogin := isLoginFromCtx(ctx)
 
 	type recordsResp struct {
 		TaskId uint      `json:"task_id,omitempty"`
@@ -318,21 +285,18 @@ func publicGetPingRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 		Tasks     []map[string]any  `json:"tasks,omitempty"`
 	}
 
-	hiddenMap := map[string]bool{}
 	response := &resp{Count: 0, Records: []recordsResp{}}
-
-	if !isLogin {
-		var hiddenClients []models.Client
-		db := dbcore.GetDBInstance()
-		_ = db.Select("uuid").Where("hidden = ?", true).Find(&hiddenClients).Error
-		for _, cli := range hiddenClients {
-			hiddenMap[cli.UUID] = true
-		}
-		if params.UUID != "" && hiddenMap[params.UUID] {
-			return response, nil // 对尝试获取隐藏 uuid 返回空
-		}
+	ids, e := publicIDs()
+	if e != nil {
+		return nil, e
 	}
-
+	if params.UUID != "" && !ids[params.UUID] {
+		return response, nil
+	}
+	probes, e := visibleProbes(ids)
+	if e != nil {
+		return nil, e
+	}
 	hours := params.Hours
 	if hours == "" {
 		hours = "4"
@@ -357,13 +321,11 @@ func publicGetPingRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 		return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch ping records: "+err.Error(), nil)
 	}
 
+	recs = probes.filter(recs)
 	clientStats := make(map[string]struct {
 		total, loss, min, max int
 	})
 	for _, r := range recs {
-		if r.Client != "" && !isLogin && hiddenMap[r.Client] {
-			continue
-		}
 		rec := recordsResp{Time: r.Time.UTC(), Value: r.Value, Client: r.Client, TaskId: r.TaskId}
 		stats := clientStats[r.Client]
 		stats.total++
@@ -384,9 +346,6 @@ func publicGetPingRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 	if len(clientStats) > 0 {
 		response.BasicInfo = make([]clientBasicInfo, 0, len(clientStats))
 		for client, stats := range clientStats {
-			if client != "" && !isLogin && hiddenMap[client] {
-				continue
-			}
 			loss := float64(0)
 			if stats.total > 0 {
 				loss = float64(stats.loss) / float64(stats.total) * 100
@@ -396,10 +355,7 @@ func publicGetPingRecords(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 	}
 
 	if params.UUID != "" || taskId != -1 {
-		pingTasks, err := tasks.GetAllPingTasks()
-		if err != nil {
-			return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch ping tasks: "+err.Error(), nil)
-		}
+		pingTasks := probes.list
 		tasksList := make([]map[string]any, 0, len(pingTasks))
 		for _, t := range pingTasks {
 			if taskId != -1 && t.Id != uint(taskId) {

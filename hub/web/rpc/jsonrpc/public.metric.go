@@ -9,9 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/komari-monitor/komari/database/clients"
 	"github.com/komari-monitor/komari/database/models"
-	"github.com/komari-monitor/komari/database/tasks"
 	"github.com/komari-monitor/komari/internal/metricstore"
 	"github.com/komari-monitor/komari/pkg/metric"
 	"github.com/komari-monitor/komari/pkg/rpc"
@@ -135,13 +133,15 @@ func publicListMetricDefinitions(ctx context.Context, _ *rpc.JsonRpcRequest) (an
 	}
 	out := make([]metricDefinitionResponse, 0, len(defs))
 	for _, def := range defs {
+		if !metricstore.IsBuiltinMetric(def.Name) {
+			continue
+		}
 		out = append(out, metricDefinitionResponse{
 			Name:          def.Name,
 			Description:   metricDescriptionValue(def.Description),
 			Type:          string(def.Type),
 			Unit:          def.Unit,
 			RetentionDays: def.RetentionDays,
-			Metadata:      def.Metadata,
 			CreatedAt:     def.CreatedAt,
 			UpdatedAt:     def.UpdatedAt,
 		})
@@ -160,6 +160,13 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 		return nil, rpc.MakeError(rpc.InvalidParams, "metric_keys is required", nil)
 	}
 
+	needsProbes := false
+	for _, key := range metricKeys {
+		if !metricstore.IsBuiltinMetric(key) {
+			return nil, rpc.MakeError(rpc.InvalidParams, "Unknown public metric", nil)
+		}
+		needsProbes = needsProbes || pingMetric(key)
+	}
 	queryNow := time.Now().UTC()
 	end := metricQueryTimeOrDefault(firstMetricQueryTime(params.End, params.EndTime), queryNow)
 	startFallback := end.Add(-metricQueryHours(params.Hours))
@@ -169,7 +176,7 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 	}
 
 	requestedEntityIDs := normalizeStringList(params.EntityIDs, []string{params.EntityID})
-	entityIDs, rpcErr := publicMetricEntityIDs(ctx, requestedEntityIDs)
+	entityIDs, rpcErr := publicMetricEntityIDs(requestedEntityIDs)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -179,6 +186,13 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 		return nil, rpc.MakeError(rpc.InternalError, "metric store not initialized", nil)
 	}
 
+	var probes publicProbes
+	if needsProbes {
+		probes, rpcErr = probesForEntities(entityIDs)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
 	type metricLoadSpec struct {
 		metricKey string
 		algorithm metric.Aggregation
@@ -276,7 +290,7 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 			Type:          string(def.Type),
 			Unit:          def.Unit,
 			RetentionDays: def.RetentionDays,
-			Tags:          params.Tags,
+			Tags:          publicPointTags(spec.metricKey, params.Tags),
 			FillEmpty:     metricFillEmpty,
 			MaxPoints:     spec.maxPoints,
 			Downsampled:   !useRaw,
@@ -285,13 +299,15 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 			points := rawValues[spec.metricKey]
 			item.Points = make([]publicMetricPoint, 0, len(points))
 			for _, point := range points {
+				if pingMetric(spec.metricKey) && !probes.allows(point.Tags["task_id"], point.EntityID) {
+					continue
+				}
 				item.Points = append(item.Points, publicMetricPoint{
 					entityID: point.EntityID,
 					Time:     point.Timestamp.UTC(),
 					Value:    publicRawMetricValue(point.MetricName, point.Value, metricFillEmpty),
 					Count:    1,
-					Tags:     point.Tags,
-					Labels:   point.Labels,
+					Tags:     publicPointTags(spec.metricKey, point.Tags),
 				})
 			}
 		} else {
@@ -300,12 +316,15 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 			points := rollupValues[spec.metricKey][spec.algorithm]
 			item.Points = make([]publicMetricPoint, 0, len(points))
 			for _, point := range points {
+				if pingMetric(spec.metricKey) && !probes.allows(point.Tags["task_id"], point.EntityID) {
+					continue
+				}
 				item.Points = append(item.Points, publicMetricPoint{
 					entityID: point.EntityID,
 					Time:     point.Bucket.UTC(),
 					Value:    publicRawMetricValue(point.MetricName, point.Value, metricFillEmpty),
 					Count:    point.Count,
-					Tags:     point.Tags,
+					Tags:     publicPointTags(spec.metricKey, point.Tags),
 				})
 			}
 		}
@@ -317,6 +336,9 @@ func publicQueryMetrics(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 			}
 		}
 		for _, entityID := range entityIDs {
+			if pingMetric(spec.metricKey) && params.Tags["task_id"] != "" && !probes.allows(params.Tags["task_id"], entityID) {
+				continue
+			}
 			entitySeries := byEntity[entityID]
 			if len(entitySeries) == 0 {
 				empty := item
@@ -425,7 +447,7 @@ func publicGetPingMetricStats(ctx context.Context, req *rpc.JsonRpcRequest) (any
 	}
 
 	requestedEntities := normalizeStringList(params.EntityIDs, []string{firstNonEmpty(params.EntityID, params.UUID)})
-	entityIDs, rpcErr := publicMetricEntityIDs(ctx, requestedEntities)
+	entityIDs, rpcErr := publicMetricEntityIDs(requestedEntities)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -443,13 +465,9 @@ func publicGetPingMetricStats(ctx context.Context, req *rpc.JsonRpcRequest) (any
 		return nil, rpc.MakeError(rpc.InternalError, "metric store not initialized", nil)
 	}
 
-	taskList, err := tasks.GetAllPingTasks()
-	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to fetch ping tasks: "+err.Error(), nil)
-	}
-	taskMap := make(map[string]models.PingTask, len(taskList))
-	for _, task := range taskList {
-		taskMap[strconv.FormatUint(uint64(task.Id), 10)] = task
+	probes, e := probesForEntities(entityIDs)
+	if e != nil {
+		return nil, e
 	}
 	taskFilter := normalizePingMetricTaskIDs(params.TaskID, params.TaskIDs)
 
@@ -467,7 +485,11 @@ func publicGetPingMetricStats(ctx context.Context, req *rpc.JsonRpcRequest) (any
 	}
 	stats := make([]publicPingMetricTaskStats, 0)
 	for _, entityID := range entityIDs {
-		stats = append(stats, publicPingStatsFromAggregateGroups(entityID, groupsByEntity[entityID], taskMap, taskFilter)...)
+		for _, item := range publicPingStatsFromAggregateGroups(entityID, groupsByEntity[entityID], probes.byID, taskFilter) {
+			if probes.allows(item.TaskID, entityID) {
+				stats = append(stats, item)
+			}
+		}
 	}
 
 	sort.Slice(stats, func(i, j int) bool {
@@ -637,38 +659,52 @@ func clonePublicMetricTags(tags map[string]string) map[string]string {
 	return out
 }
 
-func publicMetricEntityIDs(ctx context.Context, requested []string) ([]string, *rpc.JsonRpcError) {
-	allClients, err := clients.GetAllClientBasicInfo()
-	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to retrieve client information: "+err.Error(), nil)
+func publicMetricEntityIDs(requested []string) ([]string, *rpc.JsonRpcError) {
+	visible, e := publicIDs()
+	if e != nil {
+		return nil, e
 	}
-	isLogin := isLoginFromCtx(ctx)
-	hidden := make(map[string]bool, len(allClients))
-	visible := make(map[string]bool, len(allClients))
-	var allVisible []string
-	for _, client := range allClients {
-		if client.Hidden {
-			hidden[client.UUID] = true
-		}
-		if client.Hidden && !isLogin {
-			continue
-		}
-		visible[client.UUID] = true
-		allVisible = append(allVisible, client.UUID)
-	}
+	var result []string
 	if len(requested) == 0 {
-		return allVisible, nil
-	}
-	out := make([]string, 0, len(requested))
-	for _, entityID := range requested {
-		if hidden[entityID] && !isLogin {
-			continue
+		for id := range visible {
+			result = append(result, id)
 		}
-		if visible[entityID] || !hidden[entityID] {
-			out = append(out, entityID)
+		sort.Strings(result)
+	} else {
+		for _, id := range requested {
+			if visible[id] {
+				result = append(result, id)
+			}
 		}
 	}
-	return out, nil
+	return result, nil
+}
+
+func probesForEntities(entities []string) (publicProbes, *rpc.JsonRpcError) {
+	ids := make(map[string]bool, len(entities))
+	for _, id := range entities {
+		ids[id] = true
+	}
+	return visibleProbes(ids)
+}
+
+// Only tags emitted by the built-in collectors belong on the public page.
+func publicPointTags(key string, tags map[string]string) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
+	if pingMetric(key) {
+		return map[string]string{"task_id": tags["task_id"]}
+	}
+	switch key {
+	case metricstore.MetricGPUDeviceUsage, metricstore.MetricGPUMem, metricstore.MetricGPUMemTotal, metricstore.MetricGPUTemp:
+		return map[string]string{"device_index": tags["device_index"], "device_name": tags["device_name"]}
+	}
+	return nil
+}
+
+func pingMetric(key string) bool {
+	return key == metricstore.MetricPingLatency || key == metricstore.MetricPingLoss
 }
 
 func normalizeStringList(groups ...[]string) []string {
