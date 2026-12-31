@@ -28,4 +28,4 @@ q('#newdir').onclick=()=>modal('新建目录 · 变更预览',path,'正式操作
 q('#theme').onclick=()=>{let dark=document.body.classList.toggle('dark');q('#theme').textContent=dark?'浅色模式':'深色模式'};
 const params=new URLSearchParams(location.search), validNodes=['sg-build-01','hk-edge-02','tokyo-core-01'];if(params.get('embed')==='1')document.body.classList.add('embedded');if(validNodes.includes(params.get('node')))q('#node').value=params.get('node');
 addEventListener('message',e=>{if(e.source!==parent||parent===window||!(e.origin===location.origin||location.protocol==='file:'&&e.origin==='null'))return;const d=e.data;if(d?.pieropsDemo==='context'){if(validNodes.includes(d.node)&&q('#node').value!==d.node){q('#node').value=d.node;go(root)}document.body.classList.toggle('dark',!!d.dark);q('#node').disabled=true}});show();
-</script></body></html>
+</script><script src="shell-bridge.js" defer></script></body></html>
