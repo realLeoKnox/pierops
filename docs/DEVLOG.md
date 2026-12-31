@@ -1693,3 +1693,9 @@
 - 在 a47765f 的会话修复之上，Hub database/clients、web/api 与 web/rpc/jsonrpc 统一按当前存在且未隐藏的节点提供公开数据。owner 公开预览同访客，私有管理路由保留。公开节点按展示列读取，上报移除控制策略及自由消息。拨测按任务和来源的当前交集过滤记录、汇总、缓存及原始和聚合时序。任务名改为 Probe #编号，仅展示内置指标和限定标签。未增加别名配置或私有历史查询。
 - 私有站点 WS 读取复核凭据，RPC 长连接不沿用已撤销的登录或临时分享。web/router 回归覆盖访客、operator、owner、隐藏/删除来源、任务取消分配、可见性变化、真实本地 WS 和临时 SQLite 指标统计。更新 ACCESS 与 CLARITY-BACKEND-REVIEW，记录客户端差异。管理摘要字段按专项权限细分留待第二轮。
 - 旧实现三项新增公开回归失败。补齐过滤后定向回归通过。首次全 Hub 竞态执行因临时副本缺 agent 目录无法构建测试 Agent，补齐同版源码后重新执行。独立副本 macOS arm64 Go 1.26.12、占位主题，Hub go test -race -count=1 ./... 通过（56 个有测试的包），go vet ./... 通过。未运行真实浏览器、Linux 专项、外部数据库或现场验收，未部署。对应提交为本次提交。
+
+### 173 · 2026-12-31 · Clarity 第二轮终端握手与同会话重连
+
+- Hub web/api/terminal、平台白名单与路由增加同源用户 POST prepare，启用的 TOTP 仅通过请求头验证。使用有容量上限的 30 秒单次记录。升级重查授权与控制能力，重连按登录会话、节点、主体及因子绑定检查，保留机器端入口、签票和转发复核。浏览器终端不再接受 API Key 或旧握手。
+- scripts/frontend-terminal.mjs、brand-frontend、Makefile 与 docs/ACCESS.md 同步。适配器不缓存 OTP，组件卸载时取消准备请求。测试原型仅用合成片段，不提交上游源码。临时副本首次构建因本地依赖不全失败，按锁文件 npm ci --offline 后重复适配并 npm run build 成功，未改工作区上游副本。
+- Go 1.26.12 临时副本五包 -race 通过（web/router、web/api/terminal、web/agent、internal/access、web/security），覆盖临时签名密钥验票、真实回环 WS、并发消费、超时、错绑、撤权、因子变更、Agent 能力消失与重连。Node 适配测试 2 项通过。未在真实浏览器或服务器验收。对应提交为本次提交。

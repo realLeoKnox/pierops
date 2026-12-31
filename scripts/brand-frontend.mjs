@@ -1,3 +1,4 @@
+import { patchTerminal } from "./frontend-terminal.mjs";
 import { prepareLogin } from "./frontend-login.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,3 +37,6 @@ panelSource = panelSource.replace('window.open("/api/logout", "_self");',
 fs.writeFileSync(panelPath, panelSource);
 
 prepareLogin(frontendDir);
+
+const terminalPath = path.join(frontendDir, "src/pages/terminal/TerminalSession.tsx");
+fs.writeFileSync(terminalPath, patchTerminal(fs.readFileSync(terminalPath, "utf8")));

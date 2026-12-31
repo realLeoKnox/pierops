@@ -2,14 +2,13 @@ package terminal
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
-	"strings"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
-	"github.com/komari-monitor/komari/database/clients"
 	"github.com/komari-monitor/komari/internal/access"
 	v2 "github.com/komari-monitor/komari/protocol/v2"
-	"github.com/komari-monitor/komari/utils"
 	logger "github.com/komari-monitor/komari/utils/log"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
@@ -21,48 +20,34 @@ func dispatchTerminalRequest(ctx context.Context, uuid, id string) bool {
 }
 
 func RequestTerminal(c *gin.Context) {
-	uuid := c.Param("uuid")
+	b, ok := browserIdentity(c)
+	if !ok {
+		return
+	}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	id, prep := query.Get("request_id"), query.Get("prepare_id")
+	if err != nil || len(query) != 1 || len(query["request_id"])+len(query["prepare_id"]) != 1 || (id == "" && prep == "") || !api.IsWebSocketUpgrade(c) {
+		api.RespondError(c, 400, "Expected a single terminal reference and WebSocket upgrade")
+		return
+	}
+	if prep != "" && !preparations.consume(prep, b) {
+		api.RespondError(c, 403, "Invalid or expired terminal preparation")
+		return
+	}
+	uuid, userID := b.node, b.user
 	if !api.AuthorizeOperation(c, access.Terminal, uuid) {
 		return
 	}
-	userUUID, _ := c.Get("uuid")
-	userID, _ := userUUID.(string)
-	_, isAPIKey := c.Get("api_key")
-	_, err := clients.GetClientByUUID(uuid)
-	if err != nil {
-		c.JSON(400, gin.H{
-			"status":  "error",
-			"message": "Client not found",
-		})
-		return
-	}
-	id := strings.TrimSpace(c.Query("request_id"))
-	if id == "" {
-		// Only a new terminal request is a sensitive operation. Reattaching an
-		// existing session is authorized by its owner below and must not require
-		// a fresh (and potentially expired) TOTP code.
-		if err := api.VerifySensitive2FA(c); err != nil {
-			api.RespondError(c, http.StatusUnauthorized, err.Error())
-			return
-		}
-	} else {
+	if id != "" {
 		TerminalSessionsMutex.Lock()
-		session := TerminalSessions[id]
-		allowed := session != nil && session.UUID == uuid && (isAPIKey || session.UserUUID == userID)
+		allowed := ownsBrowser(TerminalSessions[id], b)
 		TerminalSessionsMutex.Unlock()
 		if !allowed {
-			c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Terminal session not found"})
+			api.RespondError(c, http.StatusNotFound, "Terminal session not found")
 			return
 		}
 	}
-
-	// 建立ws
-	if !api.IsWebSocketUpgrade(c) {
-		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Require WebSocket upgrade"})
-		return
-	}
-	if !agent_runtime.CanControl(uuid, access.Terminal) {
-		api.RespondError(c, http.StatusConflict, "节点尚未开启终端，或需要升级并配置 PierOps M2 Agent。")
+	if !ready(c, uuid) {
 		return
 	}
 	conn, err := api.UpgradeSafeConn(c)
@@ -71,15 +56,12 @@ func RequestTerminal(c *gin.Context) {
 	}
 
 	if id != "" {
-		session, ok := attachBrowser(id, userID, isAPIKey, conn)
-		if !ok || session.UUID != uuid {
+		waiting, ok := attachBrowser(id, b, conn)
+		if !ok {
 			conn.WriteMessage(1, []byte("Terminal session expired\n终端会话已过期\n"))
 			conn.Close()
 			return
 		}
-		TerminalSessionsMutex.Lock()
-		session.AuthMeta = api.OperationMeta(c)
-		TerminalSessionsMutex.Unlock()
 		conn.SetCloseHandler(func(code int, text string) error {
 			logger.InfoArgs("terminal", "Terminal browser connection closed:", code, text)
 			suspendSession(id, conn, nil)
@@ -91,7 +73,7 @@ func RequestTerminal(c *gin.Context) {
 			closeSession(id)
 			return
 		}
-		if session.Agent == nil {
+		if waiting {
 			conn.WriteMessage(1, []byte("等待被控端连接 waiting for agent...\n"))
 		}
 		maybeStartForwarding(id)
@@ -99,8 +81,9 @@ func RequestTerminal(c *gin.Context) {
 	}
 
 	// 新建一个终端连接
-	id = utils.GenerateRandomString(32)
+	id = rand.Text()
 	session := &TerminalSession{
+		browser:     b,
 		AuthMeta:    api.OperationMeta(c),
 		UserUUID:    userID,
 		UUID:        uuid,

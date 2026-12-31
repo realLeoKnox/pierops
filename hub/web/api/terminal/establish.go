@@ -12,9 +12,10 @@ func EstablishConnection(c *gin.Context) {
 	session_id := c.Query("id")
 	TerminalSessionsMutex.Lock()
 	session, exists := TerminalSessions[session_id]
+	available := exists && session != nil && session.Browser != nil
 	TerminalSessionsMutex.Unlock()
 	principal := api.GetPrincipal(c)
-	if !exists || session == nil || session.Browser == nil ||
+	if !available ||
 		principal == nil || principal.Type != rpc.PrincipalAgent || principal.ClientUUID != session.UUID {
 		c.JSON(404, gin.H{"status": "error", "error": "Session not found"})
 		return

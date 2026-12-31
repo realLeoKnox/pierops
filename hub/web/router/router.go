@@ -270,9 +270,7 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 		clientGroup.POST("/:uuid/remove", jsonRpc.Bind("admin:removeClient", jsonRpc.WithPath("uuid")))
 		clientGroup.GET("/:uuid/token", jsonRpc.Bind("admin:getClientToken", jsonRpc.WithPath("uuid"), jsonRpc.WithFlat()))
 		clientGroup.POST("/order", jsonRpc.Bind("admin:orderClients"))
-		// RequestTerminal validates 2FA only when creating a new session. Reattach
-		// requests are authenticated against the existing session owner so a short
-		// network flap does not depend on the current TOTP window.
+		clientGroup.POST("/:uuid/terminal/prepare", terminal.Prepare)
 		clientGroup.GET("/:uuid/terminal", terminal.RequestTerminal)
 		clientGroup.GET("/:uuid/docker/info", docker_relay.HandleInfo)
 		clientGroup.GET("/:uuid/docker/containers", docker_relay.HandleContainers)

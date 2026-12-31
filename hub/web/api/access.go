@@ -36,6 +36,7 @@ func RequirePlatformAccess() gin.HandlerFunc {
 		"POST /api/admin/2fa/generate":                               true,
 		"POST /api/admin/2fa/enable":                                 true,
 		"POST /api/admin/2fa/cancel":                                 true,
+		"POST /api/admin/client/:uuid/terminal/prepare":              true,
 		"GET /api/admin/client/:uuid/terminal":                       true,
 		"POST /api/admin/client/:uuid/file/upload":                   true,
 		"GET /api/admin/client/:uuid/file/download":                  true,

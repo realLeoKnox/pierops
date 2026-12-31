@@ -9,6 +9,7 @@ import (
 )
 
 type TerminalSession struct {
+	browser      browserBinding
 	AuthMeta     *rpc.ContextMeta
 	UUID         string
 	UserUUID     string
@@ -102,17 +103,22 @@ func closeSession(id string) {
 	}
 }
 
-func attachBrowser(id, userUUID string, apiKey bool, conn *connection.SafeConn) (*TerminalSession, bool) {
+// Caller holds TerminalSessionsMutex. Recheck under the mutation lock after upgrade.
+func ownsBrowser(session *TerminalSession, b browserBinding) bool {
+	if session == nil || session.UserUUID != b.user {
+		return false
+	}
+	return session.UUID == b.node && session.browser == b
+}
+
+func attachBrowser(id string, b browserBinding, conn *connection.SafeConn) (bool, bool) {
 	TerminalSessionsMutex.Lock()
-	session, ok := TerminalSessions[id]
-	if !ok || session == nil {
+	session := TerminalSessions[id]
+	if !ownsBrowser(session, b) {
 		TerminalSessionsMutex.Unlock()
-		return nil, false
+		return false, false
 	}
-	if !apiKey && session.UserUUID != userUUID {
-		TerminalSessionsMutex.Unlock()
-		return nil, false
-	}
+	waiting := session.Agent == nil
 	oldBrowser := session.Browser
 	session.Browser = conn
 	session.Forwarding = false
@@ -123,7 +129,7 @@ func attachBrowser(id, userUUID string, apiKey bool, conn *connection.SafeConn) 
 	if oldBrowser != nil && oldBrowser != conn {
 		_ = oldBrowser.Close()
 	}
-	return session, true
+	return waiting, true
 }
 
 func attachAgent(id string, conn *connection.SafeConn) (*TerminalSession, bool) {
