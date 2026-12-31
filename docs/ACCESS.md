@@ -8,6 +8,12 @@
 - 开发回归在独立检出完成 `make frontend` 后执行。为测试副本的父目录临时安装 `playwright-core`（本次 1.66.1），将 `CHROME_BIN` 指向本机 Chrome 可执行文件，运行 `node scripts/test-login-browser.mjs`。测试使用真实组件和模拟响应，全程不需要真实账户。后端另在 hub 目录运行 `GOWORK=off go test -race -count=1 ./web/api/public ./web/router`。
 - 实机复验需使用修复后的新提交和重建的主题。经[网关](../deploy/gateway/README.md)核对无 Basic 弹窗、无额外 Authorization、普通账户留空能登录、双因素账户漏填或错误时没有新会话、正确时能进入后台。登出后再查受限接口，核对旧会话失效。只记录状态码与脱敏判定，不留凭据、Cookie 或原始请求体。
 
+### 会话接口变更（Clarity 第一轮）
+
+- 登录成功保持 HTTP 200 和 success，data 为空对象。浏览器使用同源 Cookie，脚本使用 Cookie jar，不再从正文提取会话。登录和退出均禁止缓存。HTTPS 下检查 Secure、HttpOnly 与 SameSite=Lax。退出成功后服务端旧会话失效。
+- 管理员会话列表和 RPC 的 current、data[].session 是非登录用的管理标识。撤销单条会话时原样回传列表标识，旧标签页须先刷新。真实 Cookie 不再作为删除参数。标识仅用于同一会话的比较与撤销，仍需 owner 管理权限。无需改表或统一注销旧用户。
+- 仓库脚本及本地上游源码未发现依赖登录正文令牌的调用方。外部客户端需自行切换。终端握手调整属于下一轮。
+
 ## 账户角色与兼容
 
 已有账户在数据库迁移时获得 `owner` 角色，安装时创建的首个账户也为 owner。owner 可以管理平台和所有节点。受限账户只能由 owner 创建，初始授权必须明确列出节点与动作；空授权不会获得节点操作能力。

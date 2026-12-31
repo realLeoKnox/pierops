@@ -2,6 +2,7 @@ package jsonrpc
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -37,7 +38,7 @@ func init() {
 	})
 	RegisterWithGroupAndMeta("deleteSession", rpc.RoleAdmin, adminDeleteSession, &rpc.MethodMeta{
 		Name:    "admin:deleteSession",
-		Summary: "Delete a session by token",
+		Summary: "Delete a session by management handle",
 		Returns: "null",
 	})
 	RegisterWithGroupAndMeta("deleteAllSessions", rpc.RoleAdmin, adminDeleteAllSessions, &rpc.MethodMeta{
@@ -67,14 +68,26 @@ func init() {
 	})
 }
 
+// Management handles are stable across list/remove calls but are never login
+// credentials. Preserve the existing UI's current == row.session comparison.
+func sessionHandle(token string) string {
+	return fmt.Sprintf("sid_%x", sha256.Sum256([]byte("pierops/session-handle/v1\x00"+token)))
+}
+
 func adminGetSessions(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
 	ss, err := accounts.GetAllSessions()
 	if err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to retrieve sessions: "+err.Error(), nil)
+		return nil, rpc.MakeError(rpc.InternalError, "Failed to retrieve sessions", nil)
 	}
 	current := ""
 	if meta := rpc.MetaFromContext(ctx); meta != nil {
 		current = meta.SessionToken
+	}
+	if current != "" {
+		current = sessionHandle(current)
+	}
+	for i := range ss {
+		ss[i].Session = sessionHandle(ss[i].Session)
 	}
 	return map[string]any{"current": current, "data": ss}, nil
 }
@@ -83,16 +96,26 @@ func adminDeleteSession(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc
 	var params struct {
 		Session string `json:"session"`
 	}
-	req.BindParams(&params)
-	if params.Session == "" {
-		return nil, rpc.MakeError(rpc.InvalidParams, "session is required", nil)
+	if req.BindParams(&params) != nil || len(params.Session) != len("sid_")+64 || !strings.HasPrefix(params.Session, "sid_") {
+		return nil, rpc.MakeError(rpc.InvalidParams, "session handle required", nil)
 	}
-	if err := accounts.DeleteSession(params.Session); err != nil {
-		return nil, rpc.MakeError(rpc.InternalError, "Failed to delete session: "+err.Error(), nil)
+	// Match only a server-derived handle, never accept a cookie in its place.
+	var tokens []string
+	if err := dbcore.GetDBInstance().Model(&models.Session{}).Pluck("session", &tokens).Error; err != nil {
+		return nil, rpc.MakeError(rpc.InternalError, "Failed to retrieve sessions", nil)
 	}
-	actor, ip := auditActor(ctx)
-	auditlog.Log(ip, actor, "delete session", "info")
-	return nil, nil
+	for _, token := range tokens {
+		if sessionHandle(token) != params.Session {
+			continue
+		}
+		if err := accounts.DeleteSession(token); err != nil {
+			return nil, rpc.MakeError(rpc.InternalError, "Failed to delete session", nil)
+		}
+		actor, ip := auditActor(ctx)
+		auditlog.Log(ip, actor, "delete session", "info")
+		return nil, nil
+	}
+	return nil, rpc.MakeError(rpc.InvalidParams, "Unknown session handle", nil)
 }
 
 func adminDeleteAllSessions(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {

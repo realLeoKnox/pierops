@@ -107,16 +107,23 @@ func Login(c *gin.Context) {
 	// Create session
 	session, err := accounts.CreateSession(uuid, sessionCookieMaxAge, c.Request.UserAgent(), c.ClientIP(), "password")
 	if err != nil {
-		api.RespondError(c, http.StatusInternalServerError, "Failed to create session: "+err.Error())
+		api.RespondError(c, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
 	setSessionCookie(c, session, sessionCookieMaxAge)
 	auditlog.Log(c.ClientIP(), uuid, "logged in (password)", "login")
-	api.RespondSuccess(c, gin.H{"set-cookie": gin.H{"session_token": session}})
+	api.RespondSuccess(c, gin.H{})
 }
+
 func Logout(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	session, _ := c.Cookie("session_token")
-	accounts.DeleteSession(session)
+	if session != "" {
+		if err := accounts.DeleteSession(session); err != nil {
+			api.RespondError(c, http.StatusInternalServerError, "Failed to revoke session")
+			return
+		}
+	}
 	setSessionCookie(c, "", -1)
 	auditlog.Log(c.ClientIP(), "", "logged out", "logout")
 	c.Redirect(302, "/")

@@ -84,15 +84,14 @@ func TestLogin(t *testing.T) {
 
 			// 断言响应体
 			if tt.expectedStatus == http.StatusOK {
-				// 对于成功的情况，我们只检查响应结构，不检查具体的 session token
 				assert.Equal(t, "success", response["status"])
 				assert.Equal(t, "", response["message"])
-				data, ok := response["data"].(map[string]interface{})
-				assert.True(t, ok)
-				setCookie, ok := data["set-cookie"].(map[string]interface{})
-				assert.True(t, ok)
-				assert.NotEmpty(t, setCookie["session_token"])
-				assert.Contains(t, strings.Join(w.Header().Values("Set-Cookie"), "\n"), "session_token=")
+				assert.Equal(t, map[string]interface{}{}, response["data"])
+				cookies := w.Result().Cookies()
+				if len(cookies) != 1 || cookies[0].Name != "session_token" || cookies[0].Value == "" || !cookies[0].HttpOnly ||
+					strings.Contains(w.Body.String(), cookies[0].Value) {
+					t.Fatal("expected a nonempty session only in an HttpOnly cookie")
+				}
 			} else {
 				assert.Equal(t, tt.expectedBody, response)
 			}

@@ -167,5 +167,22 @@ func TestLoginSecondFactorAndGenericFailure(t *testing.T) {
 	if w.Code != 200 || len(cookies) != 1 || cookies[0].Name != "session_token" || cookies[0].Value == "" || !cookies[0].HttpOnly || !cookies[0].Secure {
 		t.Fatal("valid code did not issue a secure session", w.Code)
 	}
-	accounts.DeleteSession(cookies[0].Value)
+	if strings.Contains(w.Body.String(), cookies[0].Value) || strings.Contains(w.Body.String(), "session_token") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("session exposed in response or cacheable login")
+	}
+	if _, err := accounts.GetSession(cookies[0].Value); err != nil {
+		t.Fatal("missing active session")
+	}
+	router.POST("/api/logout", Logout)
+	req := httptest.NewRequest("POST", "https://example.test/api/logout", nil)
+	req.AddCookie(cookies[0])
+	out := httptest.NewRecorder()
+	router.ServeHTTP(out, req)
+	expired := out.Result().Cookies()
+	if out.Code != 302 || len(expired) != 1 || expired[0].MaxAge >= 0 || expired[0].Value != "" || out.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("logout must expire the cookie and prevent caching")
+	}
+	if _, err := accounts.GetSession(cookies[0].Value); err == nil {
+		t.Fatal("logged-out session still active")
+	}
 }
