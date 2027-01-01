@@ -2,6 +2,8 @@
 
 2027-01-01 · 第四轮 · 供接手正式前端的 Agent 使用
 
+> **2027-01-01 前端首批实现**　运行时代码已在交接基线之后变化。第 2 节仍是目标范围，已落地页面、构建与回退见第 8 节。第 9 节保留交接时的历史基线，不能作为新包签收依据。
+
 **从这里开始。** 先在独立工作目录用离线夹具实现公开页、登录、工作台和节点详情。让同一个模块能独立打开，也能由工作台挂载。通过权限与切换回归后再接受控操作。没有后端支持的按钮不要发布。本文只固定接口与交接基线，未批准实机操作、合并或发布。
 
 ## 1. 取对代码和设计
@@ -147,10 +149,38 @@ node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/cl
 
 ## 8. 构建、切换与回退
 
-- 目前 [fetch-frontend.sh](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。[build-frontend.sh](../scripts/build-frontend.sh) 调用品牌、登录与终端适配，npm 构建后写入 hub/web/public/defaultTheme 下的 komari-theme.json 和 dist.tar.zst。Go 内嵌页独立于主题。现有 make frontend、make hub 是旧主题路径。stub-frontend 只能用于 Go 测试。
-- 建议正式源码放到新受版本管理的 web/clarity/，自带锁文件、测试及构建入口。勿在被忽略的 frontend/ 内交付。先保留旧主题默认分支，新增显式选择才启用新版，构建失败直接报错。新版不能套用依赖旧 TSX 文本的补丁。上述目录及开关是后续实现约定，本候选尚未提供。
-- 新版仍需产出同格式主题元数据与归档，归档根直接包含 index.html。同步修订 [Dockerfile.hub](../Dockerfile.hub) 的前端阶段 COPY 和构建命令，目前仅拷贝 scripts/。分别在干净目录检查本地及容器构建，锁定 Node、依赖、Go、源码与产物哈希。不得打包设计目录、夹具、密钥或本机配置。
-- 切换前验证深链接、静态资源缓存、刷新、旧标签页、离线缓存失效及安装恢复独立模式。禁用新版时回到**同一 Hub 版本**已验证的旧主题与原管理页，替换整套匹配静态资源并更新缓存版本。禁止单独回退到 URL 传码的旧终端或缺 expected_version 的编辑器。二进制回退另须评估数据库兼容性并保留独立恢复点，禁止自动降级或混用新旧写入方。
+### 首批集成范围
+
+| 路径 | 已实现 | 仍保留原实现或暂缺 |
+|---|---|---|
+| / | 默认主题的公开卡片与表格、分组搜索、节点详情、公开记录和按需拨测。公开 WS 请求 get，失败时状态未知 | 自定义首页仍按现有主题选择。Clarity 不插入站点自定义 HTML |
+| /admin/login | 同源密码、可选动态验证码、错误及限流、深浅主题与移动布局。私站未登录访问首页时使用同一登录组件 | 单点登录、受限启动模式继续用原页。通过“原版登录”回退 |
+| /admin/dashboard | 按权限生成导航、切换表格或卡片、节点可用性、账号退出。可带 node 参数。节点详情读取私有资源历史及按任务的拨测序列 | 终端、运维、Docker、Fabric、身份、注册、授权、审计及个人安全链接到各自已有页面。独立拨测矩阵、多模块组合、全新管理页仍待开发 |
+
+可见时每 15 秒更新列表，隐藏时取消请求和关闭详情。详情显示打开时的快照，切时间窗重新查询，拨测展开后才读取。登录态与节点信息不写入持久存储，主题偏好例外。前端不代替后端授权。样式和三份品牌 SVG 基于 94136b3 的 Clarity 设计。独立源码位于 [web/clarity](../web/clarity)，单页内联构建使用脚本摘要 CSP。无外链字体、第三方运行时和演示夹具。
+
+### 本地构建与离线回归
+
+使用干净检出。[获取脚本](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。检查本地副本来源，不能假设已有依赖一定完整。原控制台仍需编译，Clarity 复用该锁文件的 esbuild 0.25.4，未新增前端包依赖。
+
+```sh
+PIEROPS_FRONTEND=clarity make hub
+# 或仅构建容器镜像，不启动
+docker build -f Dockerfile.hub --build-arg PIEROPS_FRONTEND=clarity -t pierops-hub:clarity-local .
+```
+
+[构建脚本](../scripts/build-frontend.sh) 先适配并构建原主题，再由 [build.mjs](../web/clarity/build.mjs) 构建独立 pierops-clarity.html，一并写入默认主题 dist.tar.zst。旧 TSX 补丁不作用于 Clarity。需支持 AbortSignal.any 等现代浏览器 API。前端测试在独立副本的父目录准备 playwright-core 1.66.1，指定本机 Chrome。测试仅使用拦截的虚构响应，不访问 Hub。可设 CLARITY_SHOTS 为已有本地目录保留截图。
+
+```sh
+PIEROPS_FRONTEND=clarity make frontend
+CHROME_BIN="/path/to/chrome" node scripts/test-clarity-browser.mjs
+make ui-check
+(cd hub && GOWORK=off go test -race -count=1 ./web/public ./web/router ./web/platform)
+```
+
+### 回退与待验项
+
+三处新入口追加 legacy=1 查询参数可单次使用旧主题。完整回退使用 `PIEROPS_FRONTEND=legacy make hub` 或默认容器构建，保留同版 Hub 及主题适配。切换前还需在目标环境验证深链接、旧标签页、代理缓存、PWA、安装恢复模式和数据库兼容性。禁止单独回退到 URL 传码的终端或缺 expected_version 的编辑器。未构建容器或部署。交接后新增的前端提交需要重新固定集成版本。
 
 ## 9. 候选冻结清单
 

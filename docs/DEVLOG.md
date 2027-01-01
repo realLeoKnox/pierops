@@ -1725,3 +1725,11 @@
 - 运行时仍固定 0964f775f3ae2cb94d478f995e82b47c78106abe。记录 Hub / Agent 源码树标识及相对 dcccca4 的六组新增待验差异。旧任务书和构建证据保留原 SHA，未签收新候选。设计只读引用，未并入开发分支。
 - 新增 docs/fixtures/clarity.mjs 和 scripts/check-clarity-handoff.mjs，使用虚构场景，无网络调用。Node 语法检查及交接校验通过，覆盖 19 个设计文件、79 处标记的方法与路径引用、20 个离线场景、文档相对链接和候选源码树。检查不验证完整响应、角色授权运行结果或真实页面。git diff --cached --check 与 make check-public 通过。
 - 本次仅交接材料与离线检查，不改应用代码，不重跑构建或实机验收，不部署、不打标签、不合并 main。待正式界面实现后另定集成版本，数据库迁移、浏览器、回退和 C2 等证据仍待复验。对应提交为本次提交。
+
+### 178 · 2027-01-01 · Clarity 首批前端与可选主题构建
+
+- 在交接提交 e3fc790 上开发 web/clarity。使用设计 94136b3 的图形和双栏结构，实现公开状态、同源密码与动态码登录、受权限约束的私有总览、节点详情、资源历史及按需拨测。主题偏好可持久化，私有数据只在内存。运维与管理链接仍指向原页面。组合工作区、独立拨测矩阵及完整 19 页替换尚未完成。
+- scripts/build-frontend.sh 与 Dockerfile.hub 增加 PIEROPS_FRONTEND=clarity，默认 legacy。复用原锁文件的 esbuild，独立页面与原主题同包。hub/web/public 仅在普通监听器选择对应默认主题时提供三个新入口，单次 legacy=1 可回退。补路由回归与 scripts/test-clarity-browser.mjs。README、ROADMAP 及前端指南同步。
+- 使用独立临时工作区和已有本地上游前端副本，npm ci --offline。构建 Clarity 后核对归档与页面字节一致。Go 1.26.12 本地 Hub 构建通过，web/public、web/router、web/platform 三包竞态通过。再次构建默认主题，确认原 index 保留且无 Clarity 入口。原仓库的上游副本与主题产物未覆盖。
+- Chrome 离线拦截响应，第一次退出跟随 302 导致跳转超时，调整为手动处理重定向并复查 me 后重跑。1440 与 375 像素用例通过，检查深浅主题、公开和私有隔离、登录失败与动态码、迟到响应、无权读取、密钥不匹配、混合拨测与退出。截图仅本地留存。make ui-check（Node 52、Python 6）、交接脚本、git diff --cached --check 和 make check-public 通过。
+- 本轮未验证干净上游抓取、容器构建、真实后端浏览器联调或外部环境。未部署、未实机验收、未合并 main。运行时已改变，旧冻结准备记录不能用于新产物签收。对应提交为本次提交。

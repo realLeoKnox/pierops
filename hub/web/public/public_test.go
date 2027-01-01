@@ -150,3 +150,53 @@ func TestStaticRestrictedDoesNotServeCustomAssetOverride(t *testing.T) {
 		t.Fatal("restricted index still registers a service worker")
 	}
 }
+
+func TestClarityOnlyOnSelectedDefaultPages(t *testing.T) {
+	old := defaultDistCacheDir
+	defaultDistCacheDir = t.TempDir()
+	t.Cleanup(func() { defaultDistCacheDir = old })
+	t.Chdir(t.TempDir())
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.SetDb(db)
+	if err = config.Set(config.ThemeKey, DefaultTheme); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(defaultDistCacheDir, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("index.html", "legacy")
+	router, restricted := gin.New(), gin.New()
+	Static(router.Group("/"), func(h ...gin.HandlerFunc) { router.NoRoute(h...) })
+	StaticRestricted(restricted.Group("/"), func(h ...gin.HandlerFunc) { restricted.NoRoute(h...) })
+	check := func(r *gin.Engine, url, want string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != 200 || w.Body.String() != want {
+			t.Fatalf("%s: %d %q", url, w.Code, w.Body.String())
+		}
+		if want == "clarity" && (w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")) {
+			t.Fatal("missing entry protections")
+		}
+	}
+	check(router, "/", "legacy")
+	put("pierops-clarity.html", "clarity")
+	for _, path := range []string{"/", "/admin/dashboard", "/admin/login"} {
+		check(router, path, "clarity")
+		check(router, path+"?legacy=1", "legacy")
+		check(restricted, path, "legacy")
+	}
+	for _, path := range []string{"/terminal?uuid=demo", "/admin/settings", "/install", "/database-recovery"} {
+		check(router, path, "legacy")
+	}
+	if err = config.Set(config.ThemeKey, "custom"); err != nil {
+		t.Fatal(err)
+	}
+	check(router, "/", "legacy")
+	check(router, "/admin/dashboard", "clarity")
+}

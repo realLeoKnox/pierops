@@ -208,6 +208,21 @@ func static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc), force
 			shouldReplace = false
 		}
 
+		// Only the normal listener can select the bundled Clarity entry.
+		// Keep recovery, custom public themes and all other SPA routes intact.
+		if !forceDefaultTheme && currentTheme == DefaultTheme && c.Query("legacy") != "1" {
+			switch reqPath {
+			case "/", "/admin/login", "/admin/dashboard":
+				if page, _, ok := getFileContent(DefaultTheme, "dist/pierops-clarity.html"); ok {
+					c.Header("Cache-Control", "no-store")
+					c.Header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+					c.Header("Referrer-Policy", "no-referrer")
+					c.Data(http.StatusOK, "text/html; charset=utf-8", page)
+					return
+				}
+			}
+		}
+
 		// 获取 dist/index.html (相对于主题根目录)
 		targetFile := path.Join(DistDir, IndexFile)
 		content, _, exists := getFileContent(currentTheme, targetFile)

@@ -5,6 +5,7 @@
 | 用途 | 位置 |
 |---|---|
 | GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
+| Clarity 前端首批 | [开发与回退](CLARITY-FRONTEND.md)，可选公开页、登录、工作台及节点历史。现有运维页保留，未作实机验收 |
 | Clarity 第四轮交接 | [单一前端开发指南](CLARITY-FRONTEND.md)，设计 94136b3、运行时候选 0964f77。提供离线夹具与差异清单，尚未冻结 |
 | 前后端能力对照 | [初始审查和四轮计划](CLARITY-BACKEND-REVIEW.md)，原实现对照点为 150ecfe，最新接口以交接指南及固定源码为准 |
 | RC1 开发和验收记录 | `feature/fabric-batch-inspection`，沿用原名，包含核心运维、身份与 Fabric 的收尾 |

@@ -54,6 +54,10 @@ flowchart TB
 
 ## 快速开始
 
+### Clarity 前端（可选）
+
+首批已实现公开状态、登录、私有节点总览、资源和拨测历史。使用 `PIEROPS_FRONTEND=clarity make hub` 构建。默认仍使用原主题。终端等运维操作暂时跳转现有页面，完整实现范围、构建选项与回退见 [Clarity 前端指南](docs/CLARITY-FRONTEND.md)。本次前端集成未实机验收。
+
 ### 选择版本
 
 GitHub 默认分支为 `main`。本轮 RC1.1 的开发代码和最新验收文档在 `feature/fabric-batch-inspection`。如需复现实机验收，按[任务书](docs/acceptance/RC1.1-MUSE.md)独立检出 [`dcccca4`](https://github.com/realLeoKnox/pierops/commit/dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8)。旧标签 `v0.10.0-rc1` 属于早期版本。
