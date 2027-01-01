@@ -1,0 +1,175 @@
+# PierOps Clarity 前端开发交接指南
+
+2027-01-01 · 第四轮 · 供接手正式前端的 Agent 使用
+
+**从这里开始。** 先在独立工作目录用离线夹具实现公开页、登录、工作台和节点详情。让同一个模块能独立打开，也能由工作台挂载。通过权限与切换回归后再接受控操作。没有后端支持的按钮不要发布。本文只固定接口与交接基线，未批准实机操作、合并或发布。
+
+## 1. 取对代码和设计
+
+| 对象 | 不可变依据 | 用途 |
+|---|---|---|
+| Hub / Agent 运行时候选 | [0964f775f3ae2cb94d478f995e82b47c78106abe](https://github.com/realLeoKnox/pierops/commit/0964f775f3ae2cb94d478f995e82b47c78106abe) | 来自 feature/fabric-batch-inspection。用本次交接提交读取本文、夹具和校验脚本。运行时 SHA 不含这三个文件 |
+| 视觉参考 | [94136b372a0aa651555ca97e5c6b51cf01ef6a95 / docs/design/clarity](https://github.com/realLeoKnox/pierops/tree/94136b372a0aa651555ca97e5c6b51cf01ef6a95/docs/design/clarity) | main 上 19 个 HTML、shell-bridge.js、fabric-source。只读提取，勿切换当前工作树或将设计分支当运行时 |
+| 上游基准 | [komari-web 0321789](https://github.com/komari-monitor/komari-web/tree/0321789bc1989e53df729dfc98bed2a2800c39c6) | 兼容性对照和回退，保留[来源及许可记录](UPSTREAM.md)。本地 frontend/ 可能是已修改、未跟踪的副本 |
+
+在含交接提交的仓库根目录执行。缺少指定 Git 对象时先通过已有授权获取相应分支，再核对完整 SHA。无需启动 Hub、获取账号或联系任何节点。
+
+```sh
+git status -sb
+git rev-parse HEAD
+design=94136b372a0aa651555ca97e5c6b51cf01ef6a95
+refdir=$(mktemp -d)
+git archive "$design" docs/design/clarity | tar -x -C "$refdir"
+printf '%s\n' "$refdir/docs/design/clarity/review.html"
+node scripts/check-clarity-handoff.mjs
+```
+
+**视觉约束。** 默认 Clarity 浅色，背景 #f5f6f8、白面板、正文 #20252d、强调 #2557ea，细边框与 7px 圆角。深色保留 Control，Atlas 只作对照。登录沿用定稿双栏和窄屏堆叠。桌面紧凑表格保留来源、单位、时间，窄屏折叠次要列并保留风险确认。键盘可切换及退出分屏、焦点回到触发按钮。风险和未知必须带文本。图标、字体、构建依赖核对许可并随包提供，不加载远端脚本。
+
+若仅收到本文件，先从开发分支取回同一交接提交的 [夹具](fixtures/clarity.mjs) 和 [检查脚本](../scripts/check-clarity-handoff.mjs)。校验脚本需要本地具备两个固定 Git 对象，直接导入夹具只需支持 structuredClone 的 JS 环境。
+
+## 2. 19 页接入表
+
+下表的 **目标位置是前端建议**。只保留现有服务端路由。工作台以 `/admin/dashboard?view=<模块>&node=<UUID>` 表达可恢复的选择，view 和 node 均需白名单校验。公开站点、现有终端及安装恢复保留独立入口。表内“可接”表示存在接口，仍受当次授权与部署条件约束。“只读”是首版产品范围，“保留原页”表示需要操作时跳转已有内嵌页，“隐藏”不注册生产入口。不凭原型名称发明 API。
+
+| 设计页 | 目标位置与首版范围 | 调用与最低权限 | 界面行为和缺口 |
+|---|---|---|---|
+| `index.html` | 公开 / 只读，私有 overview 只读 | 公开 `GET /api/public`、`GET /api/nodes`、`GET /api/recent/:uuid`、`GET /api/records/load`、`WS /api/clients`。私有 `GET /api/admin/dashboard/summary`、`POST /api/admin/monitoring/query` | 两套数据源。公开列表仅用批准字段，私有曲线要 node.read。无 updated_at 显示暂无采样。不得从私有列表生成公开预览 |
+| `login.html` | /admin/login、首页及受限弹窗，可接 | `POST /api/login`、`GET /api/me`、`POST /api/logout` | 单次提交密码与可选验证码。保留登录禁用状态。OAuth 仅按实际构建与配置显示。信任架构图为说明 |
+| `console.html` | /admin/dashboard，工作台外壳，可接 | `GET /api/me`、`GET /api/admin/access/self`、`GET /api/admin/access/capabilities` | 按角色和 modules 建菜单。选定节点后按 actions 和 readiness 解释当前可用性。禁止通过探测管理接口推断角色 |
+| `workspace.html` | workspace，组合容器，可接 | 复用 console 的可见节点及各子模块接口，独立授权 | 上下或左右分屏，支持全屏和独立打开。共享主题和节点选择，不同步路径、凭据或写入确认。告警仅 owner |
+| `terminal.html` | /terminal?uuid=…，可接 | terminal.open，`POST /api/admin/client/:uuid/terminal/prepare`、`WS /api/admin/client/:uuid/terminal`。独立命令见第 5 节 | 独立会话和录制。禁止自动执行诊断、伪装只读命令、复用其他面板的通道 |
+| `files.html` | files，可接 | file.read / file.write，`POST /api/rpc2` 的 admin:file 系列，`GET /api/admin/client/:uuid/file/download`、`POST /api/admin/client/:uuid/file/upload` | 授权目录树、受限预览与确认后写入。不渲染不可信 HTML，不把文件交给第三方预览 |
+| `docker.html` | docker，容器可接 | docker.read，`GET /api/admin/client/:uuid/docker/info`、`GET /api/admin/client/:uuid/docker/containers`。生命周期操作另需 docker.write | 容器详情、即时统计、日志和启停。隐藏独立镜像、卷、网络清单、历史曲线、创建及删除 |
+| `probes.html` | probes，只读 | node.read，`GET /api/admin/monitoring/probes/:uuid`、`POST /api/admin/monitoring/query`。公开另用 `GET /api/task/ping`、`GET /api/records/ping` | 每来源、任务、协议独立曲线。受限用户只展示任务 ID 与当前协议。管理任务清单 `GET /api/admin/ping/` 仅 owner。隐藏临时测通 |
+| `fabric.html` | fabric，先只读，写入保留原页 | network.read 可 `GET /api/admin/fabric/nodes/:uuid/status`。owner 可 `GET /api/admin/fabric/networks` 和计划相关接口 | 单核心 IPv4 星型。React Flow 优先，X6 仅对照。拖线只改内存草案，无整图事务或多核心。布局变化不能发请求改拓扑 |
+| `fabric-health.html` | fabric-health，只读历史，主动巡检保留原页 | owner，`GET /api/admin/fabric/overview`、`GET /api/admin/fabric/networks/:id/snapshots`、`GET /api/admin/fabric/networks/:id/snapshots/:snapshot` | 快照按网络、成员和 revision 校验。在线、配置、观测、可达性各自呈现。无隧道路径绑定时矩阵显示未知 |
+| `alerts.html` | alerts，Fabric 只读及确认可接 | owner，`GET /api/admin/fabric/networks/:id/alerts`、`POST /api/admin/fabric/networks/:id/alerts/:alert/ack` | 确认与关闭分别读取 acknowledged_at、closed_at。隐藏跨来源事件、统一静音和规则路由，未接入来源不显示零 |
+| `identity.html` | identity，只读，写入保留原页 | owner，`GET /api/admin/identity/nodes`、`GET /api/admin/identity/nodes/:uuid/audits` | 按 node_uuid 绑定，page 从 0 开始。证书、身份状态、冻结与撤销水位独立展示。禁止 Web 托管离线根私钥 |
+| `access.html` | access，可接 | owner，`GET /api/admin/access/users`、`POST /api/admin/access/users`、`GET /api/admin/access/users/:uuid`、`PUT /api/admin/access/users/:uuid`、`POST /api/admin/access/audit` | 角色 × 节点 × 动作。完整替换前展示差异，版本冲突需重读。owner 不可编辑。草案预览无审批效力 |
+| `audit.html` | audit，只读 | owner，`GET /api/admin/audit/events`、`GET /api/admin/audit/events/export`、`GET /api/admin/audit/recordings`、`GET /api/admin/audit/recordings/:id` | 查询、显式导出、回放。禁用重放执行和批量清理。按证据来源跳转，时间相近不足以关联请求 |
+| `settings.html` | settings，个人安全可接，实例管理保留原页 | 个人 `GET /api/admin/2fa/status`，版本 `GET /api/version`。owner 专用 `GET /api/admin/settings/`、`GET /api/admin/session/get` | 主题、密度只保留非敏感本地偏好。禁止把全量设置作为公共初始化数据。隐藏偏好云同步、任意公开字段编辑 |
+| `workflows.html` | workflows，分四个流程保留原入口 | 安装与恢复由独立模式接管。owner 注册 `GET /api/admin/enrollment/grants`，配置 `GET /api/admin/config/nodes/:uuid/context` | 见第 6 节。隐藏根证书托管、双人审批、一键完整恢复 |
+| `states.html` | 组件库，只在开发环境 | 无专属接口，复用第 3 节的传输状态 | 覆盖加载、空、拒绝、过期、部分成功、未知与确认。禁止将错误展示为成功空表 |
+| `review.html` | 设计索引，隐藏 | 无接口 | 仅本地审阅，不打包静态演示或模拟数据 |
+| `executor.html` | EX0–EX6 冻结，隐藏 | 无获准接口 | 不建路由、权限、任务或部署按钮，严禁借用命令接口模拟 Executor |
+
+现有落点由 [Hub 路由](../hub/web/router/router.go)、[主题分发](../hub/web/public/public.go)与[平台白名单](../hub/web/api/access.go)决定。`/admin` 跳转到 `/admin/dashboard`。现有 `/api/admin/{dashboard,ops,docker,fabric,identity,enrollment,access,audit}/ui` 是独立 HTML，按实际模块与角色提供同源整页链接。不得用 iframe 绕过 frame-ancestors，不降低 CSP。原型 shell-bridge.js 的消息不能赋权。
+
+## 3. 网络层与界面状态
+
+先实现三个窄适配器。浏览器同源、HTTPS、credentials 设为 same-origin，私有请求用 no-store，除退出流程外拒绝重定向，不存管理员 API Key。所有动态路径段分别 encodeURIComponent，查询参数用 URLSearchParams。错误提示只输出允许展示的短文案。禁止收集请求正文、完整 URL、文件内容、二维码、命令、终端帧和敏感头。
+
+| 适配器 | 解码和示例 |
+|---|---|
+| REST | 常规成功读取 `{status:"success",data:…}`，空操作允许缺 data。先检查 HTTP 和业务状态，失败保留状态码、受控的错误类型和允许展示的部分结果。特例见下文。请求头 Content-Type 按实际负载，JSON 使用 application/json |
+| JSON-RPC | 同源 POST /api/rpc2。例 `{"jsonrpc":"2.0","id":1,"method":"admin:fileList","params":{"uuid":"demo-b","path":"/demo"}}`。必须核对 id，HTTP 200 仍需识别 error。只按方法白名单编码。文件列表 result 可为数组或含 entries 的对象 |
+| WS / 二进制 | 仅在需要时创建连接。公开 WS 发送文本 get 或 get 加空格和公开 UUID。终端另走握手。下载、导出、二维码先检查 HTTP 与 Content-Type，错误 JSON 不能保存为文件。不要对二进制强制 JSON 解码 |
+
+**登录与退出。** POST /api/login 的 JSON 字段为 username、password、2fa_code，验证码使用字符串保留前导零。三处入口共用表单。成功由 Hub 设置 HttpOnly Cookie，正文 data 为空对象。随后 GET /api/me 直接读取裸对象 `{"logged_in":false,"username":"Guest"}` 或 logged_in、uuid、username、access_role、2fa_enabled 等。退出 POST /api/logout 成功为 **302 到 /**，使用同源表单导航或专门的退出适配器。清空私有状态、关闭连接并确认不再登录。失败时提示会话可能仍有效。无 HTTP Basic、无浏览器持久令牌。敏感写入按现有端点用 X-2FA-Code 单次提交，不在 URL 或普通读取中携带。
+
+| 状态 | 处理 |
+|---|---|
+| 400 / 415 | 展示参数或编码错误，保留非敏感输入。版本缺失须先读取详情 |
+| 401 | 登录统一提示凭据无效。私有调用先查 me，区分会话失效和需重新输入敏感验证码。清空验证码，不自动重放 |
+| 403 / 404 | 登录 403 可为密码登录已禁用。业务拒绝或资源不可见时移除旧数据并刷新权限，禁止替换成第一个可用节点 |
+| 409 | 策略冲突重读，Fabric 废弃旧计划，配置重新预览，终端检查控制条件。按端点处理 |
+| 429 / 503 | 读取按 Retry-After 或有上限退避。503 展示不可用或未配置，不填零、不降级走公开数据 |
+| 网络中断、WS 关闭或写入超时 | 写入结果未知，先查任务、审计或运行状态，不自动重发。批量结果逐节点显示。禁止把收到 task_id、已授权或已签票直接显示为成功 |
+
+## 4. 组件契约与监控
+
+建议为每个独立模块提供 mount(container, context)、update(context)、dispose()。context 仅含当前账户的内存作用域标识、节点 UUID、主题及递增的 selectionVersion。工作台只管理布局和选择。模块自行获取权限数据，授权和写入确认都不从父组件继承。
+
+1. **进入**。先读 me，再读 capabilities。选择节点后请求 `GET /api/admin/access/capabilities?node=demo-a`。根 modules 生成导航，节点 modules 生成入口，actions 表示用户获准动作，capabilities 是 Agent 声明与授权的交集，readiness 仅按节点查询。ready 不代表执行完成。不能把命令、文件写或 Docker 写隐含为读取。
+2. **切换**。先递增版本、取消旧请求、清除旧列表和草案。响应必须同时匹配账号、节点、版本，Fabric 还要匹配网络与 revision。A→B→A 也要拒绝第一份 A 响应。已有终端保留清晰的原节点标签或用户确认关闭，永不自动改绑。
+3. **隐藏或卸载**。隐藏时停前台轮询、预览和巡检触发，取消在途读取并丢弃迟到结果。恢复时先复核权限，避免补发积压轮次。卸载时释放定时器、事件、WS、Blob URL、终端、画布和验证码。登出时全局清理。Service Worker 不缓存 /api、私有文档或敏感导出。
+4. **当前值**。只在具备 node.read 且 updated_at 存在时展示 cpu_usage、mem_used、disk_used、net_up、net_down 等。generated_at 是查询时间。0 是有效值，缺字段、离线、未采样及权限不足分别显示。签名信息缺失不能推断密钥不匹配。
+5. **公开历史**。GET /api/records/load 使用 uuid、load_type、hours，GET /api/records/ping 使用 uuid、task_id、hours。可选 RPC public:queryMetrics 和 public:getPingMetricStats 仅在公开数据源使用。公开预览始终使用公开接口，遵守站点可见性，不携带管理范围缓存。
+6. **私有历史**。任务发现用 next_after 翻页，值为 0 结束。示例请求如下。不要按目标名称合并来源。任务与目标历史有归属限制，详见 [ACCESS](ACCESS.md)。
+
+```json
+{"entity_ids":["demo-a"],"metric_keys":["cpu.usage"],"task_ids":[7,8],"start":"2026-12-01T00:00:00Z","end":"2026-12-01T00:10:00Z","max_points":20}
+```
+
+按 entity_id、metric_key、task_id 分组，展示 current_protocol。bucket 是 UTC 桶起点，可能早于请求起点。value 可为 null，loss 为百分比，loss_approximate 需显示近似标志。no_samples、all_failed、mixed_unknown_loss、mixed_failures、history_boundary 单独解释。不得跨 history_after 连线。每批最多 16 来源、8 任务、31 天，max_points 2–1000，来源 ×（指标 + 任务）× 点数 ≤ 10000，正文 ≤ 16 KiB。任一节点越权整批拒绝。
+
+## 5. 运维模块的边界
+
+**终端。** 参照 [握手实现](../hub/web/api/terminal/prepare.go)、[转发](../hub/web/api/terminal/forward.go)及[主题适配器](../scripts/frontend-terminal.mjs)。先 POST prepare，空正文、无查询参数，按需带 X-2FA-Code。读取 data.prepare_id 与 expires_at，30 秒内同源升级到 `/api/admin/client/<uuid>/terminal?prepare_id=<一次性引用>`。准备与升级需同一 Hub 实例。服务端文本控制消息返回 request_id，区分等待提示与二进制终端输出。按键通过二进制帧发送，窗口变化发文本控制帧 `{"type":"resize","cols":100,"rows":32}`，用户明确结束会话发 `{"type":"close"}`。掉线后只允许同一会话使用单独的 request_id 查询参数重连。禁止混用两种引用、重复消费、在 URL 写 OTP 或把引用持久化。升级失败后重新准备。WS 失败不能依赖浏览器暴露 HTTP 细节。
+
+**独立命令。** command.exec 才可 `POST /api/admin/task/exec`，正文 command、clients 数组。仅 command.read 可 `GET /api/admin/task/:task_id/result/:uuid`。无读取权限时只显示已提交。按 [ops.js](../hub/web/platform/ops.js) 区分目标、退出状态与输出。首版没有通用“安全诊断”自动执行器。
+
+**文件。** 先 admin:fileListRoots，再以 uuid、path 调 admin:fileList、admin:fileStat、admin:fileSearch。写入用 admin:fileMkdir、admin:fileMove、admin:fileCopy、admin:fileDelete，移动与复制使用 source、destination。只在可见根内操作，服务端及 Agent 再校验。预览优先限长纯文本，下载用 path 查询参数，支持 `HEAD /api/admin/client/:uuid/file/download`。分块上传同一路径切换 operation，init 提交 path、size、chunk_size，chunk 携 upload_id、chunk_index 与二进制，merge 或 cancel 携 upload_id。逐请求遵守敏感操作校验，未实现完整取消和错误处理前保留原流程。见[传输实现](../hub/web/filemanager/transfer.go)。
+
+**Docker。** containers 可带 all=true。详情、日志和实时统计分别用 `GET /api/admin/client/:uuid/docker/containers/:id`、`GET /api/admin/client/:uuid/docker/containers/:id/logs`、`GET /api/admin/client/:uuid/docker/containers/:id/stats`。仅允许 `POST /api/admin/client/:uuid/docker/containers/:id/start`、`POST /api/admin/client/:uuid/docker/containers/:id/stop`、`POST /api/admin/client/:uuid/docker/containers/:id/restart`。正文 confirm 必须与选中 ID 完全一致，另有 timeout、reason。清除验证码并核对结果 id、action、status。不要暴露 Docker socket、原始环境变量或伪造时序曲线。见 [docker.js](../hub/web/platform/docker.js)。
+
+**Fabric。** 复用 [fabric.js](../hub/web/platform/fabric.js) 现有动作条件。单节点状态的 planned_state 与 observed 分列。permission_denied 表示观测受限。仅 owner 展开网络级数据。
+
+| 操作 | 路由与状态约束 |
+|---|---|
+| 拓扑读取 | `GET /api/admin/fabric/networks/:id/allocations`、`GET /api/admin/fabric/networks/:id/acls`、`GET /api/admin/fabric/networks/:id/plan`。展示 warnings、ready、base_revision、target_revision、plan_digest |
+| 计划与运行 | 原页 `POST /api/admin/fabric/networks/:id/apply` 绑定 base_revision、confirm_digest。结果由 `GET /api/admin/fabric/networks/:id/runs`、`GET /api/admin/fabric/runs/:plan_id` 核对。节点变更后重新预览。单个 API 成功不证明全网收敛 |
+| 成员与密钥 | 原页 `DELETE /api/admin/fabric/networks/:id/members/:uuid` 绑定 confirm_uuid、base_revision。换钥 `POST /api/admin/fabric/nodes/:uuid/rotate-key` 绑定 interface、network_id、confirm=ROTATE。独立校验 network.key.rotate。保留地址隔离和需要再次应用的提示 |
+| 巡检 | 原页 `POST /api/admin/fabric/networks/:id/members/:uuid/inspection` 绑定 base_revision。`POST /api/admin/fabric/networks/:id/snapshots` 绑定 base_revision 与 sample_refs。主动巡检会访问节点，不能以页面预取触发。后台策略读取 `GET /api/admin/fabric/networks/:id/patrol`，与前台可见性分开 |
+| 告警 | ack 提交当前 last_snapshot，刷新原网络列表。通知策略 `GET /api/admin/fabric/networks/:id/notices` 仅展示，禁止试发。快照或告警已变更时先重读，确认不会关闭故障 |
+
+## 6. 管理与专用流程
+
+- **授权**。以 GET 详情的 user.access_role、grants、version 初始化。PUT 示例 `{"role":"viewer","grants":[{"client_uuid":"demo-a","action":"node.read"}],"expected_version":3}`。成功取 data.version。直连 admin:accessSetPolicy 另带 uuid，冲突 -32045。不得将最新版本直接套到旧草案。保留[管理页的切换与冲突处理](../hub/web/platform/access.js)。
+- **账户安全**。个人 `POST /api/admin/2fa/generate` 携 password，返回 PNG 和 X-Binding-ID。用该头配合 X-2FA-Code 调 `POST /api/admin/2fa/enable`，取消用 `POST /api/admin/2fa/cancel`。关闭弹窗销毁图像和绑定引用。disable 沿用 owner 门槛。会话列表是扁平 current 和 data，`POST /api/admin/session/remove` 仅提交列表里的 session 管理标识。禁止读取 Cookie 作为参数。
+- **审计**。列表按 actor、client_uuid、action、outcome、q、from、to、limit、offset 查询，时间用 RFC3339。读取 data.items 与 total。导出按实际响应格式下载。区分授权决定、执行结果、录制截断与录制失败。禁止串联无共同请求标识的事件。
+- **Identity**。原页 `POST /api/admin/identity/nodes/:uuid/manage` 验证 action、confirm_uuid、reason，撤销指定证书另带 serial，撤销迁移 Grant 另带 grant_id。凭据只在专用显示区短暂展示。详情见 [identity.js](../hub/web/platform/identity.js)。
+
+| workflows 的独立入口 | 首版交接 |
+|---|---|
+| 首次初始化 | 保留 [安装控制器](../hub/web/install/install.go) 的 /install，专用模式 GET /api/install/status、POST /api/install/complete。普通 SPA 不接管路由、不自动提交安装 |
+| 注册 | 原页 `POST /api/admin/enrollment/grants` 使用 node_name、enrollment_purpose、allowed_initial_capabilities、ttl_minutes。凭据一次显示，`POST /api/admin/enrollment/grants/:id/revoke` 带 reason。签发、连接、可控制分别判断。浏览器不代替 Agent 注册 |
+| 配置发布 | 原页在 /api/admin/config/nodes/:uuid 下 GET context、current、receipt、active。POST preview 携 confirm_uuid、proposal。POST review-publish 携 confirm_uuid、review_id。预览、发布、签收、生效分开显示。单 owner 确认，无双人审批 |
+| 备份与恢复 | `GET /api/admin/download/backup` 会实际创建归档，绝不预取。[数据库恢复](../hub/web/recovery/recovery.go) 使用 /database-recovery 专用模式，只做连接修复。完整恢复仍需[操作手册](OPERATIONS.md)和隔离演练，首版不提供一键覆盖 |
+
+## 7. 离线开发与交付顺序
+
+[夹具模块](fixtures/clarity.mjs) 仅供开发和单测。每个场景返回独立副本，含 method、path、可选 request、HTTP status 和 body。只挑选渲染字段，不能用于生成完整 DTO。按场景手动注入测试适配器，未匹配请求直接报错，不允许转发到真实服务器。不要导入生产入口、Service Worker 或 Docker 产物。
+
+```sh
+node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/clarity.mjs"; console.log(scenarios, fixture("history").body.data.series)'
+```
+
+| 顺序 | 输入场景 | 前端 Agent 需交付的本地测试 |
+|---|---|---|
+| 1 公开、登录与框架 | guest、publicNodes、me、factor、summary | Guest 无私有请求。切换登录态清空上一个账号。普通账号无法看到实例管理。桌面与窄屏均可操作 |
+| 2 节点、历史与状态 | unavailable、probes、history、forbidden、noStore | Archive 只有文件入口。Atlas 有终端授权但示例密钥不匹配。曲线区分零、空、失败、近似、历史截断。403 和 503 不显示旧值 |
+| 3 独立模块及组合 | fileList、containers、terminalBlocked，另用桩模拟 WS 控制帧与二进制输出 | 文件列表与容器例子属于不同权限场景。A→B→A、断线、撤权、迟到读取、关闭分屏均清理旧状态。禁止自动执行真实命令、传输或换钥 |
+| 4 管理与证据 | ownerPolicy、stalePolicy、grantsDisabled、identities、audit、observedDenied、acknowledged | 过期草案不能重发，确认过的告警仍可未恢复，空身份和空审计无伪造数据。PKI 未配置时禁用签发。Fabric 已配置但无权观测时不能显示健康。保留旧入口与冻结项，未完成页面不进菜单 |
+
+每一项提交模块、模拟回归及 DEVLOG。交付时附带页面映射差异、桌面和窄屏截图、键盘路径、网络请求清单与未接功能。浏览器截图只用虚构数据。真实连通性、真实权限拒绝和部署验收另行安排。
+
+## 8. 构建、切换与回退
+
+- 目前 [fetch-frontend.sh](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。[build-frontend.sh](../scripts/build-frontend.sh) 调用品牌、登录与终端适配，npm 构建后写入 hub/web/public/defaultTheme 下的 komari-theme.json 和 dist.tar.zst。Go 内嵌页独立于主题。现有 make frontend、make hub 是旧主题路径。stub-frontend 只能用于 Go 测试。
+- 建议正式源码放到新受版本管理的 web/clarity/，自带锁文件、测试及构建入口。勿在被忽略的 frontend/ 内交付。先保留旧主题默认分支，新增显式选择才启用新版，构建失败直接报错。新版不能套用依赖旧 TSX 文本的补丁。上述目录及开关是后续实现约定，本候选尚未提供。
+- 新版仍需产出同格式主题元数据与归档，归档根直接包含 index.html。同步修订 [Dockerfile.hub](../Dockerfile.hub) 的前端阶段 COPY 和构建命令，目前仅拷贝 scripts/。分别在干净目录检查本地及容器构建，锁定 Node、依赖、Go、源码与产物哈希。不得打包设计目录、夹具、密钥或本机配置。
+- 切换前验证深链接、静态资源缓存、刷新、旧标签页、离线缓存失效及安装恢复独立模式。禁用新版时回到**同一 Hub 版本**已验证的旧主题与原管理页，替换整套匹配静态资源并更新缓存版本。禁止单独回退到 URL 传码的旧终端或缺 expected_version 的编辑器。二进制回退另须评估数据库兼容性并保留独立恢复点，禁止自动降级或混用新旧写入方。
+
+## 9. 候选冻结清单
+
+**状态为待复核。** 运行时固定为 0964f77，Hub Git tree 为 `47953859ee9ffdd91b82afb6c7f45694391ba00e`，Agent Git tree 为 `06dcd6e2f339db83ddc6680ddbb569463eaccf4d`。这些是源码对象，不是镜像摘要。第四轮交接提交单独记录，不改运行时，不创建标签。后续前端集成会改变交付物，需要重新固定候选。
+
+```sh
+git rev-parse 0964f775f3ae2cb94d478f995e82b47c78106abe:hub 0964f775f3ae2cb94d478f995e82b47c78106abe:agent
+git diff --stat dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8 0964f775f3ae2cb94d478f995e82b47c78106abe -- hub agent scripts Makefile Dockerfile.hub
+```
+
+[旧 RC1.1 任务书](acceptance/RC1.1-MUSE.md) 仍对应 dcccca4。以下是其后新增的待复验差异，**没有任何一行据此视为已验收**。旧任务书中的断线、Fabric C2 独立代理计数、恢复演练和清理等范围仍需单独保留。
+
+| 版本差异 | 冻结前另行验证 | 最少证据 |
+|---|---|---|
+| a47765f 登录和会话 | 真实 HTTPS 反代下三入口、双因素、限流、退出、按管理句柄撤销，旧缓存更新 | 状态码、Cookie 属性、撤销前后结果，禁止记录值 |
+| 75c4867 公开范围 | 访客与登录 owner 公开预览一致。隐藏、删除、跨来源任务覆盖 REST、RPC、WS | 虚构别名集合、数量与拒绝结果 |
+| 5263bd7 终端 | 同源准备与升级、超时、重复消费、跨会话拒绝、重连、撤权断开及录制 | 脱敏时序、状态及录制结果。代理日志不得留查询串 |
+| 08e3fbf 工作台 | 四角色与节点动作组合、心跳过期、密钥不匹配、无权深链接、迟到响应 | 入口与后端结果对照，确认无资源字段串读 |
+| c95ba0e 私有历史 | 隔离旧库升级 private_history_after，核对保留档位、任务变更、两来源和混合越权 | 升级前后计数、UTC 桶、空值原因与拒绝码 |
+| 0964f77 策略版本 | 隔离旧库升级 policy_version，双编辑者 REST / RPC 冲突、故障回滚、停用撤销 | 单次成功、409 或 -32045、最终版本与变更审计数 |
+
+**放行前仍缺** 新候选的独立构建与摘要、目标架构清单、真实浏览器与部署环境复验、数据库升级及回退证据、负责人批准。Agent 源码与 dcccca4 相同也不能沿用旧二进制的验证结论。[DEVLOG](DEVLOG.md) 171–176 仅提供开发侧记录。若契约、数据库、主题或候选 SHA 变化，重新列差异和受影响用例。未批准前保持开发分支，不派发现场任务。

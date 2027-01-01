@@ -1718,3 +1718,10 @@
 - 承接私有监控 c95ba0e。database/models、internal/access 与 web/rpc/jsonrpc 增加账户策略版本。单次联表读取角色、授权与版本，REST 和直连 RPC 写入均必须带 expected_version。事务首条条件更新排除 owner 并锁定版本，校验、完整替换、停用撤销会话与变更审计失败一起回滚。过期返回 HTTP 409 或 RPC -32045。
 - web/platform/access.js 绑定草案与当前账户，忽略迟到读取，冲突后停止保存并要求重载。scripts/test-access.mjs 纳入 make ui-check。ACCESS 与 CLARITY-BACKEND-REVIEW 记录样例、错误及兼容边界。旧写入方缺版本会被拒绝，需同步升级。未改公开查询与 Agent 协议。
 - 临时副本 Go 1.26.12、macOS arm64、占位主题，核对 Hub 文件与本地一致。go test -race -count=1 ./... 通过（57 个有测试的包），go vet ./... 通过。并发编辑与审计故障回滚用例另以 -race -count=20 通过。覆盖旧账户迁移、REST/RPC 交叉冲突、禁止无版本覆盖、账户切换、过期草案与验证码清理。make ui-check 通过（Node 52 项、Python 6 项），git diff --cached --check 和 make check-public 通过。未在真实浏览器、外部数据库或服务器验收，未部署、未合并 main。对应提交为本次提交。
+
+### 177 · 2027-01-01 · Clarity 第四轮前端交接与冻结准备
+
+- 核对远端 feature/fabric-batch-inspection 的 0964f77 与 main 的 94136b3。docs/CLARITY-FRONTEND.md 逐页区分拟定前端位置、已注册接口、可接能力、只读与隐藏范围，汇总权限、组件切换、风险操作、构建及回退。README、ROADMAP 与初始审查文档增加入口。
+- 运行时仍固定 0964f775f3ae2cb94d478f995e82b47c78106abe。记录 Hub / Agent 源码树标识及相对 dcccca4 的六组新增待验差异。旧任务书和构建证据保留原 SHA，未签收新候选。设计只读引用，未并入开发分支。
+- 新增 docs/fixtures/clarity.mjs 和 scripts/check-clarity-handoff.mjs，使用虚构场景，无网络调用。Node 语法检查及交接校验通过，覆盖 19 个设计文件、79 处标记的方法与路径引用、20 个离线场景、文档相对链接和候选源码树。检查不验证完整响应、角色授权运行结果或真实页面。git diff --cached --check 与 make check-public 通过。
+- 本次仅交接材料与离线检查，不改应用代码，不重跑构建或实机验收，不部署、不打标签、不合并 main。待正式界面实现后另定集成版本，数据库迁移、浏览器、回退和 C2 等证据仍待复验。对应提交为本次提交。

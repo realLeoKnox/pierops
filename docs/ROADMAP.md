@@ -1,11 +1,12 @@
 # PierOps 后续开发路线（执行版）
 
-## 当前分支与验收入口 · 2026-12-31
+## 当前分支与验收入口 · 2027-01-01
 
 | 用途 | 位置 |
 |---|---|
 | GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
-| 前后端能力对照 | [Clarity 接入与后端计划](CLARITY-BACKEND-REVIEW.md)，设计 94136b3 对照开发分支 150ecfe，优先处理会话与公开数据边界 |
+| Clarity 第四轮交接 | [单一前端开发指南](CLARITY-FRONTEND.md)，设计 94136b3、运行时候选 0964f77。提供离线夹具与差异清单，尚未冻结 |
+| 前后端能力对照 | [初始审查和四轮计划](CLARITY-BACKEND-REVIEW.md)，原实现对照点为 150ecfe，最新接口以交接指南及固定源码为准 |
 | RC1 开发和验收记录 | `feature/fabric-batch-inspection`，沿用原名，包含核心运维、身份与 Fabric 的收尾 |
 | RC1.1 隔离复验 | 固定提交 `dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8`，见[新版任务书](acceptance/RC1.1-MUSE.md) |
 | RC1 历史验收源码 | 固定提交 `929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd`，按[任务书](acceptance/RC1-MUSE.md)独立检出 |

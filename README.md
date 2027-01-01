@@ -6,7 +6,7 @@ PierOps 是一套自托管的服务器监控与受控运维平台。安装在 Li
 
 > **RC1.1 稳定化中，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
 
-[快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [实机验收任务书](docs/acceptance/RC1.1-MUSE.md) · [开发路线](docs/ROADMAP.md)
+[Clarity 前端开发指南](docs/CLARITY-FRONTEND.md) · [快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [实机验收任务书](docs/acceptance/RC1.1-MUSE.md) · [开发路线](docs/ROADMAP.md)
 
 ## 当前能做什么
 
@@ -103,7 +103,9 @@ make agent-linux
 
 ## 验收状态与下一步
 
-当前候选为 **dcccca4**，见[本地验证与交付摘要](docs/acceptance/RC1.1-MUSE.md#本地交付记录)。[现场验收归档](https://github.com/realLeoKnox/pierops/tree/c7e7e9f/docs/acceptance/2026-12-29-rc1-929e07d) 对应旧版 **929e07d**。新版已修正登录、身份状态、文件拒绝响应和终端账户检查，新增网络助手 UID 预检，仍需独立复验。
+**前端交接与冻结准备**使用运行时 [0964f77](https://github.com/realLeoKnox/pierops/commit/0964f775f3ae2cb94d478f995e82b47c78106abe)，配套 [19 页接口指南、离线夹具和待复验差异](docs/CLARITY-FRONTEND.md)。尚未正式冻结、部署或现场签收。前端设计参考固定在 main 的 94136b3，开发源码仍取开发分支。
+
+以下证据和 RC1.1 隔离任务书对应原候选 **dcccca4**，见[本地验证与交付摘要](docs/acceptance/RC1.1-MUSE.md#本地交付记录)。[现场验收归档](https://github.com/realLeoKnox/pierops/tree/c7e7e9f/docs/acceptance/2026-12-29-rc1-929e07d) 对应旧版 **929e07d**。新版已修正登录、身份状态、文件拒绝响应和终端账户检查，新增网络助手 UID 预检，仍需独立复验。
 
 | 范围 | 当前证据 |
 |---|---|
@@ -112,7 +114,7 @@ make agent-linux
 | 隔离 Linux 测试 | 正式进程测试覆盖签名配置、重启恢复和过期回退。三节点网络命名空间测试覆盖 ACL、撤权、换钥和崩溃回滚 |
 | 现场待验 | 目标环境接入、浏览器日常运维、权限拒绝、撤权断连、Fabric 巡检、备份恢复和清理 |
 
-历史对照见 [RC1 审查与 Linux 补验](docs/acceptance/RC1-REVIEW.md)和[此前五节点复验](docs/acceptance/2026-12-17-5node-18dac64.md)。下一步按[实机任务书](docs/acceptance/RC1.1-MUSE.md)复验，处理阻塞项后再评估核心版本冻结、前端重写与[小规模试运行](docs/acceptance/CORE-PILOT.md)。
+历史对照见 [RC1 审查与 Linux 补验](docs/acceptance/RC1-REVIEW.md)和[此前五节点复验](docs/acceptance/2026-12-17-5node-18dac64.md)。前端可先用夹具开发。实机复验另行安排，届时须重新固定实际交付版本并覆盖新增差异，再评估[小规模试运行](docs/acceptance/CORE-PILOT.md)。
 
 ## 开发与文档
 
