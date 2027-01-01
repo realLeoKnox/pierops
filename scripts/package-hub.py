@@ -55,6 +55,7 @@ def build(commit, notifications, frontend="legacy"):
                         "--label", f"{FRONTEND}={frontend}",
                         "--build-arg", f"PIEROPS_FRONTEND={frontend}",
                         "--label", f"{REVISION}={commit}",
+                        "--build-arg", f"PIEROPS_REVISION={commit}",
                         "--label", f"{NOTIFICATIONS}={notifications}",
                         "--build-arg", f"PIEROPS_NOTIFICATIONS={notifications}",
                         "-f", "Dockerfile.hub", "-"], stdin=archive, cwd=ROOT, check=True)

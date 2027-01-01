@@ -29,14 +29,25 @@ func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) e
 		normExclude[abs] = struct{}{}
 	}
 
-	out, err := os.Create(dstZip)
+	parent, err := os.Lstat(filepath.Dir(dstZip))
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
+	if !parent.IsDir() {
+		return fmt.Errorf("backup destination must be a directory")
+	}
+	out, err := os.OpenFile(dstZip, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = out.Close()
+			_ = os.Remove(dstZip)
+		}
+	}()
 	zw := zip.NewWriter(out)
-	defer zw.Close()
 
 	absSrc, _ := filepath.Abs(srcDir)
 	walkErr := filepath.Walk(absSrc, func(path string, info os.FileInfo, err error) error {
@@ -56,7 +67,7 @@ func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) e
 			return err
 		}
 		// 根目录跳过
-		if rel == "." {
+		if rel == "." && info.IsDir() {
 			return nil
 		}
 		// 替换为正斜杠
@@ -66,10 +77,17 @@ func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) e
 			_, err := zw.Create(zipName + "/")
 			return err
 		}
-		// 普通文件
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("cannot archive non-regular file %q", rel)
+		}
 		fh, err := os.Open(path)
 		if err != nil {
 			return err
+		}
+		opened, err := fh.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			fh.Close()
+			return fmt.Errorf("backup source changed during open")
 		}
 		w, err := zw.Create(zipName)
 		if err != nil {
@@ -86,7 +104,14 @@ func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) e
 	if walkErr != nil {
 		return walkErr
 	}
-	return zw.Close()
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	complete = true
+	return nil
 }
 
 // removeAllInDirExcept 删除 dir 下除 exclude 指定绝对路径外的所有文件和文件夹
@@ -124,12 +149,24 @@ func unzipToDir(zipPath, dstDir string) error {
 	}
 	defer zr.Close()
 
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
+	if err := os.MkdirAll(dstDir, 0700); err != nil {
 		return err
 	}
 	absDst, _ := filepath.Abs(dstDir)
 
+	if len(zr.File) == 0 || len(zr.File) > 100000 {
+		return fmt.Errorf("invalid restore entry count")
+	}
+	var remaining uint64 = 4 << 30
 	for _, f := range zr.File {
+		if f.UncompressedSize64 > remaining {
+			return fmt.Errorf("restore exceeds size limit")
+		}
+		remaining -= f.UncompressedSize64
+		if !f.Mode().IsRegular() && !f.FileInfo().IsDir() {
+			return fmt.Errorf("unsupported restore entry")
+		}
+
 		// 构造目标路径并做路径遍历保护
 		cleanName := filepath.Clean(f.Name)
 		targetPath := filepath.Join(absDst, cleanName)
@@ -137,19 +174,19 @@ func unzipToDir(zipPath, dstDir string) error {
 			return fmt.Errorf("illegal file path in zip: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(targetPath, 0755); err != nil {
+			if err := os.MkdirAll(targetPath, 0700); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0700); err != nil {
 			return err
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		out, err := os.Create(targetPath)
+		out, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			rc.Close()
 			return err
@@ -159,7 +196,10 @@ func unzipToDir(zipPath, dstDir string) error {
 			rc.Close()
 			return err
 		}
-		out.Close()
+		if err := out.Close(); err != nil {
+			rc.Close()
+			return err
+		}
 		rc.Close()
 	}
 	return nil
@@ -248,7 +288,7 @@ func backupOnVersionUpgrade() {
 	}
 
 	backupDir := filepath.Join(".", "data", "backup")
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
 		logger.Errorf("dbcore", "[upgrade-backup] failed to create backup dir: %v", err)
 		return
 	}
@@ -338,53 +378,84 @@ func Close() error {
 	return sqlDB.Close()
 }
 
+// Stage and read all entries (including their CRCs) before touching the existing files.
+// data may be a volume mount, so the final replacement cannot rename the directory itself.
+func restorePendingBackup() error {
+	const input = "data/backup.zip"
+	const dir = "data/backup"
+	info, err := os.Lstat(input)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("invalid restore input")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	parent, err := os.Lstat(dir)
+	if err != nil || !parent.IsDir() {
+		return fmt.Errorf("invalid restore backup directory")
+	}
+	stage, err := os.MkdirTemp(dir, ".stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := unzipToDir(input, stage); err != nil {
+		return fmt.Errorf("stage restore: %w", err)
+	}
+	files, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	hasData := false
+	for _, f := range files {
+		if strings.EqualFold(f.Name(), "backup") || strings.EqualFold(f.Name(), "backup.zip") {
+			return fmt.Errorf("reserved restore path")
+		}
+		if f.Name() != "komari-backup-markup" && !f.IsDir() {
+			hasData = true
+		}
+	}
+	if !hasData {
+		return fmt.Errorf("missing restore data")
+	}
+	if _, err := os.Lstat("data/komari.db"); err == nil {
+		if db, err := os.Lstat(filepath.Join(stage, "komari.db")); err != nil || !db.Mode().IsRegular() || db.Size() == 0 {
+			return fmt.Errorf("missing replacement database")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	exclude := map[string]struct{}{input: {}, dir: {}}
+	dst := filepath.Join(dir, "pre-restore-"+time.Now().UTC().Format("20060102-150405.000000000")+".zip")
+	if err := zipDirectoryExcluding("data", dst, exclude); err != nil {
+		return fmt.Errorf("archive before restore: %w", err)
+	}
+	logger.Infof("dbcore", "[restore] current data zipped to %s", dst)
+	if err := removeAllInDirExcept("data", exclude); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.Name() == "komari-backup-markup" {
+			continue
+		}
+		if err := os.Rename(filepath.Join(stage, f.Name()), filepath.Join("data", f.Name())); err != nil {
+			return err
+		}
+	}
+	return os.Remove(input)
+}
+
 func doInitialize() error {
 	var err error
-
-	// 在数据库初始化前执行：如果存在 ./data/backup.zip，则进行恢复逻辑
-	func() {
-		backupZipPath := filepath.Join(".", "data", "backup.zip")
-		if _, statErr := os.Stat(backupZipPath); statErr == nil {
-			// 4. 将当前数据快照保存到 ./data/backup/，并保留已有归档。
-			backupDir := filepath.Join(".", "data", "backup")
-			if err := os.MkdirAll(backupDir, 0755); err != nil {
-				logger.Errorf("dbcore", "[restore] failed to create backup dir: %v", err)
-			} else {
-				tsName := time.Now().UTC().Format("20060102-150405")
-				bakPath := filepath.Join(backupDir, fmt.Sprintf("pre-restore-%s.zip", tsName))
-				if zipErr := zipDirectoryExcluding("./data", bakPath, map[string]struct{}{backupZipPath: {}, backupDir: {}}); zipErr != nil {
-					logger.Errorf("dbcore", "[restore] failed to zip current data: %v", zipErr)
-				} else {
-					logger.Infof("dbcore", "[restore] current data zipped to %s", bakPath)
-				}
-			}
-
-			// 5. 删除数据文件，但保留归档目录和待恢复的 backup.zip。
-			if delErr := removeAllInDirExcept("./data", map[string]struct{}{backupZipPath: {}, backupDir: {}}); delErr != nil {
-				logger.Errorf("dbcore", "[restore] failed to cleanup data dir: %v", delErr)
-			}
-
-			// 6. 解压 ./data/backup.zip 到 ./data
-			if unzipErr := unzipToDir(backupZipPath, "./data"); unzipErr != nil {
-				logger.Errorf("dbcore", "[restore] failed to unzip backup into data: %v", unzipErr)
-			} else {
-				logger.Infof("dbcore", "[restore] backup.zip extracted to ./data")
-			}
-
-			// 7. 删除 ./data/backup.zip
-			if rmErr := os.Remove(backupZipPath); rmErr != nil {
-				logger.Errorf("dbcore", "[restore] failed to remove backup.zip: %v", rmErr)
-			} else {
-				logger.Infof("dbcore", "[restore] backup.zip removed")
-			}
-			// 8. 删除标记
-			if rmErr := os.Remove("./data/komari-backup-markup"); rmErr != nil {
-				logger.Errorf("dbcore", "[restore] failed to remove komari-backup-markup: %v", rmErr)
-			} else {
-				logger.Infof("dbcore", "[restore] komari-backup-markup removed")
-			}
-		}
-	}()
+	if err := restorePendingBackup(); err != nil {
+		return err
+	}
 
 	// 记录“打开数据库之前”komari.db 是否已存在，用于区分全新安装与旧版升级。
 	// 必须在（可能的）恢复逻辑之后、gorm.Open 之前采集：恢复会解压出旧库，

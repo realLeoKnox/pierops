@@ -1767,3 +1767,10 @@
 - 修复 scripts/package-hub.py 未归档 Dockerfile 所需 web/clarity 的问题。候选构建、清单、镜像标签和核对命令统一记录前端选项。默认仍为 legacy。新增标签缺失、选项不匹配及打包输入回归。已从暂存树生成 Git 归档并核对 Dockerfile 本地 COPY 来源。
 - 隔离目录重新获取固定上游 0321789，npm ci 离线安装，打包完整主题。保留上游大包与 Browserslist 提示。make clarity-check 通过源码、测试页和归档页面字节比对、四套双宽度 Chrome 模拟回归及真实路由回放。make ui-check 通过 Python 10、Node 53，交接检查通过 19 页、79 路由引用、20 场景。Go 1.26.12 编译 Hub 并通过 13 包竞态回归。
 - 本机 Colima 套接字不存在。未启动虚拟机，镜像标签和清单仅完成脚本模拟，实际容器构建与运行仍待验证。未签发真实证书、未部署、未验收、未创建标签、未合并 main。对应提交为本次提交。
+
+### 183 · 2027-01-01 · 候选版本标识与自动备份修复
+
+- 核对开发分支 4cd65f3 与 DEVLOG 182 的四项树标识一致。专用 Colima 构建机启动时缺少 DNS 文件，仅在该客机 /run 下用其 DHCP 解析器恢复。构建了 Linux arm64 Clarity Hub 和两架构 Agent、Helper。发现 Hub 镜像标签有提交号但二进制仍是 unknown，影响版本接口、日志级别与升级识别，首批产物不交付。
+- Dockerfile.hub、scripts/package-hub.py 及测试改为候选编译时将完整 Git SHA 注入 utils.VersionHash。保留兼容版本号。前端在构建机原生平台生成，Hub 和配置工具使用目标架构。默认前端和通知选项不变。
+- 因版本变化会触发数据归档，复查 hub/database/dbcore。快照文件改为 0600 排他创建，拒绝跟随链接，清除失败残件。原先恢复前快照失败后仍会清理数据，改为先在备份目录内暂存并检查 ZIP，保护既有归档，成功保存快照后才能替换。拒绝失效输入并保留原包。最终按顶层条目替换，不具备跨文件原子性，仍须停写并另做分域备份。
+- scripts/test-package-hub.py 四项通过。Go 1.26.12 在临时目录验证恢复成功、归档权限、越界与保留路径、缺库、快照失败和原件保留。database/dbcore、web/backup、web/api/admin、web/router、web/public、internal/server 六包竞态回归通过。修复后须从本次提交重新制作全部产物，未运行 Hub 或 Agent，未部署或验收。对应提交为本次提交。

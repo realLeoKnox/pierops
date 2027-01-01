@@ -39,6 +39,7 @@ class CandidateTests(unittest.TestCase):
             self.assertIn("web/clarity", archive.args[0])
             self.assertIn("PIEROPS_FRONTEND=legacy", image.args[0])
             self.assertIn("PIEROPS_NOTIFICATIONS=false", image.args[0])
+            self.assertIn("PIEROPS_REVISION=" + commit, image.args[0])
             self.assertIn(module["REVISION"] + "=" + commit, image.args[0])
             manifest, = Path(tmp).glob("bin/releases/pilot-*/BUILD.json")
             self.assertEqual(json.loads(manifest.read_bytes()), self.hub)
@@ -52,6 +53,7 @@ class CandidateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(build.__globals__, ROOT=Path(tmp)):
             build(commit, "false", "clarity")
             command = run.call_args_list[-1].args[0]
+            self.assertIn("PIEROPS_REVISION=" + commit, command)
             self.assertIn("PIEROPS_FRONTEND=clarity", command)
             self.assertIn(module["FRONTEND"] + "=clarity", command)
             path, = Path(tmp).glob("bin/releases/pilot-*/BUILD.json")
