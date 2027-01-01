@@ -34,16 +34,21 @@ export function setupTheme() {
     } catch {}
   };
 }
-export async function api(path, { body, signal, raw = false } = {}) {
-  const timeout = AbortSignal.timeout(15000);
+export async function api(path, { body, signal, raw = false, otp, method, timeoutMs = 15000 } = {}) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const r = await fetch(path, {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    ...(body === undefined
-      ? {}
-      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    method: method ?? (body === undefined ? "GET" : "POST"),
+    headers: {
+      ...(otp ? { "X-2FA-Code": otp } : {}),
+      ...(body === undefined
+        ? {}
+        : { "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json" }),
+    },
+    body: body instanceof Blob ? body : JSON.stringify(body),
   });
   const result = await r.json().catch(() => null);
   if (!r.ok || !result || (!raw && result.status !== "success")) {

@@ -149,19 +149,30 @@ node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/cl
 
 ## 8. 构建、切换与回退
 
-### 首批集成范围
+### 第一、二轮集成范围
 
 | 路径 | 已实现 | 仍保留原实现或暂缺 |
 |---|---|---|
 | / | 默认主题的公开卡片与表格、分组搜索、节点详情、公开记录和按需拨测。公开 WS 请求 get，失败时状态未知 | 自定义首页仍按现有主题选择。Clarity 不插入站点自定义 HTML |
 | /admin/login | 同源密码、可选动态验证码、错误及限流、深浅主题与移动布局。私站未登录访问首页时使用同一登录组件 | 单点登录、受限启动模式继续用原页。通过“原版登录”回退 |
-| /admin/dashboard | 按权限生成导航、切换表格或卡片、节点可用性、账号退出。可带 node 参数。节点详情读取私有资源历史及按任务的拨测序列 | 终端、运维、Docker、Fabric、身份、注册、授权、审计及个人安全链接到各自已有页面。独立拨测矩阵、多模块组合、全新管理页仍待开发 |
+| /admin/dashboard | 按权限生成导航、切换表格或卡片、节点可用性、账号退出。可带 node 参数。节点详情读取私有资源历史及按任务的拨测序列 | 命令工作台、Fabric、身份、注册、授权、审计和个人安全保留原页。组合分屏仍待开发 |
+| /admin/dashboard?view=terminal | 按钮发起空 POST 准备，同源 WS 连接，支持键盘、尺寸调整、心跳、手动恢复和结束 | 直达 /terminal 仍用原版。WebSSH 通过 Agent 和 Hub，浏览器不接收 SSH 凭据 |
+| /admin/dashboard?view=files | 授权根、上下级目录、本目录过滤、64 KiB 纯文本预览、下载、新建目录、复制、重命名、删除、分块上传 | 同目录操作，不显示符号链接。无跨目录移动、递归搜索、断点续传或在线编辑 |
+| /admin/dashboard?view=docker | Engine 摘要、含停止容器的列表、详情、即时统计、最近 100 行日志、启停和重启 | 单次采样，需再次选择容器更新。无创建、删除、镜像管理或流式日志 |
+| /admin/dashboard?view=probes | 切换来源节点，按 8 个任务一页对比 1 小时、24 小时或 7 天延迟、丢包及历史边界 | 每个任务最多请求 120 点，列出最近 30 个桶。无主动探测、任务编辑和跨节点合并 |
 
-可见时每 15 秒更新列表，隐藏时取消请求和关闭详情。详情显示打开时的快照，切时间窗重新查询，拨测展开后才读取。登录态与节点信息不写入持久存储，主题偏好例外。前端不代替后端授权。样式和三份品牌 SVG 基于 94136b3 的 Clarity 设计。独立源码位于 [web/clarity](../web/clarity)，单页内联构建使用脚本摘要 CSP。无外链字体、第三方运行时和演示夹具。
+可见时每 15 秒更新列表，隐藏时取消请求和关闭详情。详情显示打开时的快照，切时间窗重新查询，拨测展开后才读取。登录态与节点信息不写入持久存储，主题偏好例外。前端不代替后端授权。样式和三份品牌 SVG 基于 94136b3 的 Clarity 设计。独立源码位于 [web/clarity](../web/clarity)，单页内联构建使用脚本摘要 CSP。所有脚本和样式随包交付，无外链字体或演示夹具。
+
+### 工具页操作与限制
+
+- 上表的工具入口可加 `&node=<UUID>`。选择节点时重新导航。省略节点时选用首个有对应读取或终端权限的节点，当前选择失效后不自动改投其他节点。工具栏刷新重新核对权限，目录、容器与曲线有独立刷新按钮。只在动作就绪时提供受控操作。请求清单见第 4、5 节。页面隐藏、退出或撤权时清理工具，前台刷新不会自动发起连接或写入。
+- Tab 选择节点及操作按钮，方向键切换列表，Enter 激活按钮。连接后焦点转入终端，Tab 交给远端 shell。用页面的结束按钮退出。隐藏页面会关闭连接并丢弃恢复引用，未确认远端进程停止。不要用隐藏标签维持会话。终端只在显示中的当前页面内允许尝试恢复网络中断的会话。
+- 文件写入需确认目标。删除还需输入原名，删除目录包含其子项。上传使用 1 MiB 分块，核对偏移后合并。每次请求沿用该次提交的动态码，慢传输遇验证码过期可失败。分块中可取消，取消回执仅表示 Hub 已处理会话。关闭页面、超时或合并结果未知时需另查远端目标和临时文件，不自动重传。
+- 容器操作要求输入所选短 ID。动态码按需填写，提交后清空，仅用请求头传递。回执未匹配时重新读取再决定是否操作。日志和文件内容作为文本显示。真实运维仍需核对代理、会话、审计录制、Agent 文件边界与实际容器状态。
 
 ### 本地构建与离线回归
 
-使用干净检出。[获取脚本](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。检查本地副本来源，不能假设已有依赖一定完整。原控制台仍需编译，Clarity 复用该锁文件的 esbuild 0.25.4，未新增前端包依赖。
+使用干净检出。[获取脚本](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。检查本地副本来源，不能假设已有依赖一定完整。原控制台仍需编译，Clarity 复用该锁文件的 esbuild 0.25.4、xterm 和 addon-fit。构建内含两份终端许可声明，未修改依赖锁文件。
 
 ```sh
 PIEROPS_FRONTEND=clarity make hub
@@ -174,6 +185,7 @@ docker build -f Dockerfile.hub --build-arg PIEROPS_FRONTEND=clarity -t pierops-h
 ```sh
 PIEROPS_FRONTEND=clarity make frontend
 CHROME_BIN="/path/to/chrome" node scripts/test-clarity-browser.mjs
+CHROME_BIN="/path/to/chrome" node scripts/test-clarity-tools.mjs
 make ui-check
 (cd hub && GOWORK=off go test -race -count=1 ./web/public ./web/router ./web/platform)
 ```

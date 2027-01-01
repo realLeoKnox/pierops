@@ -15,8 +15,17 @@ const bundle = await build({
   minify: true,
   format: "iife",
 });
-const js = bundle.outputFiles[0].text;
-const css = await readFile(new URL("style.css", import.meta.url), "utf8");
+const licenses = await Promise.all(
+  ["xterm", "addon-fit"].map((name) =>
+    readFile(new URL("../../frontend/node_modules/@xterm/" + name + "/LICENSE", import.meta.url), "utf8"),
+  ),
+);
+const js = "/*!\n" + licenses.join("\n").replaceAll("*/", "* /") + "\n*/\n" + bundle.outputFiles[0].text;
+const css =
+  (await readFile(
+    new URL("../../frontend/node_modules/@xterm/xterm/css/xterm.css", import.meta.url),
+    "utf8",
+  )) + (await readFile(new URL("style.css", import.meta.url), "utf8"));
 if (/<\/script/i.test(js) || /<\/style/i.test(css)) throw Error("Unsafe inline asset");
 const digest = createHash("sha256").update(js).digest("base64");
 const html = `<!doctype html>

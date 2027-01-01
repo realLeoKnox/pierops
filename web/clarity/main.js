@@ -14,6 +14,7 @@ import {
   brand,
   dashboard,
 } from "./common.js";
+import { view, mount, clearTool, toolsFor } from "./workspace.js";
 import { login } from "./login.js";
 import { metrics, detail, paths, link } from "./detail.js";
 
@@ -189,12 +190,14 @@ function project(n, snapshot) {
 function navigation(data) {
   const nav = $("#nav");
   nav.innerHTML = '<a class="active" href="/admin/dashboard">▦　节点总览</a>';
-  for (const key of ["fabric", "terminal", "ops", "docker", "identity", "enrollment", "access", "audit"]) {
+  if (view) nav.firstChild.classList.remove("active");
+  for (const key of toolsFor(data.nodes))
+    nav.innerHTML +=
+      '<a class="' + (key === view ? "active" : "") + '" href="' + link(key) + '">' + paths[key] + "</a>";
+  for (const key of ["fabric", "ops", "identity", "enrollment", "access", "audit"]) {
     const icons = {
       fabric: "◇",
-      terminal: "›_",
       ops: "▱",
-      docker: "▤",
       identity: "◎",
       enrollment: "⊕",
       access: "◈",
@@ -236,6 +239,13 @@ async function refresh() {
         closeDetail();
       nodes = data.nodes;
       navigation(data);
+      if (view) {
+        await mount(data, signal);
+        if (version === generation)
+          $("#notice").textContent = "权限更新于 " + new Date().toLocaleTimeString("zh-CN");
+        initial = false;
+        return;
+      }
     } else {
       const [list, snapshot] = await Promise.all([
         api("/api/nodes", { signal }),
@@ -263,6 +273,7 @@ async function refresh() {
     if (version !== generation) return;
     controller.abort();
     nodes = [];
+    clearTool();
     closeDetail();
     $("#stats").replaceChildren();
     if (privateView) $("#nav").replaceChildren();
@@ -276,18 +287,18 @@ async function refresh() {
 let account;
 function fleet(me) {
   account = me.uuid;
-  const heading = privateView ? "节点总览" : "基础设施状态";
+  const heading = privateView ? paths[view] || "节点总览" : "基础设施状态";
   document.title = heading + " · PierOps";
   app.innerHTML = `${privateView ? `<aside>${brand}<small>工作台</small><nav id="nav"></nav><div class="account">${esc(me.username)}<strong id="role"></strong></div></aside>` : ""}
   <div class="${privateView ? "workspace" : "public"}">
-    <header>${privateView ? '<button id="menu" aria-label="切换导航">☰</button><b>工作台 / 节点总览</b>' : brand}
+    <header>${privateView ? '<button id="menu" aria-label="切换导航">☰</button><b>工作台 / ' + heading + "</b>" : brand}
     <div class="links">${tools}${privateView ? '<a class="btn" href="/">公开状态</a>' + logout : me.logged_in ? '<a class="primary btn" href="/admin/dashboard">管理工作台</a>' : '<a class="primary btn" href="/admin/login">登录工作台</a>'}</div></header>
-    <div class="frame"><small>${privateView ? "WORKSPACE / FLEET" : "INFRASTRUCTURE / LIVE OVERVIEW"}</small>
+    <div class="frame"><small>${privateView ? "WORKSPACE / " + (view || "fleet").toUpperCase() : "INFRASTRUCTURE / LIVE OVERVIEW"}</small>
     <div class="heading"><h1>${heading}</h1><span role="status" id="notice"></span></div>
-    <p>${privateView ? "查看授权节点、资源指标与最近采样。" : "查看公开节点的在线状态与资源使用情况。"}</p>
+    <div id="tool"></div><div ${view ? "hidden" : ""}><p>${privateView ? "查看授权节点、资源指标与最近采样。" : "查看公开节点的在线状态与资源使用情况。"}</p>
     <div class="stats" id="stats"></div>
     <div class="filters"><div id="groups"></div><div class="links"><input type="search" id="search" aria-label="搜索节点" placeholder="搜索名称、区域或系统"><button id="mode"></button></div></div>
-    <div id="list"></div></div>
+    <div id="list"></div></div></div>
   </div><dialog id="drawer"><button id="close">关闭 ×</button><div id="detail"></div></dialog>`;
   setupTheme();
   $("#mode").onclick = () => {
@@ -336,6 +347,7 @@ function fleet(me) {
     };
   }
   document.addEventListener("visibilitychange", () => {
+    if (live.signal.aborted || !$("#stats")) return;
     if (document.hidden) {
       stop();
       nodes = [];
@@ -350,6 +362,7 @@ function fleet(me) {
   if (!document.hidden) refresh();
 }
 function stop() {
+  clearTool();
   ++generation;
   clearTimeout(timer);
   controller?.abort();

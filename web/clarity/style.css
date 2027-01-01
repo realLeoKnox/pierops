@@ -717,3 +717,130 @@ summary {
 .chart footer {
   flex-wrap: wrap;
 }
+
+/* Node tools share the same keyboard and touch targets as the overview. */
+.scope {
+  margin: 18px 0;
+  color: var(--muted);
+}
+.scope a {
+  margin-left: auto;
+}
+.desk {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.desk :is(input, select, button, label) {
+  max-width: 100%;
+  min-width: 0;
+}
+.scope label,
+.scope select {
+  max-width: 100%;
+}
+.desk fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+  margin: 16px 0;
+}
+.desk fieldset.browser {
+  border: 0;
+  padding: 0;
+}
+.desk .links {
+  margin: 12px 0;
+}
+.screen,
+.desk pre {
+  background: #101b30;
+  color: #dbeaff;
+  border-radius: 12px;
+  padding: 14px;
+}
+.screen {
+  height: clamp(320px, 56vh, 760px);
+  overflow: hidden;
+}
+.desk pre {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 13px/1.65 monospace;
+}
+.inventory {
+  max-height: 45vh;
+  overflow: auto;
+  margin: 18px 0;
+}
+.inventory > :is(button, div):not([hidden]) {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.5fr 1fr;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 6px;
+}
+.inventory :is(button, span, b, code) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.inventory span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.inventory div > button:first-child {
+  text-align: left;
+  color: var(--accent);
+  border: 0;
+}
+.desk .inspect h2,
+.desk h3 {
+  margin-top: 22px;
+}
+@media (max-width: 760px) {
+  .inventory > :is(button, div):not([hidden]) {
+    grid-template-columns: 1fr 1fr;
+  }
+  .screen {
+    padding: 6px;
+  }
+  .scope a {
+    margin-left: 0;
+  }
+}
+.desk label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.desk input[type="checkbox"] {
+  min-height: 0;
+}
+.desk .grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(365px, 100%), 1fr));
+  margin-top: 14px;
+}
+.desk .grid h3 {
+  margin-top: 0;
+}
+.desk .screen:empty::before {
+  content: "›_   等待连接";
+  color: #9eb6dc;
+  font: 14px monospace;
+}
+.desk .screen .xterm {
+  height: 100%;
+}
+.desk .screen textarea {
+  min-height: 0;
+}
+.desk .screen .xterm-viewport {
+  border-radius: 5px;
+}

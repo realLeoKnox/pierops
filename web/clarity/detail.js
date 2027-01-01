@@ -1,6 +1,8 @@
 import { api, esc, fmt, pct, rate, gib, time, reason } from "./common.js";
 
 export const paths = {
+  files: "文件管理",
+  probes: "网络探测",
   ops: "运维工作台",
   docker: "Docker",
   fabric: "Fabric 网络",
@@ -11,8 +13,10 @@ export const paths = {
   enrollment: "节点注册",
 };
 export function link(key, id) {
-  const base = key === "terminal" ? "/terminal" : "/api/admin/" + key + "/ui";
-  return base + (id ? (key === "terminal" ? "?uuid=" : "?node=") + encodeURIComponent(id) : "");
+  if (["terminal", "docker", "files", "probes"].includes(key))
+    return "/admin/dashboard?view=" + key + (id ? "&node=" + encodeURIComponent(id) : "");
+  const base = "/api/admin/" + key + "/ui";
+  return base + (id ? "?node=" + encodeURIComponent(id) : "");
 }
 export function metrics(n) {
   if (!(Date.parse(n.updated_at) > 0)) return [null, null, null];
@@ -95,7 +99,7 @@ async function history(node, isPrivate, hours, signal) {
     .join("");
 }
 
-const readiness = {
+export const readiness = {
   offline: "离线",
   policy_unknown: "未上报策略",
   policy_incompatible: "策略不兼容",
@@ -148,6 +152,9 @@ export function detail(root, node, isPrivate, parentSignal) {
               ? ""
               : `<a class="btn" href="${esc(link(k, node.uuid))}">${paths[k]} ↗</a>`,
           );
+        if (selected.actions.includes("file.read"))
+          links.push('<a class="btn" href="' + esc(link("files", node.uuid)) + '">文件管理 ↗</a>');
+        if (read) links.push('<a class="btn" href="' + esc(link("probes", node.uuid)) + '">网络探测 ↗</a>');
         if (read && !selected.actions.includes("node.read")) throw Error();
         area.innerHTML =
           `<div class="links">${links.join("")}</div>` +
@@ -208,13 +215,7 @@ function probePanel(root, node, isPrivate, signal) {
     try {
       const tasks = [];
       if (isPrivate) {
-        let after = 0;
-        do {
-          const page = await api("/api/admin/monitoring/probes/" + id + "?after=" + after, { signal: scope });
-          if (page.entity_id !== node.uuid || (page.next_after && page.next_after <= after)) throw Error();
-          tasks.push(...page.tasks);
-          after = page.next_after;
-        } while (after && !scope.aborted);
+        tasks.push(...(await tasksFor(node, scope)));
       } else {
         const list = await api("/api/task/ping", { signal: scope });
         for (const t of list)
@@ -270,28 +271,7 @@ function probePanel(root, node, isPrivate, signal) {
               }));
           }
           if (signal.aborted) return;
-          const series = points.map((p) => ({ ...p, ts: Date.parse(p.bucket), tsString: p.bucket }));
-          const reasons = {
-            all_failed: "全部失败",
-            mixed_unknown_loss: "混合样本，丢包未知",
-            mixed_failures: "部分失败",
-          };
-          const note = cutoff ? "<p>历史边界　" + time(cutoff) + "，仅显示变更后的完整桶</p>" : "";
-          const latest = series
-            .slice()
-            .sort((a, b) => b.ts - a.ts)
-            .slice(0, 30);
-          output.innerHTML =
-            note +
-            chart("延迟", series, "ms", interval || Infinity) +
-            (latest.length
-              ? `<p>最近 ${latest.length} 个观测点</p><div class="samples">${latest
-                  .map(
-                    (p) =>
-                      `<footer><span>${time(p.bucket)} · ${fmt(p.count)} 次</span><b>${p.value == null ? esc(reasons[p.reason] || "未知") : fmt(p.value) + " ms"}</b><span>丢包 ${p.loss_approximate ? "约 " : ""}${pct(p.loss)}</span></footer>`,
-                  )
-                  .join("")}</div>`
-              : "");
+          output.innerHTML = probeChart(points, interval, cutoff);
         } catch (e) {
           if (!signal.aborted) output.textContent = reason(e);
         }
@@ -301,4 +281,51 @@ function probePanel(root, node, isPrivate, signal) {
       if (!scope.aborted) target.textContent = reason(e);
     }
   };
+}
+
+export function probeChart(points, interval, cutoff) {
+  const series = points
+    .filter((p) => !cutoff || Date.parse(p.bucket) >= Date.parse(cutoff))
+    .map((p) => ({ ...p, ts: Date.parse(p.bucket), tsString: p.bucket }));
+  const reasons = {
+    all_failed: "全部失败",
+    no_samples: "暂无采样",
+    history_boundary: "历史边界",
+    mixed_unknown_loss: "混合样本，丢包未知",
+    mixed_failures: "部分失败",
+  };
+  const note = cutoff ? "<p>历史边界　" + time(cutoff) + "，仅显示变更后的完整桶</p>" : "";
+  const latest = series
+    .slice()
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 30);
+  return (
+    note +
+    chart("延迟", series, "ms", interval || Infinity) +
+    (latest.length
+      ? `<p>最近 ${latest.length} 个观测点</p><div class="samples">${latest
+          .map(
+            (p) =>
+              `<footer><span>${time(p.bucket)} · ${fmt(p.count)} 次</span><b>${p.value == null ? esc(reasons[p.reason] || "未知") : fmt(p.value) + " ms"}</b><span>丢包 ${p.loss_approximate ? "约 " : ""}${pct(p.loss)}</span></footer>`,
+          )
+          .join("")}</div>`
+      : "")
+  );
+}
+export async function tasksFor(node, scope) {
+  const tasks = [],
+    id = encodeURIComponent(node.uuid);
+  let after = 0;
+  do {
+    const page = await api("/api/admin/monitoring/probes/" + id + "?after=" + after, { signal: scope });
+    if (
+      page.entity_id !== node.uuid ||
+      !Number.isSafeInteger(page.next_after) ||
+      (page.next_after !== 0 && page.next_after <= after)
+    )
+      throw Error();
+    tasks.push(...page.tasks);
+    after = page.next_after;
+  } while (after && !scope.aborted);
+  return tasks;
 }
