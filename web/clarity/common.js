@@ -23,6 +23,10 @@ export function setupTheme() {
   }
   let dark = false;
   try {
+    document.documentElement.classList.toggle(
+      "compact",
+      localStorage.getItem("clarity.density") === "compact",
+    );
     dark = localStorage.getItem("clarity.theme") === "dark";
   } catch {}
   update(dark);

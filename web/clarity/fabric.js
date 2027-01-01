@@ -1,5 +1,6 @@
 import { esc, reason, time } from "./common.js";
 import { options, path, submit, table } from "./manage.js";
+import { planning } from "./planning.js";
 import { replaceRequest } from "./controls.js";
 
 const base = "/api/admin/fabric";
@@ -73,10 +74,11 @@ export async function fabric(root, ctx) {
    .join("")}</div></div>
  <div class="member"></div>
  ${available.length ? `<details><summary>添加成员</summary><form class="allocate"><div class="links"><select aria-label="新成员" name="uuid">${options(available.map((n) => [n.uuid, (n.name || n.uuid) + " · " + n.uuid]))}</select><input name="ip" placeholder="指定 IPv4（留空自动分配）"></div>${submit("分配地址")}</form></details>` : ""}
- <details><summary>访问规则 · ${rules.length}</summary>${table(
-   ["来源", "目标", "协议", "端口"],
-   rules.map((r) => [r.src_node_uuid, r.dst_node_uuid, r.protocol, r.ports]),
- )}</details>`;
+ <div class="plan"></div><details><summary>访问规则 · ${rules.length}</summary>${table(
+   ["编号", "来源", "目标", "协议", "端口", "说明"],
+   rules.map((r) => [r.id, r.src_node_uuid, r.dst_node_uuid, r.protocol, r.ports, r.description]),
+ )}<div class="acl"></div></details>`;
+  planning(area, ctx, { net, url, members, rules });
   const picker = area.querySelector("select");
   picker.value = net.id;
   picker.onchange = () => {

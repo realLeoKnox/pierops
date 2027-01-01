@@ -1,5 +1,5 @@
 import { $, api, esc, dashboard, reason } from "./common.js";
-import { readiness, probeChart, tasksFor, link } from "./detail.js";
+import { readiness, probeChart, tasksFor, link, paths } from "./detail.js";
 import { replaceRequest } from "./controls.js";
 import { terminal } from "./terminal.js";
 import { files } from "./files.js";
@@ -10,7 +10,27 @@ import { identity, enrollment } from "./identity.js";
 import { access } from "./access.js";
 import { audit } from "./audit.js";
 import { manager } from "./manage.js";
-const screens = new Map(Object.entries({ fabric, identity, enrollment, access, audit }));
+import { health } from "./health.js";
+import { account, settings } from "./settings.js";
+export function hasScreen(data, key) {
+  const required = ["alerts", "fabric-health"].includes(key) ? "fabric" : key;
+  return (
+    data.modules.includes(required) && (["ops", "account", "fabric"].includes(key) || data.role === "owner")
+  );
+}
+const screens = new Map(
+  Object.entries({
+    "fabric-health": health,
+    alerts: health,
+    account,
+    settings,
+    fabric,
+    identity,
+    enrollment,
+    access,
+    audit,
+  }),
+);
 const modules = new Map([
   ["terminal", ["terminal.open", "terminal", terminal]],
   ["files", ["file.read", "ops", files]],
@@ -20,7 +40,10 @@ const modules = new Map([
 const query = new URLSearchParams(location.search);
 const requested = query.get("view");
 export const view =
-  location.pathname === dashboard && (modules.has(requested) || screens.has(requested)) ? requested : null;
+  location.pathname === dashboard &&
+  (requested === "workspace" || modules.has(requested) || screens.has(requested))
+    ? requested
+    : null;
 function allowed(node, key) {
   const [action, mod] = modules.get(key);
   return node.modules.includes(mod) && node.actions.includes(action);
@@ -36,14 +59,18 @@ export function clearTool() {
 }
 export async function mount(data, signal) {
   if (screens.has(view)) {
-    const permitted = data.modules.includes(view) && (data.role === "owner" || view === "fabric");
+    const permitted = hasScreen(data, view);
     const scope = data.nodes.filter((n) => view !== "fabric" || n.actions.includes("network.read"));
     if (!permitted || (view === "fabric" && selected != null && !scope.some((n) => n.uuid === selected))) {
       clearTool();
       $("#tool").textContent = "该模块或指定节点不可用。";
       return;
     }
-    const key = JSON.stringify([view, data.role, scope.map((n) => [n.uuid, n.name, n.actions])]);
+    const key = JSON.stringify([
+      view,
+      data.role,
+      ["access", "fabric"].includes(view) ? scope.map((n) => [n.uuid, n.name, n.actions]) : null,
+    ]);
     if (fingerprint !== key) {
       clearTool();
       lifetime = new AbortController();
@@ -58,7 +85,7 @@ export async function mount(data, signal) {
     }
     return;
   }
-  const list = data.nodes.filter((n) => allowed(n, view));
+  const list = data.nodes.filter((n) => (view === "workspace" ? toolsFor([n]).length : allowed(n, view)));
   const id = (selected ??= list[0]?.uuid);
   const root = $("#tool");
   if (!list.some((n) => n.uuid === id)) {
@@ -69,11 +96,12 @@ export async function mount(data, signal) {
   const caps = await api("/api/admin/access/capabilities?node=" + encodeURIComponent(id), { signal });
   if (signal.aborted) return;
   const node = caps.nodes.find((n) => n.uuid === id);
-  if (!node || caps.role !== data.role || !allowed(node, view)) throw Object.assign(Error(), { status: 403 });
-  const [action, , start] = modules.get(view);
+  if (!node || caps.role !== data.role || (view !== "workspace" && !allowed(node, view)))
+    throw Object.assign(Error(), { status: 403 });
+  const [action, , start] = modules.get(view) ?? [];
   const can = (a) =>
     node.actions.includes(a) && node.readiness?.[a] === (a === "node.read" ? "hub_read" : "ready");
-  const key = JSON.stringify([node.uuid, node.actions, node.readiness, data.role]);
+  const key = JSON.stringify([node.uuid, node.modules, node.actions, node.readiness, data.role]);
   if (key !== fingerprint) {
     clearTool();
     lifetime = new AbortController();
@@ -83,7 +111,10 @@ export async function mount(data, signal) {
     const desk = root.querySelector(".desk");
     root.querySelector("span").textContent = readiness[node.readiness?.[action]] || "状态未知";
     root.querySelector("select").onchange = (e) => location.assign(link(view, e.target.value));
-    if (can(action))
+    if (view === "workspace") {
+      root.querySelector("span").textContent = "独立会话 · 不共享输入";
+      split(desk, node, can, lifetime.signal);
+    } else if (can(action))
       start(desk, {
         node,
         can,
@@ -172,4 +203,72 @@ async function probes(root, { node, signal }) {
   } catch (e) {
     if (!signal.aborted) notice.textContent = reason(e);
   }
+}
+
+// Panels share one authorized node but each owns its request and session lifetime.
+function split(root, node, can, signal) {
+  const available = toolsFor([node]);
+  root.classList.add("multi");
+  root.innerHTML =
+    '<div class="links"><button aria-pressed="false">上下排列</button><button>添加面板</button><button>全屏</button></div><div class="panes"></div>';
+  const [layout, add, full] = root.querySelectorAll("button"),
+    container = root.querySelector(".panes");
+  layout.onclick = () => layout.setAttribute("aria-pressed", String(container.classList.toggle("vertical")));
+  if (!document.fullscreenEnabled) full.hidden = true;
+  full.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await root.requestFullscreen();
+    } catch {
+      full.textContent = "全屏不可用";
+    }
+  };
+  document.addEventListener(
+    "fullscreenchange",
+    () => (full.textContent = document.fullscreenElement ? "退出全屏" : "全屏"),
+    { signal },
+  );
+  function create(key) {
+    if (!key || container.children.length >= 2) return;
+    const pane = document.createElement("section");
+    pane.className = "panel";
+    pane.innerHTML =
+      '<div class="links"><select aria-label="面板工具"></select><a target="_blank" rel="noopener">独立打开 ↗</a><button>关闭面板</button></div>';
+    container.append(pane);
+    const chooser = pane.querySelector("select");
+    for (const k of available) chooser.add(new Option(paths[k], k, false, k === key));
+    let current, content;
+    function dispose() {
+      current?.abort();
+      content?.remove();
+    }
+    chooser.onchange = () => {
+      dispose();
+      current = new AbortController();
+      const active = chooser.value;
+      const [action, , start] = modules.get(active);
+      pane.querySelector("a").href = link(active, node.uuid);
+      content = document.createElement("div");
+      pane.append(content);
+      if (can(action))
+        start(content, {
+          node,
+          can,
+          signal: AbortSignal.any([current.signal, signal]),
+          base: "/api/admin/client/" + encodeURIComponent(node.uuid),
+        });
+      else content.textContent = readiness[node.readiness?.[action]] || "能力未就绪";
+    };
+    pane.querySelector("button").onclick = () => {
+      dispose();
+      pane.remove();
+      add.disabled = false;
+    };
+    add.disabled = container.children.length >= 2;
+    chooser.onchange();
+  }
+  add.onclick = () =>
+    create(available.find((k) => k !== container.querySelector("select")?.value) || available[0]);
+  create(available[0]);
+  create(available[1]);
 }

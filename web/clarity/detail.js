@@ -1,6 +1,11 @@
 import { api, esc, fmt, pct, rate, gib, time, reason } from "./common.js";
 
 export const paths = {
+  workspace: "组合工作台",
+  "fabric-health": "网络健康",
+  alerts: "告警中心",
+  account: "账户安全",
+  settings: "系统设置",
   files: "文件管理",
   probes: "网络探测",
   ops: "运维工作台",
@@ -14,9 +19,22 @@ export const paths = {
 };
 export function link(key, id) {
   if (
-    ["terminal", "docker", "files", "probes", "identity", "enrollment", "access", "audit", "fabric"].includes(
-      key,
-    )
+    [
+      "workspace",
+      "fabric-health",
+      "alerts",
+      "account",
+      "settings",
+      "terminal",
+      "docker",
+      "files",
+      "probes",
+      "identity",
+      "enrollment",
+      "access",
+      "audit",
+      "fabric",
+    ].includes(key)
   )
     return "/admin/dashboard?view=" + key + (id ? "&node=" + encodeURIComponent(id) : "");
   const base = "/api/admin/" + key + "/ui";

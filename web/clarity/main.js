@@ -14,7 +14,7 @@ import {
   brand,
   dashboard,
 } from "./common.js";
-import { view, mount, clearTool, toolsFor } from "./workspace.js";
+import { hasScreen, view, mount, clearTool, toolsFor } from "./workspace.js";
 import { login } from "./login.js";
 import { metrics, detail, paths, link } from "./detail.js";
 
@@ -191,23 +191,40 @@ function navigation(data) {
   const nav = $("#nav");
   nav.innerHTML = '<a class="active" href="/admin/dashboard">▦　节点总览</a>';
   if (view) nav.firstChild.classList.remove("active");
-  for (const key of toolsFor(data.nodes))
+  const tools = toolsFor(data.nodes);
+  if (tools.length) tools.unshift("workspace");
+  for (const key of tools)
     nav.innerHTML +=
       '<a class="' + (key === view ? "active" : "") + '" href="' + link(key) + '">' + paths[key] + "</a>";
-  for (const key of ["fabric", "ops", "identity", "enrollment", "access", "audit"]) {
+  for (const key of [
+    "fabric",
+    "fabric-health",
+    "alerts",
+    "ops",
+    "identity",
+    "enrollment",
+    "access",
+    "audit",
+    "account",
+    "settings",
+  ]) {
     const icons = {
       fabric: "◇",
+      "fabric-health": "◉",
+      alerts: "△",
+      account: "◎",
+      settings: "⚙",
       ops: "▱",
       identity: "◎",
       enrollment: "⊕",
       access: "◈",
       audit: "≡",
     };
-    if (data.modules.includes(key) && (key === "ops" || key === "fabric" || data.role === "owner"))
+    if (hasScreen(data, key))
       nav.innerHTML += `<a class="${view === key ? "active" : ""}" href="${link(key)}"><span><i>${icons[key]}</i>${paths[key]}</span>${key === "ops" ? "↗" : ""}</a>`;
   }
-  nav.innerHTML +=
-    '<a href="/api/admin/dashboard/ui">账户安全 ↗</a><a href="/admin/dashboard?legacy=1">原版控制台 ↗</a>';
+  nav.innerHTML += '<a href="/admin/dashboard?legacy=1">原版控制台 ↗</a>';
+  nav.querySelector(".active")?.setAttribute("aria-current", "page");
   $("#role").textContent = data.role;
 }
 let initial = true;
@@ -285,7 +302,7 @@ async function refresh() {
   }
 }
 let account;
-function fleet(me) {
+function fleet(me, settings) {
   account = me.uuid;
   const heading = privateView ? paths[view] || "节点总览" : "基础设施状态";
   document.title = heading + " · PierOps";
@@ -300,6 +317,13 @@ function fleet(me) {
     <div class="filters"><div id="groups"></div><div class="links"><input type="search" id="search" aria-label="搜索节点" placeholder="搜索名称、区域或系统"><button id="mode"></button></div></div>
     <div id="list"></div></div></div>
   </div><dialog id="drawer"><button id="close">关闭 ×</button><div id="detail"></div></dialog>`;
+  if (!privateView) {
+    if (settings.sitename) {
+      $(".heading h1").textContent = settings.sitename;
+      document.title = settings.sitename + " · PierOps";
+    }
+    if (settings.description) $("#tool + div > p").textContent = settings.description;
+  }
   setupTheme();
   $("#mode").onclick = () => {
     table = !table;
@@ -382,7 +406,7 @@ async function boot() {
     if (location.pathname === "/admin/login" || (!me.logged_in && (privateView || settings.private_site))) {
       if (me.logged_in) location.replace(dashboard);
       else login(settings, location.pathname === "/");
-    } else fleet(me);
+    } else fleet(me, settings);
   } catch {
     app.innerHTML =
       '<div class="frame"><h1>暂时无法连接 Hub</h1><a href="">重新加载</a> · <a href="/admin/login?legacy=1">原版登录</a></div>';

@@ -1749,3 +1749,12 @@
 - 新增 scripts/test-clarity-admin.mjs。Chrome 离线拦截请求，1440 与 375 像素验证模块拒绝、成员目标与版本、迟到身份记录、证书和迁移请求、PKI 禁用、凭据隐藏、策略冲突、密码与动态码分离、录制转义和撤权。截图发现窄屏表格误用总览的资源标签，已限定样式并增加列名断言。补签发后重读遇 401/403 清空凭据，403 回归通过。前两轮浏览器脚本同样通过，截图仅本地保存。
 - 独立副本复用本地上游源码和锁文件，npm ci --offline 后构建完整 Clarity 主题，归档 HTML 与浏览器回归输入逐字节一致。Go 1.26.12 编译 Hub 并通过十包竞态回归（web/public、router、platform、fabric、enrollment 和 internal/access、machine、audit、fabric、enrollment）。make ui-check 通过 Node 52、Python 6，交接校验通过 19 页、79 路由引用、20 场景。
 - 仍需真实联调验证密钥轮换、Grant 兑换、首次 mTLS、撤销与录制可用性。网络计划下发、ACL 修改、配置发布和录制清理沿用原版。未部署、未验收、未合并 main。对应提交为本次提交。
+
+### 181 · 2027-01-01 · Clarity 第四轮网络、分屏与账户
+
+- 开发分支基线 165046d。web/clarity 新增 health、planning、settings，扩展 workspace、fabric、detail、manage、main、common 和样式。同步 README、ROADMAP、CLARITY-FRONTEND。复用 Hub 接口，默认主题保持不变。
+- owner 查看 Fabric 采样覆盖、巡检历史、两次快照的成员与规则差异、告警和投递摘要。确认告警绑定 last_snapshot，知悉不等于关闭。预览核对网络、版本、摘要格式和成员。ACL 只支持显式新增和删除，不能原子替换，保存后仍需重新预览并从原版下发。未新增自动巡检或通知动作。
+- 同节点双窗复用第二轮工具，分别取消请求和关闭连接。统一权限导航、目标切换和敏感操作确认。本机可切换列表密度。个人绑定双因素时限制二维码显示时间，owner 可管理会话。设置页只读公开配置和版本，仅提交站点名称与描述的差异。
+- 新增 scripts/test-clarity-four.mjs。首跑因文本命中隐藏筛选项而超时，改为定位可见的告警摘要。四套 Chrome 离线脚本均通过 1440 与 375 像素回归，覆盖跨网络拒绝、旧计划、告警冲突、ACL 校验、双终端独立清理、授权变化、绑定取消、会话保护和设置字段隔离。截图仅本地保存。
+- 独立副本离线安装锁定依赖并打包完整主题，归档 HTML 与回归输入逐字节一致。上游构建提示大包和 Browserslist 数据陈旧。Go 1.26.12 编译 Hub，通过 web/public、router、platform、fabric、api/admin、rpc/jsonrpc、internal/access、internal/fabric、database/accounts 九包竞态回归。make ui-check 通过 Python 6、Node 52，交接校验通过 19 页、79 路由引用、20 场景。
+- 浏览器使用模拟接口和连接，真实设备的告警收尾、网络收敛、双终端并发、验证器绑定与会话失效仍需后续联调。未部署、未验收、未合并 main。对应提交为本次提交。

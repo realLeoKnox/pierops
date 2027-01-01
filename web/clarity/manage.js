@@ -11,14 +11,20 @@ export const table = (titles, rows) =>
   rows.length
     ? `<div class="scroll"><table><thead><tr>${titles.map((t) => "<th>" + esc(t) + "</th>").join("")}</tr></thead><tbody>${rows.map((row) => "<tr>" + row.map((cell, i) => '<td data-title="' + esc(titles[i]) + '">' + esc(cell ?? "—") + "</td>").join("") + "</tr>").join("")}</tbody></table></div>`
     : "<p>暂无记录</p>";
-export const submit = (label) =>
-  `<div class="links">${factor}<button class="primary" type="submit">${label}</button></div>`;
+export const submit = (label, sensitive = true) =>
+  `<div class="links">${sensitive ? factor : ""}<button class="primary" type="submit">${label}</button></div>`;
 export function formData(form) {
   return Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, k === "password" ? v : v.trim()]));
 }
 export function manager(root, render, context) {
   const { view, signal } = context;
-  root.innerHTML = `<section class="panel desk admin"><div class="links"><button>重新读取</button><a href="/api/admin/${view}/ui">原版专用工作台 ↗</a></div><p role="status"></p><div class="secret" hidden></div><fieldset class="content"></fieldset></section>`;
+  const legacy = ["fabric-health", "alerts"].includes(view)
+    ? "fabric"
+    : view === "account"
+      ? "dashboard"
+      : view;
+  const fallback = legacy === "settings" ? "/admin/dashboard?legacy=1" : "/api/admin/" + legacy + "/ui";
+  root.innerHTML = `<section class="panel desk admin"><div class="links"><button>重新读取</button><a href="${fallback}">原版专用工作台 ↗</a></div><p role="status"></p><div class="secret" hidden></div><fieldset class="content"></fieldset></section>`;
   root.addEventListener("submit", (e) => e.preventDefault(), { signal });
   const box = root.querySelector("fieldset"),
     notice = root.querySelector("p"),
@@ -59,12 +65,12 @@ export function manager(root, render, context) {
       form.onsubmit = async (event) => {
         event.preventDefault();
         if (scope.aborted || busy) return;
-        const otp = takeCode(form);
+        const otp = form.querySelector("input[inputmode=numeric]") ? takeCode(form) : undefined;
         const fields = formData(form);
         if (form.elements.namedItem("password")) form.elements.namedItem("password").value = "";
         let op;
         try {
-          op = prepare(fields);
+          op = prepare(fields, otp);
         } catch (e) {
           say(e.message);
           return;
