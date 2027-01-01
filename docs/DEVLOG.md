@@ -1706,3 +1706,9 @@
 - Dashboard、Ops、Docker、Fabric、账户说明和主题终端选择器按动作显示入口。无权访问指定节点时不改选其他目标。新增 router/workspace_test.go 与脚本回归，覆盖四种角色、跨节点、撤权、残留授权、API Key、心跳失效、错误密钥、异步旧响应和模块隔离。权限矩阵与接入约束见 ACCESS，审查文档保留初始快照。
 - 临时副本重复应用主题适配并 npm run build 通过。界面测试初次缺少 pagehide 的 window 模拟，补齐后 make ui-check 通过（Python 6 项、Node 49 项）。Hub 使用独立副本、Go 1.26.12、占位主题，go vet ./... 通过。首次全量竞态通过，补充在线状态与 API Key 回归后再次执行时 55 包通过，utils/geoip 的 TestIpInfo 外部请求超时后测试自身空指针异常。未调整该测试或跳过条件。
 - 最终同版 go test -race -count=1 ./... 重跑全部通过（56 个有测试的包，含 GeoIP），git diff --cached --check 与 make check-public 通过。外部 GeoIP 依赖仍可能波动。未部署、未实机验收、未合并 main。对应提交为本次提交。
+
+### 175 · 2027-01-01 · Clarity 第三轮私有监控与历史查询
+
+- Hub web/platform、router 与 api 增加节点探测任务发现和有界私有历史查询。复用 metricstore 的 SeriesBatch，读取前后核验节点存在性、node.read 和当前任务分配。混合越权整批拒绝。响应只含获准序列，无原始标签、任务目标或其他来源。接口样例、错误与缓存规则见 ACCESS。
+- database/models 与 tasks 为探测任务增加默认零的 private_history_after。编辑目标、协议、来源集合时划定私有查询边界。历史存储不含探测配置版本，旧数据与迟到上报无法事后确证归属，不回填虚构版本。未改变公开接口、Agent 协议或旧数据。
+- 独立副本 Go 1.26.12、占位主题、临时 SQLite 与指标库。web/router、web/platform、database/tasks、web/rpc/jsonrpc、internal/metricstore 五包 go test -race -count=1 通过，覆盖隐藏节点、跨来源、三协议、空值与零值、近似丢包、混合失败、预算、任务编辑、撤权及公开隔离。未部署、未实机验收，其他数据库升级未验证。对应提交为本次提交。

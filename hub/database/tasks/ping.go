@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -77,7 +78,19 @@ func EditPingTask(tasks []*models.PingTask) error {
 			"target":      task.Target,
 			"interval":    task.Interval,
 		}
-		result := db.Model(&models.PingTask{}).Where("id = ?", task.Id).Updates(updates)
+		// Metric rows identify a task by ID only. Do not relabel buckets
+		// from an earlier target, protocol or source set after an edit.
+		var old models.PingTask
+		if err := db.First(&old, task.Id).Error; err != nil {
+			return err
+		}
+		if old.Type != task.Type || old.Target != task.Target || !slices.Equal(old.Clients, task.Clients) {
+			updates["private_history_after"] = time.Now().UnixMilli()
+		}
+		result := db.Model(&models.PingTask{}).Where("id = ? AND private_history_after = ?", task.Id, old.PrivateHistoryAfter).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
 		if result.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}

@@ -200,3 +200,29 @@ Agent 的 v2 文件接口用固定文本表示路径超出允许根或不符合�
 - 加 `?node=<UUID>` 只返回该节点及其 readiness。节点不存在和无权查看均返回 404，空值、重复或多余参数返回 400。generated_at 表示 Hub 汇总时间。总览按需查询，不向节点发起探测或签票。
 - `ready` 表示查询时机器身份、策略版本、节点绑定、密钥及声明能力符合控制条件。`offline`、`identity_unavailable`、`signing_unavailable`、`policy_unknown`、`policy_incompatible`、`key_mismatch`、`not_advertised` 分别表示离线、身份不可用、签名不可用、缺少策略、策略不兼容、密钥不匹配和未声明能力。`hub_read`、`network_workflow`、`owner_required` 分别指 Hub 数据读取、须走网络编排流程及需要 owner。实际操作还会复核会话、权限、必要的二次验证、签票及 Agent 本地限制。快照不能作为凭据，也不能证明执行成功。
 - `GET /api/admin/dashboard/summary` 复用上述节点范围，计数仅覆盖可见节点。无 `node.read` 时省略监控字段，前端不能用零值代替。策略版本、密钥标识和匹配计数仅 owner 可见。切换账号或授权变更后重新获取，勿跨会话缓存。
+
+## 私有监控与历史查询（Clarity 第三轮）
+
+只用于登录后的工作台。独立于公开状态页，隐藏节点也须显式满足 `node.read`（owner 默认有权）。仅有文件、终端、Docker 或 Fabric 权限不能读监控。不会触发临时测通、签发操作票据或向 Agent 下发命令。
+
+1. 从工作台选择有 monitoring 入口的节点。`GET /api/admin/monitoring/probes/:uuid` 仅返回该来源当前获配的任务 ID 和协议。每页最多 100 项，`next_after` 大于零时使用 `?after=<next_after>`。无目标、内部名称或其他来源列表。
+2. `POST /api/admin/monitoring/query` 提交 JSON。以下为脱敏示例。普通指标和任务至少选一类。跨节点批量查询以实际分配关系为准。任一节点不可见或不存在、任一任务未分配给任何所选节点时整批拒绝。不会静默丢弃无权节点。
+
+```json
+{"entity_ids":["demo-a"],"metric_keys":["cpu.usage"],"task_ids":[7],"start":"2026-12-01T00:00:00Z","end":"2026-12-01T00:10:00Z","max_points":20}
+```
+
+```json
+{"status":"success","data":{"start":"2026-12-01T00:00:00Z","end":"2026-12-01T00:10:00Z","generated_at":"2026-12-01T00:11:00Z","interval_ms":60000,"series":[
+  {"entity_id":"demo-a","metric_key":"cpu.usage","unit":"%","count":0,"reason":"no_samples","points":[]},
+  {"entity_id":"demo-a","metric_key":"ping.latency_ms","unit":"ms","task_id":7,"current_protocol":"tcp","count":2,"points":[
+    {"bucket":"2026-12-01T00:03:00Z","count":1,"value":0,"loss":0},
+    {"bucket":"2026-12-01T00:04:00Z","count":1,"value":null,"loss":100,"reason":"all_failed"}
+  ]}
+]}}
+```
+
+- 请求体上限 16 KiB，1–16 个来源、最多 8 个任务，列表不重复。时间为 RFC3339，跨度不超过 31 天。每序列 max_points 必填 2–1000，来源数 ×（指标数 + 任务数）× max_points 不超过 10000。指标允许 cpu.usage、gpu.usage、memory.used、swap.used、load.average、disk.used、net.in.rate、net.out.rate、net.total.up、net.total.down、traffic.up、traffic.down、process.count、connections.tcp、connections.udp。探测按 task_ids 查，不能以通用指标绕过任务范围。
+- 按 entity_id、metric_key、task_id 分组。bucket 是 UTC 聚合桶起点，边界按存储分辨率对齐，可早于请求起点。count 为样本数，普通指标为桶均值。不可把空桶补零。loss 是百分比，loss_approximate 为 true 时仅为推断。部分失败无法可靠还原均值时显示 mixed_failures，缺失配对丢包且正负样本混合时 mixed_unknown_loss，均保留空值。
+- current_protocol 是当前配置。存量记录仅有来源、任务 ID 和 Hub 接收时间，无历史目标及探测配置版本。通过任务编辑修改协议、目标或来源列表后，按 history_after 排除变更前及横跨边界的桶。被截断且无可用样本时为 history_boundary。不会删除旧数据。升级前的编辑、在途旧上报和直接数据库变更无法追溯，不能用作历史目标归属证明。需要独立审计的目标请创建新任务 ID。
+- 400 参数或预算错误，401 会话失效，403 范围不可用，503 指标库不可用或查询失败。响应 private, no-store。按账号、节点、任务和时间窗隔离内存状态，切换或撤权后清空、取消旧请求并丢弃迟到响应。错误时不回退到公开数据。

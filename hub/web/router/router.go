@@ -119,6 +119,8 @@ func registerAdminRoutesWithProvisioning(r *gin.Engine, configuration *provision
 	g.GET("/dashboard/ui", platform.DashboardPage)
 	g.GET("/dashboard/ui.js", platform.DashboardScript)
 	g.GET("/dashboard/summary", platform.DashboardSummary)
+	g.GET("/monitoring/probes/:uuid", platform.MonitoringProbes)
+	g.POST("/monitoring/query", platform.MonitoringQuery)
 	g.GET("/docker/ui", platform.DockerPage)
 	g.GET("/docker/ui.js", platform.DockerScript)
 	g.GET("/fabric/ui", platform.FabricPage)

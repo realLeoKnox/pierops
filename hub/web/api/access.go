@@ -50,6 +50,8 @@ func RequirePlatformAccess() gin.HandlerFunc {
 		"GET /api/admin/access/self":                                 true,
 		"GET /api/admin/dashboard/ui":                                true,
 		"GET /api/admin/dashboard/ui.js":                             true,
+		"GET /api/admin/monitoring/probes/:uuid":                     true,
+		"POST /api/admin/monitoring/query":                           true,
 		"GET /api/admin/dashboard/summary":                           true,
 		"GET /api/admin/ops/ui":                                      true,
 		"GET /api/admin/ops/ui.js":                                   true,
