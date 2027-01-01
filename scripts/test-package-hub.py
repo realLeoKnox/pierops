@@ -16,11 +16,12 @@ iid = "sha256:" + "b" * 64
 class CandidateTests(unittest.TestCase):
     def setUp(self):
         self.hub = dict(project="PierOps", stage="acceptance", source_commit=commit,
-                        image_id=iid, os="linux", arch="amd64", notifications=False, user="pierops")
+                        image_id=iid, os="linux", arch="amd64", frontend="legacy", notifications=False, user="pierops")
         self.agent = dict(project="PierOps", stage="acceptance", source_commit=commit,
                           os="linux", arch="arm64")
         self.image = dict(Id=iid, Os="linux", Architecture="amd64",
                           Config=dict(User="pierops", Labels={module["REVISION"]: commit,
+                                                            module["FRONTEND"]: "legacy",
                                                             module["NOTIFICATIONS"]: "false"}))
 
     @patch("subprocess.run")
@@ -35,10 +36,39 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(archive.args[0], ["git", "archive", "--format=tar", commit, *module["INPUTS"]])
             self.assertIs(archive.kwargs["stdout"], image.kwargs["stdin"])
             self.assertEqual(image.args[0][-3:], ["-f", "Dockerfile.hub", "-"])
+            self.assertIn("web/clarity", archive.args[0])
+            self.assertIn("PIEROPS_FRONTEND=legacy", image.args[0])
             self.assertIn("PIEROPS_NOTIFICATIONS=false", image.args[0])
             self.assertIn(module["REVISION"] + "=" + commit, image.args[0])
             manifest, = Path(tmp).glob("bin/releases/pilot-*/BUILD.json")
             self.assertEqual(json.loads(manifest.read_bytes()), self.hub)
+
+    @patch("subprocess.run")
+    @patch("subprocess.check_output")
+    def test_clarity_requires_matching_inputs_label_and_manifest(self, docker, run):
+        build = module["build"]
+        self.image["Config"]["Labels"][module["FRONTEND"]] = "clarity"
+        docker.side_effect = [iid.encode(), json.dumps([self.image])]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(build.__globals__, ROOT=Path(tmp)):
+            build(commit, "false", "clarity")
+            command = run.call_args_list[-1].args[0]
+            self.assertIn("PIEROPS_FRONTEND=clarity", command)
+            self.assertIn(module["FRONTEND"] + "=clarity", command)
+            path, = Path(tmp).glob("bin/releases/pilot-*/BUILD.json")
+            manifest = json.loads(path.read_bytes())
+        docker.side_effect = None
+        docker.return_value = json.dumps([self.image])
+        verify(manifest, commit, "false", self.agent, "clarity")
+        with self.assertRaises(ValueError):
+            verify(manifest, commit, "false", self.agent, "legacy")
+        with self.assertRaises(ValueError):
+            verify(self.hub, commit, "false", self.agent, "clarity")
+        with self.assertRaises(ValueError):
+            build(commit, "false", "unknown")
+        del self.image["Config"]["Labels"][module["FRONTEND"]]
+        docker.return_value = json.dumps([self.image])
+        with self.assertRaises(ValueError):
+            verify(manifest, commit, "false", self.agent, "clarity")
 
     @patch("subprocess.check_output")
     def test_cross_arch_agent_and_wrong_revision(self, docker):

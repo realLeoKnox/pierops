@@ -154,14 +154,14 @@ node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/cl
 | 路径 | 已实现 | 仍保留原实现或暂缺 |
 |---|---|---|
 | / | 默认主题的公开卡片与表格、分组搜索、节点详情、公开记录和按需拨测。公开 WS 请求 get，失败时状态未知 | 自定义首页仍按现有主题选择。Clarity 不插入站点自定义 HTML |
-| /admin/login | 同源密码、可选动态验证码、错误及限流、深浅主题与移动布局。私站未登录访问首页时使用同一登录组件 | 单点登录、受限启动模式继续用原页。通过“原版登录”回退 |
+| /admin/login | 同源密码、可选动态验证码、错误及限流、深浅主题与移动布局。私站未登录访问首页时使用同一登录组件 | 启用 OAuth 或关闭密码登录时保留“其他登录方式”。受限启动模式继续用原页 |
 | /admin/dashboard | 按权限生成导航、切换表格或卡片、节点可用性、账号退出。可带 node 参数。节点详情读取私有资源历史及按任务的拨测序列 | 命令工作台保留原页。个人安全和组合分屏见第四轮 |
 | /admin/dashboard?view=terminal | 按钮发起空 POST 准备，同源 WS 连接，支持键盘、尺寸调整、心跳、手动恢复和结束 | 直达 /terminal 仍用原版。WebSSH 通过 Agent 和 Hub，浏览器不接收 SSH 凭据 |
 | /admin/dashboard?view=files | 授权根、上下级目录、本目录过滤、64 KiB 纯文本预览、下载、新建目录、复制、重命名、删除、分块上传 | 同目录操作，不显示符号链接。无跨目录移动、递归搜索、断点续传或在线编辑 |
 | /admin/dashboard?view=docker | Engine 摘要、含停止容器的列表、详情、即时统计、最近 100 行日志、启停和重启 | 单次采样，需再次选择容器更新。无创建、删除、镜像管理或流式日志 |
 | /admin/dashboard?view=probes | 切换来源节点，按 8 个任务一页对比 1 小时、24 小时或 7 天延迟、丢包及历史边界 | 每个任务最多请求 120 点，列出最近 30 个桶。无主动探测、任务编辑和跨节点合并 |
 
-可见时每 15 秒更新总览及权限，隐藏时取消请求和关闭详情。详情显示打开时的快照，切时间窗重新查询，拨测展开后才读取。登录态与节点信息不写入持久存储，主题偏好例外。前端不代替后端授权。样式和三份品牌 SVG 基于 94136b3 的 Clarity 设计。独立源码位于 [web/clarity](../web/clarity)，单页内联构建使用脚本摘要 CSP。所有脚本和样式随包交付，无外链字体或演示夹具。
+可见时每 15 秒更新总览及权限，隐藏时取消请求和关闭详情。详情显示打开时的快照，切时间窗重新查询，拨测展开后才读取。登录态与节点信息不写入持久存储，仅主题和列表密度例外。前端不代替后端授权。样式和三份品牌 SVG 基于 94136b3 的 Clarity 设计。独立源码位于 [web/clarity](../web/clarity)，单页内联构建使用脚本摘要 CSP。所有脚本和样式随包交付，无外链字体或演示夹具。
 
 ### 工具页操作与限制
 
@@ -172,7 +172,7 @@ node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/cl
 
 ### 第三轮管理页
 
-第 2 节的交接建议对应原始候选。以下是第三轮实际接入范围。均使用 `/admin/dashboard?view=<模块>`。进入后按 Tab 选择控件，Enter 激活，方向键切换下拉项。点击“重新读取”会放弃本页草案。打开页面不会提交变更。五个模块均保留原版专用工作台链接。
+第 2 节的交接建议对应原始候选。以下是第三轮实际接入范围。均使用 `/admin/dashboard?view=<模块>`。进入后按 Tab 选择控件，Enter 激活，方向键切换下拉项。点击“重新读取”会放弃本页草案。打开页面不会提交变更。集成后仅为尚未迁入的操作提供专用入口。
 
 | 模块 | 已接入的流程 | 操作边界 |
 |---|---|---|
@@ -203,6 +203,12 @@ node --input-type=module -e 'import {fixture,scenarios} from "./docs/fixtures/cl
 - 写入前展示作用对象和确认信息。按服务端要求通过 X-2FA-Code 传递动态码，避免进入 URL、日志或本地偏好。
 - 预览、保存期望配置、下发与实际观测分别显示。出现冲突时重新读取并核对，禁止自动重放写操作。
 
+### 集成后的导航与专用入口
+
+- 权限刷新时保留未变的导航与键盘焦点。小屏导航支持 Escape 关闭并返回菜单按钮。普通登录、侧栏、账户安全、授权、注册和站点设置不再常驻旧控制台链接。
+- 命令入口同时检查 ops 模块和 command.exec 或 command.read。仅有文件权限时直接进入文件工具。owner 的专用链接按用途显示，分别用于网络创建与下发、主动巡检、通知策略、身份配置发布及录制清理。仍需服务端授权。
+- 网络拓扑、健康、告警和 Fabric 专用入口传递同一 network 参数。首次无参数时可默认选中列表首项。显式目标必须唯一、有效且存在。失效时从总览重新选择，禁止自动改用第一项。node 参数仍只预选观测节点。
+
 ### 本地构建与离线回归
 
 使用干净检出。[获取脚本](../scripts/fetch-frontend.sh) 会优先复用已有 frontend/package.json。检查本地副本来源，不能假设已有依赖一定完整。原控制台仍需编译，Clarity 复用该锁文件的 esbuild 0.25.4、xterm 和 addon-fit。构建内含两份终端许可声明，未修改依赖锁文件。
@@ -213,17 +219,17 @@ PIEROPS_FRONTEND=clarity make hub
 docker build -f Dockerfile.hub --build-arg PIEROPS_FRONTEND=clarity -t pierops-hub:clarity-local .
 ```
 
-[构建脚本](../scripts/build-frontend.sh) 先适配并构建原主题，再由 [build.mjs](../web/clarity/build.mjs) 构建独立 pierops-clarity.html，一并写入默认主题 dist.tar.zst。旧 TSX 补丁不作用于 Clarity。需支持 AbortSignal.any 等现代浏览器 API。前端测试在独立副本的父目录准备 playwright-core 1.66.1，指定本机 Chrome。测试仅使用拦截的虚构响应，不访问 Hub。可设 CLARITY_SHOTS 为已有本地目录保留截图。
+[构建脚本](../scripts/build-frontend.sh) 先适配并构建原主题，再由 [build.mjs](../web/clarity/build.mjs) 构建独立 pierops-clarity.html，一并写入默认主题 dist.tar.zst。旧 TSX 补丁不作用于 Clarity。需支持 AbortSignal.any 等现代浏览器 API。前端测试在独立副本的父目录准备 playwright-core 1.66.1，指定本机 Chrome。可设 CLARITY_SHOTS 为已有本地目录保留模拟截图。
 
 ```sh
 PIEROPS_FRONTEND=clarity make frontend
-CHROME_BIN="/path/to/chrome" node scripts/test-clarity-browser.mjs
-CHROME_BIN="/path/to/chrome" node scripts/test-clarity-tools.mjs
-CHROME_BIN="/path/to/chrome" node scripts/test-clarity-admin.mjs
-CHROME_BIN="/path/to/chrome" node scripts/test-clarity-four.mjs
+CHROME_BIN="/path/to/chrome" make clarity-check
 make ui-check
+node scripts/check-clarity-handoff.mjs
 (cd hub && GOWORK=off go test -race -count=1 ./web/public ./web/router ./web/platform)
 ```
+
+`clarity-check` 将当前源码重新生成到临时目录，逐字节比较已构建页面和主题包中的页面。前四套 Chrome 脚本在 1440 和 375 像素下拦截请求并返回模拟数据。第五套由 [Go 测试](../hub/web/router/clarity_test.go) 在独立进程使用内存 SQLite、临时指标库与未启用签发的身份服务，调用真实路由，再通过标准输入把响应交给 [浏览器脚本](../scripts/test-clarity-contract.mjs)。只允许预先列出的读取请求，检查全部 21 个响应均被页面使用。覆盖登录态、公开配置、版本、总览、双因素状态、会话、用户策略、身份、注册、审计及 Fabric。没有监听端口、真实 Agent 或外部通知。写操作、动态码验证及 WebSocket 仍须分开验证。
 
 ### 回退与待验项
 
@@ -231,7 +237,24 @@ make ui-check
 
 ## 9. 候选冻结清单
 
-**状态为待复核。** 运行时固定为 0964f77，Hub Git tree 为 `47953859ee9ffdd91b82afb6c7f45694391ba00e`，Agent Git tree 为 `06dcd6e2f339db83ddc6680ddbb569463eaccf4d`。这些是源码对象，不是镜像摘要。第四轮交接提交单独记录，不改运行时，不创建标签。后续前端集成会改变交付物，需要重新固定候选。
+**当前处于冻结准备阶段。** 以 DEVLOG 182 所在提交为本轮集成基线，父提交为 27c16a0。尚未打标签或批准部署。以下 Git 对象用于识别输入，任一变化均需更新差异与回归结果。
+
+| 输入 | 标识 |
+|---|---|
+| Hub 树 | `209bc370ab4916173adced1d62f04289cca6c578` |
+| Agent 树 | `06dcd6e2f339db83ddc6680ddbb569463eaccf4d` |
+| web/clarity 树 | `3bda8cc18595fd2ba7c2c67440a71a4dc439c81b` |
+| scripts 树 | `0a42f114eeaac4dd1d303bba48016fb7c327b9a9` |
+| 上游主题提交 | `0321789bc1989e53df729dfc98bed2a2800c39c6` |
+| 本机 Clarity HTML SHA-256 | `6ade6f843281e93f470105cef99e1e477336a64da5d312bc7d9d0f86387b6066` |
+
+1. 在独立干净检出记录完整提交、工具链及构建参数。执行 `git rev-parse HEAD HEAD:hub HEAD:agent HEAD:web/clarity HEAD:scripts`，复核上表。使用第 8 节检查。不同平台须单独记录产物摘要。
+2. 在有 Docker 的构建环境运行 `PIEROPS_FRONTEND=clarity make hub-candidate`，归档包含 web/clarity。默认 legacy，通知默认关闭。核实 Hub 清单的 frontend、镜像标签 io.pierops.frontend、完整源码提交、镜像 ID 和目标架构。使用 `python3 scripts/package-hub.py --frontend clarity --verify "$HUB_MANIFEST" --agent "$AGENT_MANIFEST"` 核对同版 Agent。旧版无前端标签的镜像不能通过新清单检查，需要重建。
+3. 当前只检查过构建归档输入、脚本参数和模拟镜像元数据。尚缺真实 Docker 构建和镜像内容核验。后续另行批准现场复验，保留登录与退出、分屏撤权、网络跨页与实际下发、旧缓存、回退、真实写入和审计证据。不得使用 HTML 摘要代替镜像或 Agent 摘要。
+
+### 历史后端候选与待复验差异
+
+当时的运行时固定为 0964f77，Hub Git tree 为 `47953859ee9ffdd91b82afb6c7f45694391ba00e`，Agent Git tree 为 `06dcd6e2f339db83ddc6680ddbb569463eaccf4d`。这些是源码对象，不是镜像摘要。第四轮交接提交单独记录，不改运行时，不创建标签。后续前端集成会改变交付物，需要重新固定候选。
 
 ```sh
 git rev-parse 0964f775f3ae2cb94d478f995e82b47c78106abe:hub 0964f775f3ae2cb94d478f995e82b47c78106abe:agent

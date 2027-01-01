@@ -18,13 +18,19 @@ export function formData(form) {
 }
 export function manager(root, render, context) {
   const { view, signal } = context;
-  const legacy = ["fabric-health", "alerts"].includes(view)
-    ? "fabric"
-    : view === "account"
-      ? "dashboard"
-      : view;
-  const fallback = legacy === "settings" ? "/admin/dashboard?legacy=1" : "/api/admin/" + legacy + "/ui";
-  root.innerHTML = `<section class="panel desk admin"><div class="links"><button>重新读取</button><a href="${fallback}">原版专用工作台 ↗</a></div><p role="status"></p><div class="secret" hidden></div><fieldset class="content"></fieldset></section>`;
+  const extra =
+    context.owner &&
+    {
+      fabric: ["fabric", "创建网络与下发计划"],
+      "fabric-health": ["fabric", "主动巡检与调度"],
+      alerts: ["fabric", "通知策略"],
+      identity: ["identity", "配置发布与回执"],
+      audit: ["audit", "录制清理"],
+    }[view];
+  const specialist = extra
+    ? `<a ${extra[0] === "fabric" ? "data-network" : ""} href="/api/admin/${extra[0]}/ui">${extra[1]} ↗</a>`
+    : "";
+  root.innerHTML = `<section class="panel desk admin"><div class="links"><button>重新读取</button><a href="/admin/dashboard">返回总览</a>${specialist}</div><p role="status"></p><div class="secret" hidden></div><fieldset class="content"></fieldset></section>`;
   root.addEventListener("submit", (e) => e.preventDefault(), { signal });
   const box = root.querySelector("fieldset"),
     notice = root.querySelector("p"),
@@ -50,6 +56,11 @@ export function manager(root, render, context) {
   const state = {};
   async function load(message = "", credential = null) {
     const scope = next();
+    const target = root.querySelector("[data-network]");
+    if (target) {
+      target.hidden = true;
+      target.search = "";
+    }
     clear();
     if (credential) reveal(credential);
     notice.textContent = message || "读取中…";
@@ -110,6 +121,8 @@ export function manager(root, render, context) {
     }
     try {
       await render(pane, { ...context, state, signal: scope, get, bind, clear, say, load: () => load() });
+      if (!scope.aborted && target && (target.search || !new URLSearchParams(location.search).has("network")))
+        target.hidden = false;
       if (!scope.aborted && notice.textContent === "读取中…") say("");
     } catch (e) {
       if (scope.aborted) return;

@@ -1,10 +1,11 @@
+import { networkID, pinNetwork } from "./network.js";
 import { esc, reason, time } from "./common.js";
 import { options, path, submit, table } from "./manage.js";
 import { planning } from "./planning.js";
 import { replaceRequest } from "./controls.js";
 
 const base = "/api/admin/fabric";
-const done = "登记已更新。请在原版专用工作台重新预览并下发计划，逐节点核对。";
+const done = "登记已更新。请在“创建网络与下发计划”中重新预览并下发计划，逐节点核对。";
 function observation(root, nodes, selected, { get, signal }) {
   if (!nodes.length) return;
   const ids = nodes.map((n) => [n.uuid, (n.name || "节点") + " · " + n.uuid]);
@@ -41,12 +42,16 @@ export async function fabric(root, ctx) {
     nets = await get(base + "/networks");
   if (!Array.isArray(nets)) throw Error();
   if (!nets.length) {
-    area.textContent = "暂无网络，请在原版专用工作台创建。";
+    area.textContent = "暂无网络，请在“创建网络与下发计划”中创建。";
     return;
   }
-  const net = nets.find((n) => n.id === (state.id ?? nets[0].id));
-  if (!net || !Number.isSafeInteger(net.id) || net.id < 1 || !Number.isSafeInteger(net.revision))
-    throw Error();
+  const net = nets.find((n) => n.id === (state.id ?? networkID() ?? nets[0].id));
+  if (!net) {
+    area.textContent = "指定网络不可用，请从节点总览重新选择。";
+    return;
+  }
+  if (!Number.isSafeInteger(net.id) || net.id < 1 || !Number.isSafeInteger(net.revision)) throw Error();
+  pinNetwork(net.id, ctx.signal);
   const url = base + "/networks/" + net.id;
   const [members, rules] = await Promise.all([get(url + "/allocations"), get(url + "/acls")]);
   // The individual list endpoints do not share a transaction.

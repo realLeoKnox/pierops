@@ -1,5 +1,5 @@
 import { $, api, esc, dashboard, reason } from "./common.js";
-import { readiness, probeChart, tasksFor, link, paths } from "./detail.js";
+import { readiness, probeChart, tasksFor, commands, link, paths } from "./detail.js";
 import { replaceRequest } from "./controls.js";
 import { terminal } from "./terminal.js";
 import { files } from "./files.js";
@@ -13,10 +13,9 @@ import { manager } from "./manage.js";
 import { health } from "./health.js";
 import { account, settings } from "./settings.js";
 export function hasScreen(data, key) {
+  if (key === "ops") return data.modules.includes(key) && data.nodes.some(commands);
   const required = ["alerts", "fabric-health"].includes(key) ? "fabric" : key;
-  return (
-    data.modules.includes(required) && (["ops", "account", "fabric"].includes(key) || data.role === "owner")
-  );
+  return data.modules.includes(required) && (["account", "fabric"].includes(key) || data.role === "owner");
 }
 const screens = new Map(
   Object.entries({

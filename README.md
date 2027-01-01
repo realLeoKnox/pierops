@@ -56,7 +56,9 @@ flowchart TB
 
 ### Clarity 前端（可选）
 
-首批已实现公开状态、登录、私有节点总览、资源和拨测历史。使用 `PIEROPS_FRONTEND=clarity make hub` 构建。默认仍使用原主题。第二轮加入 WebSSH、授权文件管理、Docker 容器和定时拨测工作台。第三轮接入 Fabric 拓扑和成员、机器身份和证书、注册与迁移、账户授权及审计回放。第四轮加入 Fabric 健康、巡检快照对比、告警确认、计划预览与 ACL 增删，以及同节点双窗、个人安全和站点信息设置。按账户和节点权限选择工具，网络计划应用仍从原版专用工作台执行。隐藏页面会关闭终端连接。完整实现范围、构建选项与回退见 [Clarity 前端指南](docs/CLARITY-FRONTEND.md)。本次前端集成未实机验收。
+使用 `PIEROPS_FRONTEND=clarity make hub` 构建。默认主题仍为 legacy。Clarity 已覆盖公开状态、登录、私有监控、分屏工具、Fabric 管理与巡检、机器身份、注册迁移、授权、账户安全和审计。命令执行、网络下发、配置发布和录制清理仍有独立入口。隐藏页面会关闭终端连接。
+
+构建后可用 `CHROME_BIN="/path/to/chrome" make clarity-check` 核对归档、离线交互和 Hub 路由契约。依赖准备、前端选项与候选清单见 [Clarity 开发指南](docs/CLARITY-FRONTEND.md#9-候选冻结清单)。本轮处于冻结准备阶段，未完成实机复验。
 
 ### 选择版本
 

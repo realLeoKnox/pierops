@@ -188,7 +188,7 @@ function project(n, snapshot) {
   };
 }
 function navigation(data) {
-  const nav = $("#nav");
+  const nav = document.createElement("nav");
   nav.innerHTML = '<a class="active" href="/admin/dashboard">▦　节点总览</a>';
   if (view) nav.firstChild.classList.remove("active");
   const tools = toolsFor(data.nodes);
@@ -223,8 +223,11 @@ function navigation(data) {
     if (hasScreen(data, key))
       nav.innerHTML += `<a class="${view === key ? "active" : ""}" href="${link(key)}"><span><i>${icons[key]}</i>${paths[key]}</span>${key === "ops" ? "↗" : ""}</a>`;
   }
-  nav.innerHTML += '<a href="/admin/dashboard?legacy=1">原版控制台 ↗</a>';
+
   nav.querySelector(".active")?.setAttribute("aria-current", "page");
+  const current = $("#nav");
+  nav.id = "nav";
+  if (!current.isEqualNode(nav)) current.replaceChildren(...nav.childNodes);
   $("#role").textContent = data.role;
 }
 let initial = true;
@@ -308,7 +311,7 @@ function fleet(me, settings) {
   document.title = heading + " · PierOps";
   app.innerHTML = `${privateView ? `<aside>${brand}<small>工作台</small><nav id="nav"></nav><div class="account">${esc(me.username)}<strong id="role"></strong></div></aside>` : ""}
   <div class="${privateView ? "workspace" : "public"}">
-    <header>${privateView ? '<button id="menu" aria-label="切换导航">☰</button><b>工作台 / ' + heading + "</b>" : brand}
+    <header>${privateView ? '<button id="menu" aria-controls="nav" aria-expanded="false" aria-label="切换导航">☰</button><b>工作台 / ' + heading + "</b>" : brand}
     <div class="links">${tools}${privateView ? '<a class="btn" href="/">公开状态</a>' + logout : me.logged_in ? '<a class="primary btn" href="/admin/dashboard">管理工作台</a>' : '<a class="primary btn" href="/admin/login">登录工作台</a>'}</div></header>
     <div class="frame"><small>${privateView ? "WORKSPACE / " + (view || "fleet").toUpperCase() : "INFRASTRUCTURE / LIVE OVERVIEW"}</small>
     <div class="heading"><h1>${heading}</h1><span role="status" id="notice"></span></div>
@@ -346,7 +349,34 @@ function fleet(me, settings) {
   };
   if (privateView) {
     $("aside .brand small").textContent = "Clarity 工作台";
-    $("#menu").onclick = () => $("aside").classList.toggle("shown");
+    const menu = $("#menu"),
+      aside = $("aside");
+    function toggle(open) {
+      aside.classList.toggle("shown", open);
+      menu.setAttribute("aria-expanded", String(open));
+      if (open) (aside.querySelector("a[aria-current]") || aside.querySelector("a"))?.focus();
+    }
+    menu.onclick = () => toggle(!aside.classList.contains("shown"));
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape" && aside.classList.contains("shown")) {
+          toggle(false);
+          menu.focus();
+        }
+      },
+      { signal: live.signal },
+    );
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!aside.contains(e.target) && !menu.contains(e.target)) toggle(false);
+      },
+      { signal: live.signal },
+    );
+    matchMedia("(max-width: 1000px)").addEventListener("change", () => toggle(false), {
+      signal: live.signal,
+    });
     $("#logout").onclick = async () => {
       $("#logout").disabled = true;
       try {
@@ -394,22 +424,21 @@ function stop() {
 }
 async function boot() {
   try {
-    const [me, settings] = await Promise.all([
-      api("/api/me", { raw: true, signal: live.signal }),
-      api("/api/public", { signal: live.signal }),
-    ]);
     if (new URLSearchParams(location.search).has("temp_key")) {
       const url = new URL(location.href);
       url.searchParams.delete("temp_key");
       history.replaceState(null, "", url);
     }
+    const [me, settings] = await Promise.all([
+      api("/api/me", { raw: true, signal: live.signal }),
+      api("/api/public", { signal: live.signal }),
+    ]);
     if (location.pathname === "/admin/login" || (!me.logged_in && (privateView || settings.private_site))) {
       if (me.logged_in) location.replace(dashboard);
       else login(settings, location.pathname === "/");
     } else fleet(me, settings);
   } catch {
-    app.innerHTML =
-      '<div class="frame"><h1>暂时无法连接 Hub</h1><a href="">重新加载</a> · <a href="/admin/login?legacy=1">原版登录</a></div>';
+    app.innerHTML = '<div class="frame"><h1>暂时无法连接 Hub</h1><a href="">重新加载</a></div>';
   } finally {
     app.removeAttribute("aria-busy");
   }

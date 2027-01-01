@@ -1758,3 +1758,12 @@
 - 新增 scripts/test-clarity-four.mjs。首跑因文本命中隐藏筛选项而超时，改为定位可见的告警摘要。四套 Chrome 离线脚本均通过 1440 与 375 像素回归，覆盖跨网络拒绝、旧计划、告警冲突、ACL 校验、双终端独立清理、授权变化、绑定取消、会话保护和设置字段隔离。截图仅本地保存。
 - 独立副本离线安装锁定依赖并打包完整主题，归档 HTML 与回归输入逐字节一致。上游构建提示大包和 Browserslist 数据陈旧。Go 1.26.12 编译 Hub，通过 web/public、router、platform、fabric、api/admin、rpc/jsonrpc、internal/access、internal/fabric、database/accounts 九包竞态回归。make ui-check 通过 Python 6、Node 52，交接校验通过 19 页、79 路由引用、20 场景。
 - 浏览器使用模拟接口和连接，真实设备的告警收尾、网络收敛、双终端并发、验证器绑定与会话失效仍需后续联调。未部署、未验收、未合并 main。对应提交为本次提交。
+
+### 182 · 2027-01-01 · Clarity 集成收尾与候选冻结准备
+
+- 基线 27c16a0。web/clarity 清理重复的旧版登录、控制台和管理入口，仅向具备相应动作的节点展示命令入口。管理页统一返回总览，保留有明确用途的专用操作。优化导航刷新、移动菜单键盘关闭和临时分享参数清理。README、ROADMAP、CLARITY-FRONTEND 记录范围、回退与候选输入。
+- 修复跨页后默认选错网络的风险。新增 network.js，拓扑、巡检、告警与 hub/web/platform/fabric.js 共用 network 目标约定。错误、重复或不可见目标不加载其他网络详情。扩充 test-clarity-four 和 test-fabric-lifecycle，覆盖失效目标、跨页选择、按动作导航和焦点保留。
+- hub/web/router/clarity_test.go 与 scripts/test-clarity-contract.mjs 通过标准输入回放 21 个实际 GET 响应。初次测试遇到缺少主题归档、测试网络名称不合法和未初始化指标库导致 public 返回 500，按实际依赖构建主题、改用合法名称并初始化隔离指标库后通过。未修改接口或放宽验证。
+- 修复 scripts/package-hub.py 未归档 Dockerfile 所需 web/clarity 的问题。候选构建、清单、镜像标签和核对命令统一记录前端选项。默认仍为 legacy。新增标签缺失、选项不匹配及打包输入回归。已从暂存树生成 Git 归档并核对 Dockerfile 本地 COPY 来源。
+- 隔离目录重新获取固定上游 0321789，npm ci 离线安装，打包完整主题。保留上游大包与 Browserslist 提示。make clarity-check 通过源码、测试页和归档页面字节比对、四套双宽度 Chrome 模拟回归及真实路由回放。make ui-check 通过 Python 10、Node 53，交接检查通过 19 页、79 路由引用、20 场景。Go 1.26.12 编译 Hub 并通过 13 包竞态回归。
+- 本机 Colima 套接字不存在。未启动虚拟机，镜像标签和清单仅完成脚本模拟，实际容器构建与运行仍待验证。未签发真实证书、未部署、未验收、未创建标签、未合并 main。对应提交为本次提交。

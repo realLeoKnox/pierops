@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: all frontend hub pki-tool config-tool agent net-helper agent-linux hub-candidate stub-frontend test test-race vet fmt-check protocol-check ui-check vuln check-public clean
+.PHONY: all frontend hub pki-tool config-tool agent net-helper agent-linux hub-candidate stub-frontend test test-race vet fmt-check protocol-check ui-check clarity-check vuln check-public clean
 
 all: frontend hub pki-tool config-tool agent net-helper
 
@@ -92,7 +92,21 @@ protocol-check:
 	cmp hub/internal/configkey/file_other.go agent/internal/configkey/file_other.go
 	cmp hub/internal/configkey/file_test.go agent/internal/configkey/file_test.go
 
+# Run after a Clarity build in a disposable checkout. Do not overwrite the artifact under test.
+clarity-check:
+	@test -n "$$CHROME_BIN" && test -x "$$CHROME_BIN" || { echo 'Set CHROME_BIN to a Chrome executable'; exit 1; }
+	@set -eu; page=frontend/dist/pierops-clarity.html; tmp=$$(mktemp -d); trap 'rm -f "$$tmp/page" "$$tmp/dist.tar"; rmdir "$$tmp"' EXIT; \
+	node web/clarity/build.mjs "$$tmp/page"; cmp "$$page" "$$tmp/page"; \
+	zstd -dc hub/web/public/defaultTheme/dist.tar.zst > "$$tmp/dist.tar"; \
+	tar -xOf "$$tmp/dist.tar" ./pierops-clarity.html | cmp - "$$page"
+	node scripts/test-clarity-browser.mjs
+	node scripts/test-clarity-tools.mjs
+	node scripts/test-clarity-admin.mjs
+	node scripts/test-clarity-four.mjs
+	cd hub && GOWORK=off go test -tags claritybrowser -count=1 -run '^TestClarityBrowserContract$$' ./web/router
+
 ui-check:
+	python3 scripts/test-package-hub.py
 	python3 scripts/test-fabric-handoff.py
 	node --check hub/web/platform/docker.js
 	node --check hub/web/platform/ops.js

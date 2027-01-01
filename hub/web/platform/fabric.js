@@ -7,6 +7,12 @@ let observations = new Map(); // uuid -> { state: 'unknown'|'loading'|'ok'|'erro
 let selectedUUID = '';
 let fabricNetworks = [];
 let selectedNetID = 0;
+function networkTarget(networks, selected, query) {
+  const ids = new URLSearchParams(query).getAll('network');
+  if (!selected && !ids.length) return networks[0]?.id || 0;
+  if (!selected && ids.length !== 1) return 0;
+  return networks.find(n => String(n.id) === String(selected || ids[0]))?.id || 0;
+}
 let lastPreviewPlan = null;
 let isOwnerAccount = false;
 let historyPanel, patrolPanel, schedulePanel, overviewPanel;
@@ -1251,9 +1257,14 @@ async function loadNetworks() {
       opt.value = String(net.id);
       sel.appendChild(opt);
     }
-    if (!selectedNetID || !fabricNetworks.some(n => n.id === selectedNetID)) {
-      selectedNetID = fabricNetworks[0].id;
+    const target = networkTarget(fabricNetworks, selectedNetID, location.search);
+    if (!target) {
+      selectedNetID = 0;
+      sel.selectedIndex = -1;
+      setOrchMsg('指定网络不可用，请明确选择网络。', true);
+      return;
     }
+    selectedNetID = target;
     sel.value = String(selectedNetID);
     await loadSelectedNetworkDetails();
   } catch (e) {

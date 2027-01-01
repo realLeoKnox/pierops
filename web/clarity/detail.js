@@ -1,3 +1,4 @@
+import { networkID, networkViews } from "./network.js";
 import { api, esc, fmt, pct, rate, gib, time, reason } from "./common.js";
 
 export const paths = {
@@ -8,7 +9,7 @@ export const paths = {
   settings: "系统设置",
   files: "文件管理",
   probes: "网络探测",
-  ops: "运维工作台",
+  ops: "命令工作台",
   docker: "Docker",
   fabric: "Fabric 网络",
   terminal: "终端",
@@ -17,28 +18,18 @@ export const paths = {
   identity: "机器身份",
   enrollment: "节点注册",
 };
+export function commands(node) {
+  return (
+    node.modules.includes("ops") && node.actions.some((a) => a === "command.exec" || a === "command.read")
+  );
+}
 export function link(key, id) {
-  if (
-    [
-      "workspace",
-      "fabric-health",
-      "alerts",
-      "account",
-      "settings",
-      "terminal",
-      "docker",
-      "files",
-      "probes",
-      "identity",
-      "enrollment",
-      "access",
-      "audit",
-      "fabric",
-    ].includes(key)
-  )
-    return "/admin/dashboard?view=" + key + (id ? "&node=" + encodeURIComponent(id) : "");
-  const base = "/api/admin/" + key + "/ui";
-  return base + (id ? "?node=" + encodeURIComponent(id) : "");
+  if (!Object.hasOwn(paths, key)) throw Error("未知工作台");
+  const url = new URL(key === "ops" ? "/api/admin/ops/ui" : "/admin/dashboard", location.origin);
+  if (key !== "ops") url.searchParams.set("view", key);
+  if (!id && networkViews.includes(key) && networkID() !== null) url.searchParams.set("network", networkID());
+  if (id) url.searchParams.set("node", id);
+  return url.pathname + url.search;
 }
 export function metrics(n) {
   if (!(Date.parse(n.updated_at) > 0)) return [null, null, null];
@@ -168,15 +159,15 @@ export function detail(root, node, isPrivate, parentSignal) {
         const selected = data.nodes.find((n) => n.uuid === node.uuid);
         if (!selected) throw Error();
         const links = selected.modules
-          .filter((k) => ["ops", "docker", "fabric", "terminal"].includes(k))
+          .filter((k) => (k === "ops" ? commands(selected) : ["docker", "fabric", "terminal"].includes(k)))
           .map((k) =>
             k === "terminal" && selected.readiness?.["terminal.open"] !== "ready"
               ? ""
-              : `<a class="btn" href="${esc(link(k, node.uuid))}">${paths[k]} ↗</a>`,
+              : `<a class="btn" href="${esc(link(k, node.uuid))}">${paths[k]}${k === "ops" ? " ↗" : ""}</a>`,
           );
         if (selected.actions.includes("file.read"))
-          links.push('<a class="btn" href="' + esc(link("files", node.uuid)) + '">文件管理 ↗</a>');
-        if (read) links.push('<a class="btn" href="' + esc(link("probes", node.uuid)) + '">网络探测 ↗</a>');
+          links.push('<a class="btn" href="' + esc(link("files", node.uuid)) + '">文件管理</a>');
+        if (read) links.push('<a class="btn" href="' + esc(link("probes", node.uuid)) + '">网络探测</a>');
         if (read && !selected.actions.includes("node.read")) throw Error();
         area.innerHTML =
           `<div class="links">${links.join("")}</div>` +

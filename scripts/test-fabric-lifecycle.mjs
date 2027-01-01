@@ -39,7 +39,7 @@ class Element {
 const spoke = '00000000-0000-4000-8000-000000000002';
 const readyStar = () => ok({network_id:1,base_revision:7,ready:true});
 
-async function page({role = 'owner', write, plan, status, read, star = false, timers = {setTimeout,clearTimeout}} = {}) {
+async function page({search = '', unavailable = false, role = 'owner', write, plan, status, read, star = false, timers = {setTimeout,clearTimeout}} = {}) {
   const ids = new Map([...source('html').matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Element()]));
   const get = id => ids.get(id);
   const writes = [];
@@ -70,10 +70,11 @@ async function page({role = 'owner', write, plan, status, read, star = false, ti
   get('overviewFilter').value = 'all';
   get('alertFilter').value = 'active';
   vm.runInNewContext(bundle, {document:doc, window:new Element(), AbortController, ...timers,
-    URLSearchParams, location:{search:''}, fetch});
+    URLSearchParams, location:{search}, fetch});
   await tick();
   assert.ok(get('statusBox').hidden, get('statusBox').textContent);
-  assert.ok(!get('orchMsg').textContent, get('orchMsg').textContent);
+  if (unavailable) assert.match(get('orchMsg').textContent, /指定网络不可用/);
+  else assert.ok(!get('orchMsg').textContent, get('orchMsg').textContent);
   const action = label => get('memberRows').children[0].children[5].children.find(btn => btn.textContent === label).click();
   return {get, writes, action, doc};
 }
@@ -519,4 +520,15 @@ test('Fabric drops revoked selection and never probes nodes with only file grant
   await get('refreshAllBtn').click();
   await get('refreshOneBtn').click();
   assert.equal(probes.length,1);
+});
+
+test('Fabric handoff keeps the requested network and rejects missing or duplicate IDs', async () => {
+  const {get} = await page({search:'?network=2'});
+  assert.equal(get('netSelect').value, '2');
+  for (const search of ['?network=99','?network=1&network=2','?network=']) {
+    const {get,writes} = await page({search,unavailable:true});
+    assert.equal(get('netSelect').selectedIndex,-1);
+    assert.equal(get('memberRows').children.length,0);
+    assert.equal(writes.length,0);
+  }
 });

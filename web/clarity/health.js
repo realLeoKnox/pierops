@@ -1,3 +1,4 @@
+import { networkID, pinNetwork } from "./network.js";
 import { esc, time, fmt, reason } from "./common.js";
 import { options, table, submit } from "./manage.js";
 import { replaceRequest } from "./controls.js";
@@ -63,14 +64,15 @@ export async function health(root, ctx) {
     root.textContent = "暂无 Fabric 网络";
     return;
   }
-  const net = rows.find((n) => n.network_id === (state.network ?? rows[0].network_id));
+  const net = rows.find((n) => n.network_id === (state.network ?? networkID() ?? rows[0].network_id));
   if (!net) {
-    state.network = null;
-    throw Object.assign(Error(), { status: 409 });
+    root.textContent = "指定网络不可用，请从节点总览重新选择。";
+    return;
   }
   const id = net.network_id,
     url = base + "/networks/" + id;
-  root.innerHTML = `<div class="links"><a href="/admin/dashboard?view=fabric">网络拓扑</a><a href="/admin/dashboard?view=${alerts ? "fabric-health" : "alerts"}">${alerts ? "巡检历史" : "告警中心"}</a></div>
+  pinNetwork(id, ctx.signal);
+  root.innerHTML = `<div class="links"><a href="/admin/dashboard?view=fabric&amp;network=${id}">网络拓扑</a><a href="/admin/dashboard?view=${alerts ? "fabric-health" : "alerts"}&amp;network=${id}">${alerts ? "巡检历史" : "告警中心"}</a></div>
  <p>统计于 ${time(data.as_of)} · 后台巡检${data.paused ? "已暂停" : "未暂停"} · 采样覆盖不代表端到端可达</p>
  <div class="grid health">${rows.map((n) => `<button aria-pressed="${n === net}"><b>${esc(n.name)} · rev ${n.revision}</b><span>${coverage(n)} · ${time(n.evidence?.created_at)}</span><span>未关闭 ${n.active} · 未确认 ${n.unread}</span><small>通知积压 ${fmt(n.queued)} · 投递异常 ${fmt(n.delivery_issues)}</small></button>`).join("")}</div>
  <h2>${esc(net.name)} · ${alerts ? "告警" : "巡检历史"}</h2><div class="history">读取中…</div>`;

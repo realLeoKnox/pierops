@@ -26,7 +26,7 @@ export function login(settings, restricted = false) {
           <div id="error" role="alert"></div><button class="primary">登录</button>
         </form>`
       }
-      <footer><a href="/">查看公开状态</a><a href="/admin/login?legacy=1">原版登录</a></footer>
+      ${settings.oauth_enable || settings.disable_password_login ? '<footer><a href="/admin/login?legacy=1">其他登录方式 ↗</a></footer>' : ""}
       <p class="hint">仅在受信任的站点输入凭据。请勿向他人提供密码或动态验证码。</p></div>
       <footer><small>PIEROPS · WORKSPACE</small><small>CLARITY</small></footer>
     </section></div>`;

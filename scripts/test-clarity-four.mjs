@@ -312,6 +312,24 @@ try {
     }
     await goto("account");
     await wait("未启用");
+    assert.equal(
+      await page.locator('a[href*="legacy="], a[href*="/ops/ui"], #tool a[href*="/ui"]').count(),
+      0,
+    );
+    const currentLink = page.locator('#nav a[aria-current="page"]');
+    if (width === 375) {
+      const menu = page.getByLabel("切换导航");
+      await menu.click();
+      assert.equal(await menu.getAttribute("aria-expanded"), "true");
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.getAttribute("aria-expanded"), "false");
+      assert.equal(await menu.evaluate((e) => e === document.activeElement), true);
+    } else {
+      await currentLink.focus();
+      await page.locator("#refresh").evaluate((b) => b.click());
+      await page.locator("#notice").filter({ hasText: "权限更新于" }).waitFor();
+      assert.equal(await currentLink.evaluate((e) => e === document.activeElement), true);
+    }
     assert.equal(await btn("读取会话").count(), 0);
     await tool.getByLabel("紧凑列表").check();
     for (const finish of [false, true]) {
@@ -359,7 +377,12 @@ try {
     await tool.locator("[name=sitename]").waitFor();
     await wait("操作已提交");
     assert.equal(await tool.locator("[name=sitename]").inputValue(), "New title");
-    await goto("fabric-health");
+    for (const v of ["fabric&network=404", "alerts&network=3&network=3", "fabric-health&network=-1"]) {
+      await goto(v);
+      await wait("指定网络不可用");
+      assert.equal(await tool.locator("a[data-network]:visible,form").count(), 0);
+    }
+    await goto("fabric-health&network=3");
     await wait("已采样 1 / 2");
     await btn("查看快照").click();
     await wait("状态已变化");
@@ -370,7 +393,12 @@ try {
     await wait("快照中的访问规则");
     await wait("未配置");
     await shot("health");
-    await goto("alerts");
+    assert.equal(
+      await tool.locator("a[data-network]").getAttribute("href"),
+      "/api/admin/fabric/ui?network=3",
+    );
+    await tool.getByText("告警中心", { exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get("network"), "3");
     await open("未确认");
     await btn("确认已知悉").click();
     await wait("版本冲突");
@@ -382,12 +410,17 @@ try {
     await open("已关闭");
     await wait("成员退出");
     await shot("alerts");
-    await goto("fabric");
+    await tool.getByText("网络拓扑", { exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get("network"), "3");
     await btn("预览网络计划").click();
     await wait("状态已变化");
     stale = false;
     await btn("预览网络计划").click();
     await wait("Demo FORWARD warning");
+    assert.equal(
+      await tool.getByText("查看网络健康").getAttribute("href"),
+      "/admin/dashboard?view=fabric-health&network=3",
+    );
     await shot("plan");
     await open("访问规则");
     const ports = tool.getByPlaceholder("端口，用逗号分隔");

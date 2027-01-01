@@ -2,14 +2,13 @@ import { esc, reason } from "./common.js";
 import { options, submit, table } from "./manage.js";
 import { replaceRequest } from "./controls.js";
 
-const done = "规则已登记。请重新预览并在原版工作台下发计划，核对实际转发。";
+const done = "规则已登记。请重新预览并在“创建网络与下发计划”中下发计划，核对实际转发。";
 export function planning(area, { signal, get, bind }, { net, url, members, rules }) {
   const plan = area.querySelector(".plan"),
     acl = area.querySelector(".acl");
   const ids = new Map(members.map((m) => [m.node_uuid, m]));
   const next = replaceRequest(signal);
-  plan.innerHTML =
-    '<div class="links"><button>预览网络计划</button><a href="/admin/dashboard?view=fabric-health">查看网络健康</a></div><div class="preview"></div>';
+  plan.innerHTML = `<div class="links"><button>预览网络计划</button><a href="/admin/dashboard?view=fabric-health&amp;network=${net.id}">查看网络健康</a></div><div class="preview"></div>`;
   const out = plan.querySelector(".preview");
   plan.querySelector("button").onclick = async () => {
     const scope = next();
@@ -36,7 +35,7 @@ export function planning(area, { signal, get, bind }, { net, url, members, rules
       )
         throw Object.assign(Error(), { status: 409 });
       out.innerHTML = `<h3>${p.ready ? "计划已就绪" : "计划尚未就绪"} · rev ${p.base_revision} → ${p.target_revision}</h3>
-   <p>仅预览，未下发。应用前需在原版专用工作台再次核对摘要。</p><code>${esc(p.plan_digest)}</code>
+   <p>仅预览，未下发。应用前需在“创建网络与下发计划”中再次核对摘要。</p><code>${esc(p.plan_digest)}</code>
    ${[...(p.errors || []), ...(p.warnings || [])].map((w) => "<p class=warning>" + esc(w) + "</p>").join("")}
    ${table(
      ["节点", "角色", "地址", "Peer 数", "ACL 条数"],
