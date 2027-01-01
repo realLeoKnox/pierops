@@ -6,6 +6,7 @@ const actions = [
   ['file.write', '修改文件', false], ['command.exec', '执行命令', false],
 ];
 let users = [], nodes = [], grants = new Set();
+let draft = null;
 let loading = false, policyReady = false, generation = 0;
 
 function text(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
@@ -13,8 +14,13 @@ function announce(value, error = false) { byId('message').textContent = value; b
 async function request(path, method = 'GET', body) {
   const headers = { 'Content-Type': 'application/json' };
   const otp = byId('otp').value.trim();
-  if (otp && method !== 'GET') headers['X-2FA-Code'] = otp;
-  const response = await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (otp && body?.role) headers['X-2FA-Code'] = otp;
+  const response = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (response.status === 409 && method === 'PUT') {
+    draft = null;
+    policyReady = false;
+    throw new Error('该账户的授权已变更。请重新加载最新策略，核对后再保存。');
+  }
   const result = await response.json();
   if (!response.ok || result.status === 'error') throw new Error(result.message || '请求失败，请检查登录状态和权限。');
   return result.status === 'success' ? result.data : result;
@@ -31,7 +37,7 @@ function renderScope() {
       const cell = document.createElement('td'), boxLabel = document.createElement('label'), input = document.createElement('input');
       const key = `${node.uuid}|${action}`;
       input.type = 'checkbox'; input.setAttribute('aria-label', `${node.name || node.uuid}：${label}`);
-      input.disabled = loading || role === 'disabled' || (role === 'viewer' && !readOnly);
+      input.disabled = loading || !policyReady || role === 'disabled' || (role === 'viewer' && !readOnly);
       input.checked = !input.disabled && grants.has(key);
       input.addEventListener('change', () => input.checked ? grants.add(key) : grants.delete(key));
       boxLabel.append(input); cell.append(boxLabel); row.append(cell);
@@ -42,8 +48,11 @@ function renderScope() {
 }
 async function selectUser() {
   const version = ++generation, id = byId('user').value;
+  draft = null;
+  byId('otp').value = '';
   policyReady = false; byId('save').disabled = true;
   grants = new Set();
+  renderScope();
   const user = users.find(item => item.uuid === id), owner = user?.access_role === 'owner';
   byId('ownerHint').hidden = !owner; byId('policyForm').hidden = owner;
   byId('username').readOnly = Boolean(id); byId('username').value = user?.username || '';
@@ -54,6 +63,12 @@ async function selectUser() {
     try {
       const policy = await request(`/api/admin/access/users/${encodeURIComponent(id)}`);
       if (version !== generation) return;
+      if (policy.user?.uuid !== id || !Number.isSafeInteger(policy.version) || policy.version < 1 ||
+          !['operator','viewer','disabled'].includes(policy.user.access_role)) {
+        throw new Error('授权快照无效，请重新加载。');
+      }
+      draft = {id, version: policy.version};
+      byId('role').value = policy.user.access_role;
       grants = new Set(policy.grants.map(item => `${item.client_uuid}|${item.action}`));
       policyReady = true;
     } catch (error) { if (version === generation) announce(error.message, true); }
@@ -72,6 +87,9 @@ async function refreshAudit() {
   }
 }
 async function load(selected = byId('user').value) {
+  ++generation;
+  draft = null;
+  byId('user').disabled = true;
   loading = true; policyReady = false; byId('save').disabled = true; byId('reload').disabled = true;
   try {
     [users, nodes] = await Promise.all([request('/api/admin/access/users'), request('/api/admin/client/list')]);
@@ -80,7 +98,7 @@ async function load(selected = byId('user').value) {
     select.value = users.some(user => user.uuid === selected) ? selected : '';
     await selectUser(); await refreshAudit();
   } catch (error) { announce(error.message, true); }
-  finally { loading = false; byId('save').disabled = !policyReady; byId('reload').disabled = false; renderScope(); }
+  finally { loading = false; byId('user').disabled = false; byId('save').disabled = !policyReady; byId('reload').disabled = false; renderScope(); }
 }
 byId('user').addEventListener('change', () => { announce(''); selectUser(); });
 byId('role').addEventListener('change', renderScope);
@@ -88,16 +106,24 @@ byId('reload').addEventListener('click', () => { announce(''); load(); });
 byId('policyForm').addEventListener('submit', async event => {
   event.preventDefault(); if (loading || !policyReady) return;
   const id = byId('user').value, role = byId('role').value;
+  if (id ? draft?.id !== id : draft !== null) return;
   const allowed = new Set(actions.filter(([, , readOnly]) => role === 'operator' || (role === 'viewer' && readOnly)).map(([action]) => action));
   const entries = [...grants].map(key => { const [client_uuid, action] = key.split('|'); return { client_uuid, action }; }).filter(item => allowed.has(item.action));
   const body = { role, grants: role === 'disabled' ? [] : entries };
+  if (id) body.expected_version = draft.version;
   if (!id) { body.username = byId('username').value.trim(); body.password = byId('password').value; const length = new TextEncoder().encode(body.password).length; if (length < 12 || length > 72) { announce('密码长度须为 12–72 字节。', true); return; } }
-  loading = true; byId('save').disabled = true;
+  loading = true;
+  for (const key of ['save','reload','user','role']) byId(key).disabled = true;
   try {
     const result = await request(id ? `/api/admin/access/users/${encodeURIComponent(id)}` : '/api/admin/access/users', id ? 'PUT' : 'POST', body);
     byId('password').value = ''; byId('otp').value = ''; announce(id ? '策略已保存。' : '受限账户已创建。');
     await load(id || result.uuid);
   } catch (error) { announce(error.message, true); }
-  finally { loading = false; byId('save').disabled = !policyReady; }
+  finally {
+    loading = false;
+    byId('otp').value = '';
+    for (const key of ['reload','user','role']) byId(key).disabled = false;
+    byId('save').disabled = !policyReady;
+  }
 });
 load();

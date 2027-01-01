@@ -143,7 +143,7 @@ func TestPierOpsOwnerManagementFlow(t *testing.T) {
 	if id, ok := accounts.CheckPassword("new-viewer", password); !ok || id != response.Data.UUID {
 		t.Fatal("New bcrypt user cannot authenticate")
 	}
-	w = roleRequest(r, access.Owner, "PUT", "/api/admin/access/users/"+response.Data.UUID, map[string]any{"role": access.Disabled, "grants": []access.Grant{}})
+	w = roleRequest(r, access.Owner, "PUT", "/api/admin/access/users/"+response.Data.UUID, map[string]any{"role": access.Disabled, "grants": []access.Grant{}, "expected_version": 1})
 	if w.Code != 200 {
 		t.Fatal("Cannot disable restricted user")
 	}
@@ -212,4 +212,53 @@ func TestPierOpsPreviewTokenRevocation(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatal("Preview token survived permission revocation")
 	}
+}
+
+func TestPolicyVersionRESTAndRPC(t *testing.T) {
+	r := operationRouter(t)
+	const path = "/api/admin/access/users/operator"
+	get := func() access.Policy {
+		w := roleRequest(r, access.Owner, "GET", path, nil)
+		var res struct{ Data access.Policy }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return res.Data
+	}
+	if p := get(); p.Version != 1 || len(p.Grants) != 2 {
+		t.Fatal(p)
+	}
+	params := map[string]any{"uuid": "operator", "role": access.Viewer, "grants": []access.Grant{{ClientUUID: "node-b", Action: access.NodeRead}}}
+	put := func(want int) {
+		t.Helper()
+		w := roleRequest(r, access.Owner, "PUT", path, params)
+		if w.Code != want {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	call := func(want int) {
+		t.Helper()
+		w := roleRequest(r, access.Owner, "POST", "/api/rpc2", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "admin:accessSetPolicy", "params": params})
+		var res rpc.JsonRpcResponse
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || want == 0 && res.Error != nil || want != 0 && (res.Error == nil || res.Error.Code != want) {
+			t.Fatal(w.Body.String())
+		}
+	}
+	put(400)
+	call(rpc.InvalidParams)
+	params["expected_version"] = 1
+	put(200)
+	params["role"] = access.Disabled
+	params["grants"] = []access.Grant{}
+	put(409)
+	call(rpc.AlreadyExists)
+	if p := get(); p.Version != 2 || len(p.Grants) != 1 || p.Grants[0].ClientUUID != "node-b" || p.User.AccessRole != access.Viewer {
+		t.Fatal(p)
+	}
+	params["expected_version"] = 2
+	call(0)
+	if p := get(); p.Version != 3 || len(p.Grants) != 0 || p.User.AccessRole != access.Disabled {
+		t.Fatal(p)
+	}
+	put(409)
 }

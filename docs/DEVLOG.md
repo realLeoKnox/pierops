@@ -1712,3 +1712,9 @@
 - Hub web/platform、router 与 api 增加节点探测任务发现和有界私有历史查询。复用 metricstore 的 SeriesBatch，读取前后核验节点存在性、node.read 和当前任务分配。混合越权整批拒绝。响应只含获准序列，无原始标签、任务目标或其他来源。接口样例、错误与缓存规则见 ACCESS。
 - database/models 与 tasks 为探测任务增加默认零的 private_history_after。编辑目标、协议、来源集合时划定私有查询边界。历史存储不含探测配置版本，旧数据与迟到上报无法事后确证归属，不回填虚构版本。未改变公开接口、Agent 协议或旧数据。
 - 独立副本 Go 1.26.12、占位主题、临时 SQLite 与指标库。web/router、web/platform、database/tasks、web/rpc/jsonrpc、internal/metricstore 五包 go test -race -count=1 通过，覆盖隐藏节点、跨来源、三协议、空值与零值、近似丢包、混合失败、预算、任务编辑、撤权及公开隔离。未部署、未实机验收，其他数据库升级未验证。对应提交为本次提交。
+
+### 176 · 2027-01-01 · Clarity 第三轮授权策略并发保护
+
+- 承接私有监控 c95ba0e。database/models、internal/access 与 web/rpc/jsonrpc 增加账户策略版本。单次联表读取角色、授权与版本，REST 和直连 RPC 写入均必须带 expected_version。事务首条条件更新排除 owner 并锁定版本，校验、完整替换、停用撤销会话与变更审计失败一起回滚。过期返回 HTTP 409 或 RPC -32045。
+- web/platform/access.js 绑定草案与当前账户，忽略迟到读取，冲突后停止保存并要求重载。scripts/test-access.mjs 纳入 make ui-check。ACCESS 与 CLARITY-BACKEND-REVIEW 记录样例、错误及兼容边界。旧写入方缺版本会被拒绝，需同步升级。未改公开查询与 Agent 协议。
+- 临时副本 Go 1.26.12、macOS arm64、占位主题，核对 Hub 文件与本地一致。go test -race -count=1 ./... 通过（57 个有测试的包），go vet ./... 通过。并发编辑与审计故障回滚用例另以 -race -count=20 通过。覆盖旧账户迁移、REST/RPC 交叉冲突、禁止无版本覆盖、账户切换、过期草案与验证码清理。make ui-check 通过（Node 52 项、Python 6 项），git diff --cached --check 和 make check-public 通过。未在真实浏览器、外部数据库或服务器验收，未部署、未合并 main。对应提交为本次提交。

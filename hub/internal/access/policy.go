@@ -2,6 +2,7 @@ package access
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -22,9 +23,13 @@ type UserSummary struct {
 	Username   string `json:"username"`
 	AccessRole string `json:"access_role"`
 }
+
+var ErrPolicyConflict = errors.New("policy version conflict, reload before saving")
+
 type Policy struct {
-	User   UserSummary `json:"user"`
-	Grants []Grant     `json:"grants"`
+	Version int64       `json:"version"`
+	User    UserSummary `json:"user"`
+	Grants  []Grant     `json:"grants"`
 }
 
 func validateGrants(db *gorm.DB, role string, grants []Grant) error {
@@ -48,7 +53,7 @@ func validateGrants(db *gorm.DB, role string, grants []Grant) error {
 	return nil
 }
 
-func savePolicy(tx *gorm.DB, meta *rpc.ContextMeta, id, role string, grants []Grant) error {
+func savePolicy(tx *gorm.DB, meta *rpc.ContextMeta, id, role string, grants []Grant, version int64) error {
 	if err := tx.Where("user_uuid = ?", id).Delete(&models.AccessGrant{}).Error; err != nil {
 		return err
 	}
@@ -65,28 +70,40 @@ func savePolicy(tx *gorm.DB, meta *rpc.ContextMeta, id, role string, grants []Gr
 			return err
 		}
 	}
-	details, _ := json.Marshal(map[string]any{"user_uuid": id, "role": role, "grants": grants})
+	details, _ := json.Marshal(map[string]any{"user_uuid": id, "role": role, "grants": grants, "version": version})
 	return tx.Create(&models.OperationAudit{Actor: Actor(meta), Action: "access.policy", Outcome: "changed", Reason: "policy_replaced", Details: string(details), Time: time.Now().UTC()}).Error
 }
 
 // Owner accounts are deliberately immutable through this API, preserving the
 // installation owner and avoiding accidental owner lockout or privilege escalation.
-func (s *Service) ReplacePolicy(meta *rpc.ContextMeta, id, role string, grants []Grant) error {
+func (s *Service) ReplacePolicy(meta *rpc.ContextMeta, id, role string, grants []Grant, expected int64) error {
 	if s.Check(meta, Manage, "") != nil {
 		return ErrDenied
 	}
+	if expected < 1 || expected >= 1<<53-1 {
+		return fmt.Errorf("expected_version must be a positive safe integer")
+	}
 	return s.DB.Transaction(func(tx *gorm.DB) error {
-		var user models.User
-		if tx.Where("uuid = ?", id).First(&user).Error != nil {
-			return fmt.Errorf("user not found")
+		// Acquire the write slot before any reads, including grant validation.
+		// A later failure rolls back the version along with grants and audit.
+		result := tx.Model(&models.User{}).Where("uuid = ? AND access_role <> ? AND policy_version = ?", id, Owner, expected).Update("policy_version", expected+1)
+		if result.Error != nil {
+			return result.Error
 		}
-		if user.AccessRole == Owner {
-			return fmt.Errorf("owner accounts cannot be changed through this API")
+		if result.RowsAffected != 1 {
+			var user models.User
+			if err := tx.Select("access_role").Where("uuid = ?", id).First(&user).Error; err != nil {
+				return fmt.Errorf("user not found")
+			}
+			if user.AccessRole == Owner {
+				return fmt.Errorf("owner accounts cannot be changed through this API")
+			}
+			return ErrPolicyConflict
 		}
 		if err := validateGrants(tx, role, grants); err != nil {
 			return err
 		}
-		return savePolicy(tx, meta, id, role, grants)
+		return savePolicy(tx, meta, id, role, grants, expected+1)
 	})
 }
 
@@ -110,24 +127,35 @@ func (s *Service) CreateUser(meta *rpc.ContextMeta, name, password, role string,
 		if err := tx.Create(&models.User{UUID: id, Username: name, Passwd: hash, AccessRole: role}).Error; err != nil {
 			return fmt.Errorf("failed to create user")
 		}
-		return savePolicy(tx, meta, id, role, grants)
+		return savePolicy(tx, meta, id, role, grants, 1)
 	})
 	return id, err
 }
 
 func (s *Service) GetPolicy(id string) (Policy, error) {
 	policy := Policy{Grants: []Grant{}}
-	var user models.User
-	if err := s.DB.Select("uuid", "username", "access_role").Where("uuid = ?", id).First(&user).Error; err != nil {
+	// One statement keeps the displayed grants, role and version on one snapshot.
+	var rows []struct {
+		UUID, Username, AccessRole string
+		PolicyVersion              int64
+		ClientUUID, Action         *string
+	}
+	err := s.DB.Table("users AS u").Select("u.uuid, u.username, u.access_role, u.policy_version, g.client_uuid, g.action").
+		Joins("LEFT JOIN access_grants AS g ON g.user_uuid = u.uuid").
+		Where("u.uuid = ?", id).Order("g.client_uuid, g.action").Scan(&rows).Error
+	if err != nil {
 		return policy, err
 	}
-	policy.User = UserSummary{user.UUID, user.Username, user.AccessRole}
-	var rows []models.AccessGrant
-	if err := s.DB.Where("user_uuid = ?", id).Order("client_uuid, action").Find(&rows).Error; err != nil {
-		return policy, err
+	if len(rows) == 0 {
+		return policy, gorm.ErrRecordNotFound
 	}
+	first := rows[0]
+	policy.Version = first.PolicyVersion
+	policy.User = UserSummary{first.UUID, first.Username, first.AccessRole}
 	for _, row := range rows {
-		policy.Grants = append(policy.Grants, Grant{row.ClientUUID, row.Action})
+		if row.Action != nil && row.ClientUUID != nil {
+			policy.Grants = append(policy.Grants, Grant{*row.ClientUUID, *row.Action})
+		}
 	}
 	return policy, nil
 }

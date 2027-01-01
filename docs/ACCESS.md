@@ -78,8 +78,8 @@ owner 登录后可访问 `/api/admin/access/ui`，使用账户授权管理页创
 | GET /api/admin/access/self | admin:accessGetSelf | 当前账户，无需参数 |
 | GET /api/admin/access/users | admin:accessListUsers | 返回 UUID、用户名和角色，不包含凭据 |
 | POST /api/admin/access/users | admin:accessCreateUser | username、password、role、grants |
-| GET /api/admin/access/users/:uuid | admin:accessGetPolicy | uuid |
-| PUT /api/admin/access/users/:uuid | admin:accessSetPolicy | uuid、role、grants；替换完整策略 |
+| GET /api/admin/access/users/:uuid | admin:accessGetPolicy | uuid，返回 version |
+| PUT /api/admin/access/users/:uuid | admin:accessSetPolicy | uuid、role、grants、expected_version，按版本替换完整策略 |
 | POST /api/admin/access/audit | admin:accessGetAudit | limit（默认100，上限200）、before（游标ID） |
 
 创建受限账户示例参数（密码为示例占位，实际请求使用自行设置的密码）：
@@ -226,3 +226,28 @@ Agent 的 v2 文件接口用固定文本表示路径超出允许根或不符合�
 - 按 entity_id、metric_key、task_id 分组。bucket 是 UTC 聚合桶起点，边界按存储分辨率对齐，可早于请求起点。count 为样本数，普通指标为桶均值。不可把空桶补零。loss 是百分比，loss_approximate 为 true 时仅为推断。部分失败无法可靠还原均值时显示 mixed_failures，缺失配对丢包且正负样本混合时 mixed_unknown_loss，均保留空值。
 - current_protocol 是当前配置。存量记录仅有来源、任务 ID 和 Hub 接收时间，无历史目标及探测配置版本。通过任务编辑修改协议、目标或来源列表后，按 history_after 排除变更前及横跨边界的桶。被截断且无可用样本时为 history_boundary。不会删除旧数据。升级前的编辑、在途旧上报和直接数据库变更无法追溯，不能用作历史目标归属证明。需要独立审计的目标请创建新任务 ID。
 - 400 参数或预算错误，401 会话失效，403 范围不可用，503 指标库不可用或查询失败。响应 private, no-store。按账号、节点、任务和时间窗隔离内存状态，切换或撤权后清空、取消旧请求并丢弃迟到响应。错误时不回退到公开数据。
+
+## 授权策略并发编辑（Clarity 第三轮）
+
+仅 owner 管理受限账户。以策略详情返回的 role、grants 和 version 为同一份快照，不能用账户列表里的旧角色拼装新草案。以下为脱敏示例。
+
+`GET /api/admin/access/users/demo-user` 返回的 data 对象
+
+```json
+{"user":{"uuid":"demo-user","username":"demo","access_role":"viewer"},"grants":[{"client_uuid":"demo-a","action":"node.read"}],"version":3}
+```
+
+`PUT /api/admin/access/users/demo-user` 提交完整替换，已启用的二次验证仍通过 X-2FA-Code 提交。
+
+```json
+{"role":"viewer","grants":[{"client_uuid":"demo-a","action":"node.read"},{"client_uuid":"demo-a","action":"file.read"}],"expected_version":3}
+```
+
+| 情况 | REST | 直连 RPC 与前端处理 |
+|---|---|---|
+| 成功 | 200，data.version 为 4 | admin:accessSetPolicy 的 params 另带 uuid，成功取 result.version。刷新详情 |
+| 缺少版本或参数非法 | 400 | InvalidParams，先读 admin:accessGetPolicy，不猜默认值 |
+| 策略已被更新 | 409 | AlreadyExists（-32045），停止提交。重新读取、人工核对差异后再保存 |
+| 会话或权限不足 | 401 / 403 | 不重放写请求，按登录、敏感操作与权限上下文处理 |
+
+版本按账户独立计数，已有账户迁移及新账户均从 1 开始。旧写入方须升级。角色、授权集合、版本递增、停用时撤销会话及变更审计同事务提交。授权尝试审计仍独立记录。混用不支持版本控制的旧 Hub 写入方无法保证并发保护。切换用户、刷新或退出时废弃旧草案与验证码，禁止跨账户或跨会话复用。网络超时也须重读确认，切勿把新版本号直接覆盖到旧草案后自动重试。

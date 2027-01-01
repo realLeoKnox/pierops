@@ -47,7 +47,7 @@ func testMeta(role string) *rpc.ContextMeta {
 
 func TestNodeActionRoleAndCredentialBoundaries(t *testing.T) {
 	s := testService(t)
-	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, []Grant{{"node-a", FileRead}, {"node-a", Terminal}}); err != nil {
+	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, []Grant{{"node-a", FileRead}, {"node-a", Terminal}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -69,13 +69,13 @@ func TestNodeActionRoleAndCredentialBoundaries(t *testing.T) {
 		t.Fatal("Expired session accepted")
 	}
 	s.DB.Model(&models.Session{}).Where("uuid = ?", Operator).Update("expires", time.Now().Add(time.Hour))
-	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, nil); err != nil {
+	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, nil, 2); err != nil {
 		t.Fatal(err)
 	}
 	if s.Check(testMeta(Operator), Terminal, "node-a") == nil {
 		t.Fatal("Revoked grant accepted on cached identity")
 	}
-	if err := s.ReplacePolicy(testMeta(Owner), Operator, Disabled, nil); err != nil {
+	if err := s.ReplacePolicy(testMeta(Owner), Operator, Disabled, nil, 3); err != nil {
 		t.Fatal(err)
 	}
 	if s.Check(testMeta(Operator), NodeList, "") == nil {
@@ -101,7 +101,7 @@ func TestPolicyValidationAtomicityAndCredentialRedaction(t *testing.T) {
 	s := testService(t)
 	owner := testMeta(Owner)
 	grants := []Grant{{"node-a", FileRead}}
-	if err := s.ReplacePolicy(owner, Viewer, Viewer, grants); err != nil {
+	if err := s.ReplacePolicy(owner, Viewer, Viewer, grants, 1); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []struct {
@@ -112,7 +112,7 @@ func TestPolicyValidationAtomicityAndCredentialRedaction(t *testing.T) {
 		{Operator, []Grant{{"node-a", "*"}}}, {Operator, []Grant{{"node-a", FileRead}, {"node-a", FileRead}}},
 		{Disabled, grants}, {Owner, nil},
 	} {
-		if s.ReplacePolicy(owner, Viewer, bad.role, bad.grants) == nil {
+		if s.ReplacePolicy(owner, Viewer, bad.role, bad.grants, 2) == nil {
 			t.Fatal("Invalid policy accepted")
 		}
 	}
@@ -120,10 +120,10 @@ func TestPolicyValidationAtomicityAndCredentialRedaction(t *testing.T) {
 	if err != nil || policy.User.AccessRole != Viewer || len(policy.Grants) != 1 {
 		t.Fatalf("Existing policy lost after rejection: %v", err)
 	}
-	if s.ReplacePolicy(owner, Owner, Disabled, nil) == nil {
+	if s.ReplacePolicy(owner, Owner, Disabled, nil, 1) == nil {
 		t.Fatal("Installation owner disabled")
 	}
-	if s.ReplacePolicy(testMeta(Operator), Viewer, Operator, nil) == nil {
+	if s.ReplacePolicy(testMeta(Operator), Viewer, Operator, nil, 2) == nil {
 		t.Fatal("Operator edited another user's permissions")
 	}
 	password := "test-only-long-password"
@@ -148,7 +148,7 @@ func TestPolicyValidationAtomicityAndCredentialRedaction(t *testing.T) {
 
 func TestRPCScopePreflightAndPositionalParameters(t *testing.T) {
 	s := testService(t)
-	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, []Grant{{"node-a", CommandExec}, {"node-a", CommandRead}}); err != nil {
+	if err := s.ReplacePolicy(testMeta(Owner), Operator, Operator, []Grant{{"node-a", CommandExec}, {"node-a", CommandRead}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	meta := testMeta(Operator)
@@ -207,14 +207,14 @@ func TestLegacyOwnerMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var user models.User
-	if db.First(&user, "uuid = ?", "legacy-owner").Error != nil || user.AccessRole != Owner {
+	if db.First(&user, "uuid = ?", "legacy-owner").Error != nil || user.AccessRole != Owner || user.PolicyVersion != 1 {
 		t.Fatal("Existing installation owner lost access after migration")
 	}
 }
 
 func TestNetworkReadGrantAndCrossNodeDenial(t *testing.T) {
 	s := testService(t)
-	if err := s.ReplacePolicy(testMeta(Owner), Viewer, Viewer, []Grant{{"node-a", NetworkRead}}); err != nil {
+	if err := s.ReplacePolicy(testMeta(Owner), Viewer, Viewer, []Grant{{"node-a", NetworkRead}}, 1); err != nil {
 		t.Fatalf("failed to grant network.read to viewer: %v", err)
 	}
 	if err := s.Check(testMeta(Viewer), NetworkRead, "node-a"); err != nil {
@@ -249,5 +249,38 @@ func TestPatrolHasOnlyLiveScopedNetworkRead(t *testing.T) {
 	live = false
 	if s.Check(meta, NetworkRead, "node-a") == nil {
 		t.Fatal("revoked patrol authorized")
+	}
+}
+
+func TestPolicyConcurrentEditorsAndRollback(t *testing.T) {
+	s := testService(t)
+	owner := testMeta(Owner)
+	start := make(chan struct{})
+	result := make(chan error, 2)
+	for _, node := range []string{"node-a", "node-b"} {
+		go func() { <-start; result <- s.ReplacePolicy(owner, Operator, Viewer, []Grant{{node, NodeRead}}, 1) }()
+	}
+	close(start)
+	a, b := <-result, <-result
+	if !(a == nil && b == ErrPolicyConflict || b == nil && a == ErrPolicyConflict) {
+		t.Fatalf("want one commit and one conflict: %v, %v", a, b)
+	}
+	before, err := s.GetPolicy(Operator)
+	if err != nil || before.Version != 2 || len(before.Grants) != 1 || before.User.AccessRole != Viewer {
+		t.Fatal(before, err)
+	}
+	var count int64
+	if err = s.DB.Model(&models.OperationAudit{}).Where("action = ?", "access.policy").Count(&count).Error; err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	if err = s.DB.Migrator().DropTable(&models.OperationAudit{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReplacePolicy(owner, Operator, Disabled, nil, 2); err == nil {
+		t.Fatal("save without audit")
+	}
+	after, err := s.GetPolicy(Operator)
+	if err != nil || after.Version != 2 || after.User != before.User || len(after.Grants) != 1 || after.Grants[0] != before.Grants[0] || s.Check(testMeta(Operator), NodeRead, after.Grants[0].ClientUUID) != nil {
+		t.Fatal("rollback lost grants, session or version", after, err)
 	}
 }

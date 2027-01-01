@@ -2,6 +2,7 @@ package jsonrpc
 
 import (
 	"context"
+	"errors"
 
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/access"
@@ -38,17 +39,21 @@ func adminAccessCreateUser(ctx context.Context, req *rpc.JsonRpcRequest) (any, *
 
 func adminAccessSetPolicy(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
 	var p struct {
-		UUID   string         `json:"uuid"`
-		Role   string         `json:"role"`
-		Grants []access.Grant `json:"grants"`
+		Expected int64          `json:"expected_version"`
+		UUID     string         `json:"uuid"`
+		Role     string         `json:"role"`
+		Grants   []access.Grant `json:"grants"`
 	}
-	if req.BindParams(&p) != nil || p.UUID == "" {
-		return nil, rpc.MakeError(rpc.InvalidParams, "uuid is required", nil)
+	if req.BindParams(&p) != nil || p.UUID == "" || p.Expected < 1 {
+		return nil, rpc.MakeError(rpc.InvalidParams, "uuid and expected_version are required", nil)
 	}
-	if err := access.Default().ReplacePolicy(rpc.MetaFromContext(ctx), p.UUID, p.Role, p.Grants); err != nil {
+	if err := access.Default().ReplacePolicy(rpc.MetaFromContext(ctx), p.UUID, p.Role, p.Grants, p.Expected); err != nil {
+		if errors.Is(err, access.ErrPolicyConflict) {
+			return nil, rpc.MakeError(rpc.AlreadyExists, err.Error(), nil)
+		}
 		return nil, rpc.MakeError(rpc.InvalidParams, err.Error(), nil)
 	}
-	return nil, nil
+	return map[string]any{"version": p.Expected + 1}, nil
 }
 
 func adminAccessGetPolicy(_ context.Context, req *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) {
