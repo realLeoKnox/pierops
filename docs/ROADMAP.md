@@ -5,7 +5,8 @@
 | 用途 | 位置 |
 |---|---|
 | GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
-| Clarity 前端第二轮 | [工具页与回退](CLARITY-FRONTEND.md)，已接入 WebSSH、授权文件、容器及单来源拨测矩阵。待真实联调，组合分屏与管理页仍未替换 |
+| Clarity 前端第三轮 | [管理页边界](CLARITY-FRONTEND.md)，已接入 Fabric 成员、身份与证书、注册与迁移、账户策略和操作审计。尚未实机验证，网络计划、配置发布和录制清理保留原流程 |
+| Clarity 前端第二轮 | [工具页与回退](CLARITY-FRONTEND.md)，已接入 WebSSH、授权文件、容器及单来源拨测矩阵。组合分屏待开发 |
 | Clarity 前端首批 | [开发与回退](CLARITY-FRONTEND.md)，可选公开页、登录、工作台及节点历史。现有运维页保留，未作实机验收 |
 | Clarity 第四轮交接 | [单一前端开发指南](CLARITY-FRONTEND.md)，设计 94136b3、运行时候选 0964f77。提供离线夹具与差异清单，尚未冻结 |
 | 前后端能力对照 | [初始审查和四轮计划](CLARITY-BACKEND-REVIEW.md)，原实现对照点为 150ecfe，最新接口以交接指南及固定源码为准 |

@@ -1741,3 +1741,11 @@
 - scripts/test-clarity-tools.mjs 和既有浏览器回归均在本机 Chrome、1440 与 375 像素、拦截请求的虚构数据下通过。覆盖无权深链接、终端准备与恢复、二进制按键、文本转义、越界条目过滤、分块异常及手动取消、容器确认与迟到日志、只读和撤权。修复末页游标 0 被误拒、离页重复清理、标题插值问题。截图仅本地保存。
 - 临时副本首次复制遗漏部分依赖的 dist，类型检查失败。按上游锁文件 npm ci --offline 后完整前端构建通过，归档 HTML 与离线回归使用的文件逐字节一致。Go 1.26.12 构建 Hub 与 web/public、web/router、web/platform、web/api/terminal、web/docker、web/filemanager 六包竞态通过。make ui-check 通过 Node 52、Python 6，交接校验通过 19 页、79 路由引用、20 场景。
 - 未做真实后端联调、部署、实机验收或 main 合并。切换标签会断开终端。慢上传可能因动态码过期失败，取消不证明 Agent 已清理。分屏和管理页仍待后续开发。对应提交为本次提交。
+
+### 180 · 2027-01-01 · Clarity 第三轮管理工作台
+
+- 基线为开发分支 2296438。web/clarity 在原 dashboard 下增加 fabric、identity、enrollment、access、audit 五个视图和共用的提交确认、请求清理与临时凭据显示。README、ROADMAP、CLARITY-FRONTEND 更新入口及保留流程。未更改 Hub、Agent 接口和默认主题。
+- Fabric 仅向 owner 呈现期望拓扑、ACL 清单、成员分配与配置、密钥登记与轮换、按 revision 移除。非 owner 仅手动查询授权节点观测。身份页面区分模式、连接、证书、Fence、账本及历史记录。迁移保留 UUID，新注册单独签发。凭据仅短时展示。权限页比较完整策略差异，冲突后强制重读。审计按条件查询、显式导出 JSON、只回放录制输出帧。
+- 新增 scripts/test-clarity-admin.mjs。Chrome 离线拦截请求，1440 与 375 像素验证模块拒绝、成员目标与版本、迟到身份记录、证书和迁移请求、PKI 禁用、凭据隐藏、策略冲突、密码与动态码分离、录制转义和撤权。截图发现窄屏表格误用总览的资源标签，已限定样式并增加列名断言。补签发后重读遇 401/403 清空凭据，403 回归通过。前两轮浏览器脚本同样通过，截图仅本地保存。
+- 独立副本复用本地上游源码和锁文件，npm ci --offline 后构建完整 Clarity 主题，归档 HTML 与浏览器回归输入逐字节一致。Go 1.26.12 编译 Hub 并通过十包竞态回归（web/public、router、platform、fabric、enrollment 和 internal/access、machine、audit、fabric、enrollment）。make ui-check 通过 Node 52、Python 6，交接校验通过 19 页、79 路由引用、20 场景。
+- 仍需真实联调验证密钥轮换、Grant 兑换、首次 mTLS、撤销与录制可用性。网络计划下发、ACL 修改、配置发布和录制清理沿用原版。未部署、未验收、未合并 main。对应提交为本次提交。

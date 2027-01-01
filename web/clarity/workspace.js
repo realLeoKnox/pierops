@@ -5,6 +5,12 @@ import { terminal } from "./terminal.js";
 import { files } from "./files.js";
 import { docker } from "./docker.js";
 
+import { fabric } from "./fabric.js";
+import { identity, enrollment } from "./identity.js";
+import { access } from "./access.js";
+import { audit } from "./audit.js";
+import { manager } from "./manage.js";
+const screens = new Map(Object.entries({ fabric, identity, enrollment, access, audit }));
 const modules = new Map([
   ["terminal", ["terminal.open", "terminal", terminal]],
   ["files", ["file.read", "ops", files]],
@@ -13,7 +19,8 @@ const modules = new Map([
 ]);
 const query = new URLSearchParams(location.search);
 const requested = query.get("view");
-export const view = location.pathname === dashboard && modules.has(requested) ? requested : null;
+export const view =
+  location.pathname === dashboard && (modules.has(requested) || screens.has(requested)) ? requested : null;
 function allowed(node, key) {
   const [action, mod] = modules.get(key);
   return node.modules.includes(mod) && node.actions.includes(action);
@@ -28,6 +35,29 @@ export function clearTool() {
   $("#tool")?.replaceChildren();
 }
 export async function mount(data, signal) {
+  if (screens.has(view)) {
+    const permitted = data.modules.includes(view) && (data.role === "owner" || view === "fabric");
+    const scope = data.nodes.filter((n) => view !== "fabric" || n.actions.includes("network.read"));
+    if (!permitted || (view === "fabric" && selected != null && !scope.some((n) => n.uuid === selected))) {
+      clearTool();
+      $("#tool").textContent = "该模块或指定节点不可用。";
+      return;
+    }
+    const key = JSON.stringify([view, data.role, scope.map((n) => [n.uuid, n.name, n.actions])]);
+    if (fingerprint !== key) {
+      clearTool();
+      lifetime = new AbortController();
+      fingerprint = key;
+      manager($("#tool"), screens.get(view), {
+        view,
+        signal: lifetime.signal,
+        nodes: scope,
+        owner: data.role === "owner",
+        selected,
+      });
+    }
+    return;
+  }
   const list = data.nodes.filter((n) => allowed(n, view));
   const id = (selected ??= list[0]?.uuid);
   const root = $("#tool");

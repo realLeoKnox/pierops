@@ -13,7 +13,11 @@ export const paths = {
   enrollment: "节点注册",
 };
 export function link(key, id) {
-  if (["terminal", "docker", "files", "probes"].includes(key))
+  if (
+    ["terminal", "docker", "files", "probes", "identity", "enrollment", "access", "audit", "fabric"].includes(
+      key,
+    )
+  )
     return "/admin/dashboard?view=" + key + (id ? "&node=" + encodeURIComponent(id) : "");
   const base = "/api/admin/" + key + "/ui";
   return base + (id ? "?node=" + encodeURIComponent(id) : "");

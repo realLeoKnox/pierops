@@ -625,54 +625,54 @@ form input {
   .scroll {
     padding: 0;
   }
-  table,
-  tbody,
-  tr,
-  td {
+  #list table,
+  #list tbody,
+  #list tr,
+  #list td {
     display: block;
   }
-  thead {
+  #list thead {
     display: none;
   }
-  tr {
+  #list tr {
     position: relative;
     padding: 12px 14px;
     border-bottom: 1px solid var(--line);
   }
-  td {
+  #list td {
     border: 0;
     padding: 2px 0;
     white-space: normal;
   }
-  td:first-child {
+  #list td:first-child {
     max-width: 65%;
     font-size: 16px;
   }
-  td:nth-child(2),
-  td:nth-child(3) {
+  #list td:nth-child(2),
+  #list td:nth-child(3) {
     display: inline;
     color: var(--muted);
     margin-right: 7px;
   }
-  td:nth-child(4)::before {
+  #list td:nth-child(4)::before {
     content: "CPU　";
   }
-  td:nth-child(5)::before {
+  #list td:nth-child(5)::before {
     content: "内存　";
   }
-  td:nth-child(6)::before {
+  #list td:nth-child(6)::before {
     content: "磁盘　";
   }
-  td:nth-child(7) {
+  #list td:nth-child(7) {
     font-size: 12px;
     color: var(--muted);
   }
-  td:nth-child(8) {
+  #list td:nth-child(8) {
     position: absolute;
     top: 12px;
     right: 14px;
   }
-  td:last-child {
+  #list td:last-child {
     position: absolute;
     top: 68px;
     right: 14px;
@@ -843,4 +843,222 @@ summary {
 }
 .desk .screen .xterm-viewport {
   border-radius: 5px;
+}
+
+/* Clarity administration */
+.admin .content {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.admin .content > div,
+.admin .split > * {
+  min-width: 0;
+}
+.admin h2 {
+  margin: 12px 0;
+}
+.admin .secret {
+  padding: 16px;
+  border: 1px solid var(--warn);
+  border-radius: 12px;
+  background: var(--pale);
+}
+.admin .secret code {
+  display: block;
+  user-select: all;
+  margin: 10px 0;
+}
+.admin form {
+  margin: 14px 0;
+}
+.admin label {
+  margin: 0;
+}
+.admin form :is(input, button) {
+  display: inline-block;
+  width: auto;
+  margin: 0;
+  height: 40px;
+  font-size: 14px;
+}
+.admin input[type="checkbox"] {
+  height: 17px;
+  width: 17px;
+  accent-color: var(--accent);
+}
+.admin form label:has(input:not([type="checkbox"])) {
+  display: grid;
+  gap: 4px;
+}
+.admin .links {
+  align-items: end;
+}
+.admin details {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  margin-top: 10px;
+}
+.admin summary {
+  color: var(--accent);
+  cursor: pointer;
+  white-space: normal;
+}
+.admin summary small {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.admin :is(.split, .checks) {
+  display: grid;
+  gap: 12px;
+}
+.admin .split {
+  grid-template-columns: minmax(205px, 25%) 1fr;
+  gap: 24px;
+}
+.admin .checks {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  margin: 14px 0;
+}
+.admin .checks label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-weight: 400;
+}
+.admin .checks label:has(:disabled) {
+  opacity: 0.55;
+}
+.admin .choices {
+  max-height: 60vh;
+  overflow: auto;
+}
+.admin .choices button,
+.admin .record {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 6px;
+  white-space: normal;
+  padding: 14px;
+}
+.admin .choices small {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.admin .scroll {
+  max-height: 55vh;
+}
+.admin th {
+  position: sticky;
+  top: 0;
+  background: var(--pale);
+}
+.admin td {
+  white-space: normal;
+  min-width: 110px;
+  max-width: 380px;
+}
+.admin td:last-child {
+  min-width: 180px;
+}
+.topology {
+  margin: 18px 0;
+  padding: 24px 14px;
+  background:
+    radial-gradient(var(--line) 1px, transparent 1px) 0 0/16px 16px,
+    var(--bg);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  text-align: center;
+}
+.topology button {
+  position: relative;
+  white-space: normal;
+  min-width: min(180px, 100%);
+  padding: 14px;
+  box-shadow: 0 2px 5px #0c224310;
+}
+.topology b {
+  display: block;
+  font-size: 17px;
+  margin: 4px 0;
+}
+.topology > div:first-child button {
+  background: #2455db;
+  color: white;
+  border-color: #2455db;
+}
+.topology > div:first-child small {
+  color: inherit;
+}
+.topology .branches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 22px 12px;
+  margin-top: 32px;
+  position: relative;
+}
+.branches.linked:not(:empty) {
+  border-top: 1px solid var(--accent);
+  padding-top: 22px;
+}
+.branches.linked:not(:empty)::before,
+.branches.linked button::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  height: 33px;
+  border-left: 1px solid var(--accent);
+}
+.branches.linked button::before {
+  height: 23px;
+}
+@media (max-width: 760px) {
+  .admin .split {
+    grid-template-columns: 1fr;
+  }
+  .admin .choices {
+    max-height: 185px;
+  }
+  .admin .links > * {
+    max-width: 100%;
+  }
+  .admin .content {
+    margin: 0;
+  }
+  .admin .scroll {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .admin table,
+  .admin tr,
+  .admin tbody {
+    display: block;
+  }
+  .admin thead {
+    display: none;
+  }
+  .admin tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .admin tr td {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 6px;
+    max-width: none;
+    min-width: 0;
+    padding: 4px 0;
+    border: 0;
+  }
+  .admin td::before {
+    content: attr(data-title);
+    font-weight: 600;
+    color: var(--muted);
+  }
 }

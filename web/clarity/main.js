@@ -203,8 +203,8 @@ function navigation(data) {
       access: "◈",
       audit: "≡",
     };
-    if (data.modules.includes(key))
-      nav.innerHTML += `<a href="${link(key)}"><span><i>${icons[key]}</i>${paths[key]}</span><span>↗</span></a>`;
+    if (data.modules.includes(key) && (key === "ops" || key === "fabric" || data.role === "owner"))
+      nav.innerHTML += `<a class="${view === key ? "active" : ""}" href="${link(key)}"><span><i>${icons[key]}</i>${paths[key]}</span>${key === "ops" ? "↗" : ""}</a>`;
   }
   nav.innerHTML +=
     '<a href="/api/admin/dashboard/ui">账户安全 ↗</a><a href="/admin/dashboard?legacy=1">原版控制台 ↗</a>';
