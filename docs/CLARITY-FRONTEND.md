@@ -237,11 +237,11 @@ node scripts/check-clarity-handoff.mjs
 
 ## 9. 候选冻结清单
 
-**本轮源码固定为 `8c4163b134f4c3f182d2f96e8e23ed5f765d7642`。** 4cd65f3 的集成基线因版本与备份修复已被替代。现场范围和本批次摘要见 [Muse 实机复验任务书](acceptance/CLARITY-RC-MUSE.md)。未打标签或批准部署。以下 Git 对象用于识别输入，任一变化均需更新差异与回归结果。
+**本轮源码固定为 `dc321e80aa207f716fb11f2dfeb8efcc5a453992`。** 旧批 8c4163b 因恢复和升级问题撤回。现场范围和本批次摘要见 [Muse 实机复验任务书](acceptance/CLARITY-RC-MUSE.md)。未打标签或批准部署。以下 Git 对象用于识别输入，任一变化均需更新差异与回归结果。
 
 | 输入 | 标识 |
 |---|---|
-| Hub 树 | `e6598566581a950f3c1d4f051f00dbc2829773a3` |
+| Hub 树 | `1276d63073ad5c067646dafac15a541fb4fd3dcd` |
 | Agent 树 | `06dcd6e2f339db83ddc6680ddbb569463eaccf4d` |
 | web/clarity 树 | `3bda8cc18595fd2ba7c2c67440a71a4dc439c81b` |
 | scripts 树 | `a46b5a663512220fa8cb332bae4f433ad53b88c8` |

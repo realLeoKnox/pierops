@@ -4,7 +4,7 @@
 
 PierOps 是一套自托管的服务器监控与受控运维平台。安装在 Linux 节点上的 **PierOps Agent** 主动连接 **Hub**。维护者通过浏览器查看节点状态、执行获准的操作、管理 WireGuard 私网，并从审计记录追查操作结果。
 
-> **Clarity 候选 8c4163b 已固定，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
+> **Clarity 候选 dc321e8 已固定，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
 
 [Clarity 前端开发指南](docs/CLARITY-FRONTEND.md) · [快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [Muse 实机复验任务书](docs/acceptance/CLARITY-RC-MUSE.md) · [开发路线](docs/ROADMAP.md)
 
@@ -62,7 +62,7 @@ flowchart TB
 
 ### 选择版本
 
-GitHub 默认分支为 `main`。本轮代码和任务书在 `feature/fabric-batch-inspection`。按 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)取得完整证据要求，运行代码独立检出 [8c4163b](https://github.com/realLeoKnox/pierops/commit/8c4163b134f4c3f182d2f96e8e23ed5f765d7642)。文档提交、旧候选 dcccca4 和旧标签 v0.10.0-rc1 均不用于本轮构建。
+GitHub 默认分支为 `main`。本轮代码和任务书在 `feature/fabric-batch-inspection`。按 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)取得完整证据要求，运行代码独立检出 [dc321e8](https://github.com/realLeoKnox/pierops/commit/dc321e80aa207f716fb11f2dfeb8efcc5a453992)。文档提交、旧候选 dcccca4 和旧标签 v0.10.0-rc1 均不用于本轮构建。
 
 以下命令用于在本机体验开发分支。需要 Git、Docker Engine 和 Docker Compose，首次构建需要联网获取固定版本的上游 Web UI 和构建依赖。
 
@@ -109,7 +109,7 @@ make agent-linux
 
 ## 验收状态与下一步
 
-**Clarity 候选 8c4163b** 的开发侧交付记录、产物摘要和未测项见 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)。在 [前端指南](docs/CLARITY-FRONTEND.md) 核对 19 页接口、构建与回退。本轮未部署或签收，试运行需另行批准。
+**Clarity 候选 dc321e8** 的开发侧交付记录、产物摘要和未测项见 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)。在 [前端指南](docs/CLARITY-FRONTEND.md) 核对 19 页接口、构建与回退。[隔离复验审批书](docs/acceptance/CLARITY-RC-APPROVAL.md)待 Leo 决定。本轮未部署或签收，试运行需另行批准。
 
 以下证据和 RC1.1 隔离任务书对应原候选 **dcccca4**，见[本地验证与交付摘要](docs/acceptance/RC1.1-MUSE.md#本地交付记录)。[现场验收归档](https://github.com/realLeoKnox/pierops/tree/c7e7e9f/docs/acceptance/2026-12-29-rc1-929e07d) 对应旧版 **929e07d**。新版已修正登录、身份状态、文件拒绝响应和终端账户检查，新增网络助手 UID 预检，仍需独立复验。
 

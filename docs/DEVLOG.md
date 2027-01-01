@@ -1790,3 +1790,11 @@
 - CR-02：hub/internal/restorecheck 和 web/backup 共用受限解包、标记、只读 SQLite 完整性及核心表列检查。上传校验成功后才发布，启动重复验证。标准恢复只支持默认主库。无法由结构检查证明备份来源可靠或跨域时间点一致。
 - CR-03：在 migrations.Run、config.SetDb 和模型迁移前读取版本、检查 WAL 并归档，覆盖无版本旧库与自定义外部主库。归档失败停止，迁移全部成功才写标志。
 - 隔离副本复跑原审查样例，真实 DownloadBackup 包恢复成功，三个独立标记与快照均保留，缺库与损坏库上传拒绝。Go 1.26.12 对 database/dbcore、web/backup、web/api/admin、web/install 跑 -race -count=1 通过，含重命名失败回退、中断保护、非 Hub 库、WAL 读回、迁移前结构与失败版本断言。多文件操作不承诺断电原子性。未部署、未实机验收，双架构和完整自检另记。
+
+### 186 · 2027-01-02 · Clarity 重新冻结、独立复查与隔离复验提审
+
+- 只交付运行提交 dc321e80aa207f716fb11f2dfeb8efcc5a453992。更新 README、ROADMAP、CLARITY-FRONTEND、OPERATIONS、CLARITY-RC-MUSE 和本记录，新增 CLARITY-RC-APPROVAL。本文档提交不作为构建输入。对应提交为本次提交。
+- 在冻结副本中以 Go 1.26.12 执行格式、协议、vet、UI（Python 10、Node 53）、make test-race（47 包）和 make vuln 通过。额外对 dbcore、web/backup、web/install 跑竞态通过。双架构编译同时首轮 make test 中 TestFetchResponseBodyLimit、TestFetchPromiseResolvesOnEventLoop、TestAsyncXHRCallbackRunsOnEventLoop 触发 1 秒超时。未改断言及超时，三项各独立重复三次通过，GOFLAGS=-p=1、GOMAXPROCS=3 完整重跑 74 个有测试的包通过。未确证超时根因。
+- 独立临时测试在创建、恢复、再次打开三个进程使用真实导出和上传函数、合成签名密钥及录制，导出后删除测试库录制索引以验证还原。公钥和录制内容一致，合成撤销账本与水位 7 匹配，测试库改成 6 后检查拒绝。仅测试副本使用，未创建生产 CA。
+- 隔离 Colima 复建两架构，检查 OCI 摘要、配置、ELF、版本、页面字节、Agent 与 Helper 内外摘要、四组配对与负对照。离线镜像提取页面通过 Chrome 四套 1440/375 像素回归与本地路由契约。离线包独立解包、7 项及嵌套清单通过，摘要见任务书。临时构建机确认无容器和卷后清理。产物只保留本地。
+- 开发侧未发现阻断限定复验的重大问题。审批待 Leo 决定。跨域恢复、断电场景、实机运行及 G0–G9 仍待现场证据。未部署、未现场验收、未合并 main。

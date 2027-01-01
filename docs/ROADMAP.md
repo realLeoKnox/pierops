@@ -5,7 +5,7 @@
 | 用途 | 位置 |
 |---|---|
 | GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
-| Clarity 候选 8c4163b | [本轮 Muse 任务书与离线摘要](acceptance/CLARITY-RC-MUSE.md)。停止新增功能。仅固定源码与构建批次，未批准现场操作或上线 |
+| Clarity 候选 dc321e8 | [本轮 Muse 任务书与离线摘要](acceptance/CLARITY-RC-MUSE.md)。[隔离复验审批书](acceptance/CLARITY-RC-APPROVAL.md)待 Leo 决定。停止新增功能。仅固定源码与构建批次，未批准现场操作或上线 |
 | Clarity 集成收尾 | [候选冻结清单](CLARITY-FRONTEND.md#9-候选冻结清单)。已核对跨页网络选择、按动作导航、嵌入页面一致性与 21 个 Hub 读取请求。构建交付见上行 |
 | Clarity 前端第四轮 | [网络与账户工作台](CLARITY-FRONTEND.md)，完成巡检历史与告警、计划预览、ACL 增删、组合分屏、个人安全与站点信息。默认主题不变，主动巡检与下发仍沿用原版，尚未实机验证 |
 | Clarity 前端第三轮 | [管理页边界](CLARITY-FRONTEND.md)，已接入 Fabric 成员、身份与证书、注册与迁移、账户策略和操作审计。尚未实机验证，网络计划、配置发布和录制清理保留原流程 |
