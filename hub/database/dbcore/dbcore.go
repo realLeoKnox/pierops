@@ -21,7 +21,7 @@ import (
 )
 
 // zipDirectoryExcluding 将 srcDir 打包为 dstZip，exclude 是绝对路径集合需要排除
-func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) error {
+func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}, external ...string) error {
 	// 规范化排除路径为绝对路径
 	normExclude := make(map[string]struct{}, len(exclude))
 	for p := range exclude {
@@ -104,104 +104,39 @@ func zipDirectoryExcluding(srcDir, dstZip string, exclude map[string]struct{}) e
 	if walkErr != nil {
 		return walkErr
 	}
+	for _, file := range external {
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("invalid external database")
+		}
+		in, err := os.Open(file)
+		if err != nil {
+			return err
+		}
+		actual, err := in.Stat()
+		if err != nil || !os.SameFile(actual, info) {
+			in.Close()
+			return fmt.Errorf("external database changed")
+		}
+		dest, err := zw.Create("external-main.sqlite")
+		if err == nil {
+			_, err = io.Copy(dest, in)
+		}
+		in.Close()
+		if err != nil {
+			return err
+		}
+	}
 	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := out.Sync(); err != nil {
 		return err
 	}
 	if err := out.Close(); err != nil {
 		return err
 	}
 	complete = true
-	return nil
-}
-
-// removeAllInDirExcept 删除 dir 下除 exclude 指定绝对路径外的所有文件和文件夹
-func removeAllInDirExcept(dir string, exclude map[string]struct{}) error {
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	normExclude := make(map[string]struct{}, len(exclude))
-	for p := range exclude {
-		abs, _ := filepath.Abs(p)
-		normExclude[abs] = struct{}{}
-	}
-	entries, err := os.ReadDir(absDir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		full := filepath.Join(absDir, e.Name())
-		if _, ok := normExclude[full]; ok {
-			continue
-		}
-		if err := os.RemoveAll(full); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// unzipToDir 将 zipPath 解压到 dstDir，包含路径遍历保护
-func unzipToDir(zipPath, dstDir string) error {
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-
-	if err := os.MkdirAll(dstDir, 0700); err != nil {
-		return err
-	}
-	absDst, _ := filepath.Abs(dstDir)
-
-	if len(zr.File) == 0 || len(zr.File) > 100000 {
-		return fmt.Errorf("invalid restore entry count")
-	}
-	var remaining uint64 = 4 << 30
-	for _, f := range zr.File {
-		if f.UncompressedSize64 > remaining {
-			return fmt.Errorf("restore exceeds size limit")
-		}
-		remaining -= f.UncompressedSize64
-		if !f.Mode().IsRegular() && !f.FileInfo().IsDir() {
-			return fmt.Errorf("unsupported restore entry")
-		}
-
-		// 构造目标路径并做路径遍历保护
-		cleanName := filepath.Clean(f.Name)
-		targetPath := filepath.Join(absDst, cleanName)
-		if !strings.HasPrefix(targetPath, absDst+string(os.PathSeparator)) && targetPath != absDst {
-			return fmt.Errorf("illegal file path in zip: %s", f.Name)
-		}
-		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(targetPath, 0700); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0700); err != nil {
-			return err
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		out, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		if _, err := io.Copy(out, rc); err != nil {
-			out.Close()
-			rc.Close()
-			return err
-		}
-		if err := out.Close(); err != nil {
-			rc.Close()
-			return err
-		}
-		rc.Close()
-	}
 	return nil
 }
 
@@ -226,11 +161,6 @@ const (
 // versionID 是当前构建的版本标识，由 SetVersionID 在 Initialize 前注入。
 var versionID string
 
-// dbFileExistedAtStartup 记录本次进程启动、打开数据库之前 komari.db 是否已存在，
-// 用于区分“全新安装”与“从旧版升级（无版本标记）”。在 doInitialize 打开数据库
-// 之前采集。
-var dbFileExistedAtStartup bool
-
 // SetVersionID 设置当前构建的版本标识（通常为 CurrentVersion+"-"+VersionHash），
 // 用于版本升级检测与自动备份。应在 Initialize() 之前调用；为空则跳过升级备份。
 func SetVersionID(id string) {
@@ -244,71 +174,6 @@ func resolveDatabaseFile() string {
 		dbFile = "./data/komari.db"
 	}
 	return dbFile
-}
-
-// backupOnVersionUpgrade 在检测到版本升级时，把当前 ./data 打包到
-// ./data/backup/upgrade-{time}.zip，便于升级（含 metrics 迁移）异常时回滚。
-//
-// 版本标识存放于配置库（configs 表，键 system_version），因此本函数必须在
-// config.SetDb 之后、一次性 metrics 迁移（InitStores）之前调用。
-//
-// 触发规则：
-//   - versionID 为空：跳过（未注入版本，如部分测试场景）。
-//   - 配置中无版本且启动前无数据库文件：全新安装，仅写版本，不备份。
-//   - 配置中无版本但启动前已有数据库文件：从无版本标记的旧稳定版升级，备份。
-//   - 配置中版本与当前不同：版本升级，备份。
-//   - 配置中版本与当前一致：无需备份。
-//
-// 备份失败不阻止启动，但打印明确错误；备份成功（或无需备份）后写入/更新版本。
-func backupOnVersionUpgrade() {
-	if versionID == "" {
-		return
-	}
-
-	prevVersion, readErr := config.GetAs[string](SystemVersionKey)
-	prevVersion = strings.TrimSpace(prevVersion)
-	versionRecorded := readErr == nil && prevVersion != ""
-
-	// 版本未变化，无需备份。
-	if versionRecorded && prevVersion == versionID {
-		return
-	}
-
-	// 全新安装：配置中无版本且启动前无数据库文件，直接写版本不备份。
-	if !versionRecorded && !dbFileExistedAtStartup {
-		writeVersionMarker()
-		return
-	}
-
-	// 需要备份（升级或从旧稳定版首次带版本标记启动）。
-	// 先做一次 WAL checkpoint，确保 komari.db 主文件包含最新数据，
-	// 避免备份出的库缺少仍留在 -wal 中的写入。
-	if instance != nil {
-		instance.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
-	}
-
-	backupDir := filepath.Join(".", "data", "backup")
-	if err := os.MkdirAll(backupDir, 0700); err != nil {
-		logger.Errorf("dbcore", "[upgrade-backup] failed to create backup dir: %v", err)
-		return
-	}
-	tsName := time.Now().UTC().Format("20060102-150405")
-	bakPath := filepath.Join(backupDir, fmt.Sprintf("upgrade-%s.zip", tsName))
-	backupZipPath := filepath.Join(".", "data", "backup.zip")
-	if zipErr := zipDirectoryExcluding("./data", bakPath, map[string]struct{}{backupZipPath: {}, backupDir: {}}); zipErr != nil {
-		logger.Errorf("dbcore", "[upgrade-backup] failed to backup ./data before upgrade (from %q to %q): %v", prevVersion, versionID, zipErr)
-		return
-	}
-	logger.Infof("dbcore", "[upgrade-backup] ./data backed up to %s before upgrade (from %q to %q)", bakPath, prevVersion, versionID)
-
-	writeVersionMarker()
-}
-
-// writeVersionMarker 将当前 versionID 写入配置库。
-func writeVersionMarker() {
-	if err := config.Set(SystemVersionKey, versionID); err != nil {
-		logger.Errorf("dbcore", "[upgrade-backup] failed to persist version marker: %v", err)
-	}
 }
 
 func buildSQLiteDSN(databaseFile string) string {
@@ -378,79 +243,6 @@ func Close() error {
 	return sqlDB.Close()
 }
 
-// Stage and read all entries (including their CRCs) before touching the existing files.
-// data may be a volume mount, so the final replacement cannot rename the directory itself.
-func restorePendingBackup() error {
-	const input = "data/backup.zip"
-	const dir = "data/backup"
-	info, err := os.Lstat(input)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("invalid restore input")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	parent, err := os.Lstat(dir)
-	if err != nil || !parent.IsDir() {
-		return fmt.Errorf("invalid restore backup directory")
-	}
-	stage, err := os.MkdirTemp(dir, ".stage-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	if err := unzipToDir(input, stage); err != nil {
-		return fmt.Errorf("stage restore: %w", err)
-	}
-	files, err := os.ReadDir(stage)
-	if err != nil {
-		return err
-	}
-	hasData := false
-	for _, f := range files {
-		if strings.EqualFold(f.Name(), "backup") || strings.EqualFold(f.Name(), "backup.zip") {
-			return fmt.Errorf("reserved restore path")
-		}
-		if f.Name() != "komari-backup-markup" && !f.IsDir() {
-			hasData = true
-		}
-	}
-	if !hasData {
-		return fmt.Errorf("missing restore data")
-	}
-	if _, err := os.Lstat("data/komari.db"); err == nil {
-		if db, err := os.Lstat(filepath.Join(stage, "komari.db")); err != nil || !db.Mode().IsRegular() || db.Size() == 0 {
-			return fmt.Errorf("missing replacement database")
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	exclude := map[string]struct{}{input: {}, dir: {}}
-	dst := filepath.Join(dir, "pre-restore-"+time.Now().UTC().Format("20060102-150405.000000000")+".zip")
-	if err := zipDirectoryExcluding("data", dst, exclude); err != nil {
-		return fmt.Errorf("archive before restore: %w", err)
-	}
-	logger.Infof("dbcore", "[restore] current data zipped to %s", dst)
-	if err := removeAllInDirExcept("data", exclude); err != nil {
-		return err
-	}
-	for _, f := range files {
-		if f.Name() == "komari-backup-markup" {
-			continue
-		}
-		if err := os.Rename(filepath.Join(stage, f.Name()), filepath.Join("data", f.Name())); err != nil {
-			return err
-		}
-	}
-	return os.Remove(input)
-}
-
 func doInitialize() error {
 	var err error
 	if err := restorePendingBackup(); err != nil {
@@ -460,9 +252,12 @@ func doInitialize() error {
 	// 记录“打开数据库之前”komari.db 是否已存在，用于区分全新安装与旧版升级。
 	// 必须在（可能的）恢复逻辑之后、gorm.Open 之前采集：恢复会解压出旧库，
 	// gorm.Open 会创建空库。
-	if _, statErr := os.Stat(resolveDatabaseFile()); statErr == nil {
-		dbFileExistedAtStartup = true
+	dbPath, _, _ := strings.Cut(strings.TrimPrefix(resolveDatabaseFile(), "file:"), "?")
+	_, statErr := os.Stat(dbPath)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
 	}
+	existing := statErr == nil
 
 	logConfig := &gorm.Config{
 		Logger:  logger.NewGormLogger(),
@@ -492,20 +287,21 @@ func doInitialize() error {
 			_ = sqlDB.Close()
 			return fmt.Errorf("failed to connect to SQLite3 database: %w", err)
 		}
-		if err := instance.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
-			logger.Errorf("dbcore", "Failed to checkpoint SQLite WAL at startup: %v", err)
-		}
 	default:
 		return fmt.Errorf("unsupported database type: %s (supported: %s)", flags.DatabaseType, flags.SupportedDatabaseTypes())
 	}
+	if err := migrate(instance, existing, versionID, runMigrations); err != nil {
+		_ = Close()
+		return err
+	}
+	return nil
+}
+
+func runMigrations(instance *gorm.DB) error {
 	if err := migrations.Run(migrations.Context{DB: instance}); err != nil {
 		return fmt.Errorf("failed to run startup migrations: %w", err)
 	}
 	config.SetDb(instance)
-
-	// 配置库就绪后、执行后续 AutoMigrate 之前：
-	// 基于配置中的版本标记检测升级并自动备份 ./data，便于回滚。
-	backupOnVersionUpgrade()
 
 	// 自动迁移模型
 	//
@@ -517,7 +313,7 @@ func doInitialize() error {
 	// metric store 的读写 DTO 和旧表导入 DTO 保留在 models 包中。
 	// models.TrafficReportNotification 同样仅为旧数据库兼容保留，不再建表。
 
-	err = instance.AutoMigrate(
+	err := instance.AutoMigrate(
 		&models.User{},
 		&models.AccessGrant{},
 		&models.OperationAudit{},
@@ -537,13 +333,13 @@ func doInitialize() error {
 	if err := instance.AutoMigrate(
 		&models.Session{},
 	); err != nil {
-		logger.Errorf("dbcore", "Failed to create Session table, it may already exist: %v", err)
+		return fmt.Errorf("migrate sessions: %w", err)
 	}
 	if err := instance.AutoMigrate(
 		&models.Task{},
 		&models.TaskResult{},
 	); err != nil {
-		logger.Errorf("dbcore", "Failed to create Task and TaskResult table, it may already exist: %v", err)
+		return fmt.Errorf("migrate tasks: %w", err)
 	}
 
 	return nil

@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 )
@@ -39,6 +41,15 @@ func copyWhitelistedFilesFrom(dataDir, tempDir string) error {
 		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
 			continue
 		}
+		if relPath == "metrics.db" {
+			if info.IsDir() {
+				return fmt.Errorf("expected SQLite metrics file")
+			}
+			if err := snapshotMetrics(src, filepath.Join(tempDir, relPath)); err != nil {
+				return fmt.Errorf("snapshot metrics: %w", err)
+			}
+			continue
+		}
 		if info.IsDir() {
 			if err := copyDir(src, filepath.Join(tempDir, relPath)); err != nil {
 				return fmt.Errorf("copy whitelist dir %s: %v", relPath, err)
@@ -74,4 +85,20 @@ func copyDir(srcDir, dstDir string) error {
 		}
 		return copyFile(path, dst)
 	})
+}
+
+// Copying just the main file loses committed rows still in the WAL.
+func snapshotMetrics(src, dst string) error {
+	path, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_busy_timeout=5000"}
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec("VACUUM INTO ?", dst)
+	return err
 }

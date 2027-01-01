@@ -2,21 +2,20 @@
 package backup
 
 import (
-	"archive/zip"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/komari-monitor/komari/cmd/flags"
+	"github.com/komari-monitor/komari/internal/restorecheck"
 )
 
 var restoreMutex sync.Mutex
 
-const (
-	MaxArchiveSize    int64 = 4 << 30 // 4 GiB
-	maxArchiveEntries       = 100_000
-)
+const MaxArchiveSize = restorecheck.MaxBytes
 
 // RestoreLock serializes staging a backup until the caller releases it.
 // A successful restore must hold this lock until the process restarts so a
@@ -52,6 +51,13 @@ func (l *RestoreLock) SaveUploadedBackup(file io.Reader, filename string) error 
 	if !strings.HasSuffix(strings.ToLower(filename), ".zip") {
 		return fmt.Errorf("uploaded file must be a ZIP archive")
 	}
+	if flags.DatabaseFile != "" {
+		target, err := filepath.Abs(flags.DatabaseFile)
+		standard, e := filepath.Abs("data/komari.db")
+		if err != nil || e != nil || target != standard {
+			return fmt.Errorf("web restore requires default database path")
+		}
+	}
 	if err := os.MkdirAll("./data", 0755); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
@@ -82,57 +88,17 @@ func (l *RestoreLock) SaveUploadedBackup(file io.Reader, filename string) error 
 	}
 
 	finalPath := filepath.Join(".", "data", "backup.zip")
-	if err := os.Remove(finalPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove previous backup: %w", err)
-	}
-	if err := os.Rename(tempPath, finalPath); err == nil {
-		return nil
-	}
-	in, err := os.Open(tempPath)
-	if err != nil {
-		return fmt.Errorf("prepare backup file: %w", err)
-	}
-	defer in.Close()
-	out, err := os.Create(finalPath)
-	if err != nil {
-		return fmt.Errorf("create backup file: %w", err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return fmt.Errorf("write backup file: %w", err)
-	}
-	if err := out.Close(); err != nil {
-		return fmt.Errorf("close backup file: %w", err)
+	if err := os.Rename(tempPath, finalPath); err != nil {
+		return fmt.Errorf("publish validated archive: %w", err)
 	}
 	return nil
 }
 
-// ValidateArchive checks the backup marker and bounds archive expansion before
-// the startup restore path extracts it into data/.
 func ValidateArchive(path string) error {
-	reader, err := zip.OpenReader(path)
+	dir, err := os.MkdirTemp("", "pierops-validate-")
 	if err != nil {
-		return fmt.Errorf("open backup archive: %w", err)
+		return err
 	}
-	defer reader.Close()
-
-	if len(reader.File) > maxArchiveEntries {
-		return fmt.Errorf("backup archive has too many files: %d", len(reader.File))
-	}
-
-	var expandedSize uint64
-	hasMarkup := false
-	for _, entry := range reader.File {
-		if entry.Name == "komari-backup-markup" {
-			hasMarkup = true
-		}
-		if entry.UncompressedSize64 > uint64(MaxArchiveSize) || expandedSize > uint64(MaxArchiveSize)-entry.UncompressedSize64 {
-			return fmt.Errorf("backup archive expands beyond the %d byte limit", MaxArchiveSize)
-		}
-		expandedSize += entry.UncompressedSize64
-	}
-	if !hasMarkup {
-		return fmt.Errorf("invalid backup file: missing komari-backup-markup file")
-	}
-	return nil
+	defer os.RemoveAll(dir)
+	return restorecheck.Stage(path, dir)
 }
