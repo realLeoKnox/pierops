@@ -4,9 +4,9 @@
 
 PierOps 是一套自托管的服务器监控与受控运维平台。安装在 Linux 节点上的 **PierOps Agent** 主动连接 **Hub**。维护者通过浏览器查看节点状态、执行获准的操作、管理 WireGuard 私网，并从审计记录追查操作结果。
 
-> **RC1.1 稳定化中，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
+> **Clarity 候选 8c4163b 已固定，尚未批准生产上线。** 旧版现场发现已有修复，仍需用新候选复验。默认 Docker 配置只启动 Hub 管理入口，完整运维需要单独配置机器身份和节点策略。
 
-[Clarity 前端开发指南](docs/CLARITY-FRONTEND.md) · [快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [实机验收任务书](docs/acceptance/RC1.1-MUSE.md) · [开发路线](docs/ROADMAP.md)
+[Clarity 前端开发指南](docs/CLARITY-FRONTEND.md) · [快速开始](#快速开始) · [安全接入](#安全接入) · [核心审查报告](docs/acceptance/RC1-REVIEW.md) · [Muse 实机复验任务书](docs/acceptance/CLARITY-RC-MUSE.md) · [开发路线](docs/ROADMAP.md)
 
 ## 当前能做什么
 
@@ -58,11 +58,11 @@ flowchart TB
 
 使用 `PIEROPS_FRONTEND=clarity make hub` 构建。默认主题仍为 legacy。Clarity 已覆盖公开状态、登录、私有监控、分屏工具、Fabric 管理与巡检、机器身份、注册迁移、授权、账户安全和审计。命令执行、网络下发、配置发布和录制清理仍有独立入口。隐藏页面会关闭终端连接。
 
-构建后可用 `CHROME_BIN="/path/to/chrome" make clarity-check` 核对归档、离线交互和 Hub 路由契约。依赖准备、前端选项与候选清单见 [Clarity 开发指南](docs/CLARITY-FRONTEND.md#9-候选冻结清单)。本轮处于冻结准备阶段，未完成实机复验。
+构建后可用 `CHROME_BIN="/path/to/chrome" make clarity-check` 核对归档、离线交互和 Hub 路由契约。依赖准备、前端选项与候选清单见 [Clarity 开发指南](docs/CLARITY-FRONTEND.md#9-候选冻结清单)。已固定本轮构建输入，未完成实机复验。
 
 ### 选择版本
 
-GitHub 默认分支为 `main`。本轮 RC1.1 的开发代码和最新验收文档在 `feature/fabric-batch-inspection`。如需复现实机验收，按[任务书](docs/acceptance/RC1.1-MUSE.md)独立检出 [`dcccca4`](https://github.com/realLeoKnox/pierops/commit/dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8)。旧标签 `v0.10.0-rc1` 属于早期版本。
+GitHub 默认分支为 `main`。本轮代码和任务书在 `feature/fabric-batch-inspection`。按 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)取得完整证据要求，运行代码独立检出 [8c4163b](https://github.com/realLeoKnox/pierops/commit/8c4163b134f4c3f182d2f96e8e23ed5f765d7642)。文档提交、旧候选 dcccca4 和旧标签 v0.10.0-rc1 均不用于本轮构建。
 
 以下命令用于在本机体验开发分支。需要 Git、Docker Engine 和 Docker Compose，首次构建需要联网获取固定版本的上游 Web UI 和构建依赖。
 
@@ -109,7 +109,7 @@ make agent-linux
 
 ## 验收状态与下一步
 
-**前端交接与冻结准备**使用运行时 [0964f77](https://github.com/realLeoKnox/pierops/commit/0964f775f3ae2cb94d478f995e82b47c78106abe)，配套 [19 页接口指南、离线夹具和待复验差异](docs/CLARITY-FRONTEND.md)。尚未正式冻结、部署或现场签收。前端设计参考固定在 main 的 94136b3，开发源码仍取开发分支。
+**Clarity 候选 8c4163b** 的开发侧交付记录、产物摘要和未测项见 [Muse 任务书](docs/acceptance/CLARITY-RC-MUSE.md)。在 [前端指南](docs/CLARITY-FRONTEND.md) 核对 19 页接口、构建与回退。本轮未部署或签收，试运行需另行批准。
 
 以下证据和 RC1.1 隔离任务书对应原候选 **dcccca4**，见[本地验证与交付摘要](docs/acceptance/RC1.1-MUSE.md#本地交付记录)。[现场验收归档](https://github.com/realLeoKnox/pierops/tree/c7e7e9f/docs/acceptance/2026-12-29-rc1-929e07d) 对应旧版 **929e07d**。新版已修正登录、身份状态、文件拒绝响应和终端账户检查，新增网络助手 UID 预检，仍需独立复验。
 

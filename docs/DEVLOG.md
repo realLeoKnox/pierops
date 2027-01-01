@@ -1774,3 +1774,11 @@
 - Dockerfile.hub、scripts/package-hub.py 及测试改为候选编译时将完整 Git SHA 注入 utils.VersionHash。保留兼容版本号。前端在构建机原生平台生成，Hub 和配置工具使用目标架构。默认前端和通知选项不变。
 - 因版本变化会触发数据归档，复查 hub/database/dbcore。快照文件改为 0600 排他创建，拒绝跟随链接，清除失败残件。原先恢复前快照失败后仍会清理数据，改为先在备份目录内暂存并检查 ZIP，保护既有归档，成功保存快照后才能替换。拒绝失效输入并保留原包。最终按顶层条目替换，不具备跨文件原子性，仍须停写并另做分域备份。
 - scripts/test-package-hub.py 四项通过。Go 1.26.12 在临时目录验证恢复成功、归档权限、越界与保留路径、缺库、快照失败和原件保留。database/dbcore、web/backup、web/api/admin、web/router、web/public、internal/server 六包竞态回归通过。修复后须从本次提交重新制作全部产物，未运行 Hub 或 Agent，未部署或验收。对应提交为本次提交。
+
+### 184 · 2027-01-01 · Clarity 双架构构建、冻结审查与 Muse 交接
+
+- 固定运行代码 8c4163b134f4c3f182d2f96e8e23ed5f765d7642。仅更新 README、ROADMAP、CLARITY-FRONTEND、DEVLOG 与 docs/acceptance/CLARITY-RC-MUSE.md。交接提交不用于重建。未新增产品功能，未打标签。
+- 用隔离 Colima 与 Docker 29.5.2 构建 Linux arm64、amd64 的 Hub 镜像，Clarity 开启、通知关闭。amd64 首次在默认模拟器执行 go mod download 时 Go runtime 崩溃，改用本机已有 Rosetta 后同一提交重建成功。上游 npm 弃用、大包及 Browserslist 警告保留。仅检查本地离线镜像，未启动业务容器，导出后确认容器和卷为空，已移除临时构建机。
+- 用 Go 1.26.12 构建同版双架构 Agent 与 Helper。核对 ELF、GOARCH、CGO、Agent 内置版本、内外层摘要。两种镜像与两份 Agent 清单的四种组合通过，通知开启或 legacy 负对照均拒绝。离线读取 OCI 索引、配置和各内容摘要，核实 pierops 用户、入口、二进制架构与内置完整 SHA，两个嵌入页面与 182 的 HTML 摘要一致。独立解包复核通过。外包与各项 SHA-256 见本轮任务书，产物仅本地保存。
+- 独立副本 fmt-check、protocol-check、vet、ui-check（Python 10、Node 53）通过。并行竞态首轮 jsruntime 的 Fetch Promise、异步 XHR 在 1 秒限制下超时。保留断言和超时，两个用例单独重复三次通过，GOFLAGS=-p=2 重跑 make test-race 通过，47 包有测试、1 包无用例。make vuln 两个 Go 模块未报告漏洞，不涵盖 npm 或系统镜像。镜像提取页面四套 Chrome 离线回归通过 1440/375 像素，真实路由回放 21 项通过。交接校验 19 页、79 路由引用、20 离线场景。
+- 本轮仅固定开发候选。未进行现场签收、镜像运行、部署或合并 main，未向外发送产物或通知。跨架构实际运行、身份与续期、C2 独立代理计数、分域恢复及清理仍待 Leo 另行批准。对应提交为本次提交。

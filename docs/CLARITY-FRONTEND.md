@@ -233,24 +233,24 @@ node scripts/check-clarity-handoff.mjs
 
 ### 回退与待验项
 
-三处新入口追加 legacy=1 查询参数可单次使用旧主题。完整回退使用 `PIEROPS_FRONTEND=legacy make hub` 或默认容器构建，保留同版 Hub 及主题适配。切换前还需在目标环境验证深链接、旧标签页、代理缓存、PWA、安装恢复模式和数据库兼容性。禁止单独回退到 URL 传码的终端或缺 expected_version 的编辑器。未构建容器或部署。交接后新增的前端提交需要重新固定集成版本。
+三处新入口追加 legacy=1 查询参数可单次使用旧主题。完整回退使用 `PIEROPS_FRONTEND=legacy make hub` 或默认容器构建，保留同版 Hub 及主题适配。切换前还需在目标环境验证深链接、旧标签页、代理缓存、PWA、安装恢复模式和数据库兼容性。禁止单独回退到 URL 传码的终端或缺 expected_version 的编辑器。本轮候选单独打包，未部署。更改输入后须重新固定版本。
 
 ## 9. 候选冻结清单
 
-**当前处于冻结准备阶段。** 以 DEVLOG 182 所在提交为本轮集成基线，父提交为 27c16a0。尚未打标签或批准部署。以下 Git 对象用于识别输入，任一变化均需更新差异与回归结果。
+**本轮源码固定为 `8c4163b134f4c3f182d2f96e8e23ed5f765d7642`。** 4cd65f3 的集成基线因版本与备份修复已被替代。现场范围和本批次摘要见 [Muse 实机复验任务书](acceptance/CLARITY-RC-MUSE.md)。未打标签或批准部署。以下 Git 对象用于识别输入，任一变化均需更新差异与回归结果。
 
 | 输入 | 标识 |
 |---|---|
-| Hub 树 | `209bc370ab4916173adced1d62f04289cca6c578` |
+| Hub 树 | `e6598566581a950f3c1d4f051f00dbc2829773a3` |
 | Agent 树 | `06dcd6e2f339db83ddc6680ddbb569463eaccf4d` |
 | web/clarity 树 | `3bda8cc18595fd2ba7c2c67440a71a4dc439c81b` |
-| scripts 树 | `0a42f114eeaac4dd1d303bba48016fb7c327b9a9` |
+| scripts 树 | `a46b5a663512220fa8cb332bae4f433ad53b88c8` |
 | 上游主题提交 | `0321789bc1989e53df729dfc98bed2a2800c39c6` |
 | 本机 Clarity HTML SHA-256 | `6ade6f843281e93f470105cef99e1e477336a64da5d312bc7d9d0f86387b6066` |
 
 1. 在独立干净检出记录完整提交、工具链及构建参数。执行 `git rev-parse HEAD HEAD:hub HEAD:agent HEAD:web/clarity HEAD:scripts`，复核上表。使用第 8 节检查。不同平台须单独记录产物摘要。
 2. 在有 Docker 的构建环境运行 `PIEROPS_FRONTEND=clarity make hub-candidate`，归档包含 web/clarity。默认 legacy，通知默认关闭。核实 Hub 清单的 frontend、镜像标签 io.pierops.frontend、完整源码提交、镜像 ID 和目标架构。使用 `python3 scripts/package-hub.py --frontend clarity --verify "$HUB_MANIFEST" --agent "$AGENT_MANIFEST"` 核对同版 Agent。旧版无前端标签的镜像不能通过新清单检查，需要重建。
-3. 当前只检查过构建归档输入、脚本参数和模拟镜像元数据。尚缺真实 Docker 构建和镜像内容核验。后续另行批准现场复验，保留登录与退出、分屏撤权、网络跨页与实际下发、旧缓存、回退、真实写入和审计证据。不得使用 HTML 摘要代替镜像或 Agent 摘要。
+3. 使用候选脚本，核对镜像标签和二进制内置版本。普通 Docker 构建未传 PIEROPS_REVISION 时可能为 unknown，不可替代候选。后续另行批准现场复验，保留登录与退出、分屏撤权、网络跨页与实际下发、旧缓存、回退、真实写入和审计证据。不得使用 HTML 摘要代替镜像或 Agent 摘要。
 
 ### 历史后端候选与待复验差异
 

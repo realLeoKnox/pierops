@@ -5,7 +5,8 @@
 | 用途 | 位置 |
 |---|---|
 | GitHub 默认主线 | `main`，已收录 929e07d 验收报告，尚未合入 RC1.1 运行代码 |
-| Clarity 集成收尾 | [候选冻结清单](CLARITY-FRONTEND.md#9-候选冻结清单)。已核对跨页网络选择、按动作导航、嵌入页面一致性与 21 个 Hub 读取请求。待独立实构 Docker 镜像、核对同版 Agent 和后续现场复验 |
+| Clarity 候选 8c4163b | [本轮 Muse 任务书与离线摘要](acceptance/CLARITY-RC-MUSE.md)。停止新增功能。仅固定源码与构建批次，未批准现场操作或上线 |
+| Clarity 集成收尾 | [候选冻结清单](CLARITY-FRONTEND.md#9-候选冻结清单)。已核对跨页网络选择、按动作导航、嵌入页面一致性与 21 个 Hub 读取请求。构建交付见上行 |
 | Clarity 前端第四轮 | [网络与账户工作台](CLARITY-FRONTEND.md)，完成巡检历史与告警、计划预览、ACL 增删、组合分屏、个人安全与站点信息。默认主题不变，主动巡检与下发仍沿用原版，尚未实机验证 |
 | Clarity 前端第三轮 | [管理页边界](CLARITY-FRONTEND.md)，已接入 Fabric 成员、身份与证书、注册与迁移、账户策略和操作审计。尚未实机验证，网络计划、配置发布和录制清理保留原流程 |
 | Clarity 前端第二轮 | [工具页与回退](CLARITY-FRONTEND.md)，已接入 WebSSH、授权文件、容器及单来源拨测矩阵。组合分屏见第四轮 |
@@ -13,10 +14,10 @@
 | Clarity 第四轮交接 | [单一前端开发指南](CLARITY-FRONTEND.md)，设计 94136b3、运行时候选 0964f77。提供离线夹具与差异清单，尚未冻结 |
 | 前后端能力对照 | [初始审查和四轮计划](CLARITY-BACKEND-REVIEW.md)，原实现对照点为 150ecfe，最新接口以交接指南及固定源码为准 |
 | RC1 开发和验收记录 | `feature/fabric-batch-inspection`，沿用原名，包含核心运维、身份与 Fabric 的收尾 |
-| RC1.1 隔离复验 | 固定提交 `dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8`，见[新版任务书](acceptance/RC1.1-MUSE.md) |
+| 历史 RC1.1 隔离复验 | 固定提交 `dcccca4f4144ab1a30c5a7b9c855b7cfe2aa22e8`，见[当时任务书](acceptance/RC1.1-MUSE.md) |
 | RC1 历史验收源码 | 固定提交 `929e07dd7f93a5c58a87a4526f14eb5e1e9d0cbd`，按[任务书](acceptance/RC1-MUSE.md)独立检出 |
 
-查阅最新[审查报告](acceptance/RC1-REVIEW.md)用开发分支。旧标签 `v0.10.0-rc1` 属于早期版本。本轮验收期间继续使用现有开发分支。获准合并后，核对主线已包含全部变更、没有待处理 PR 和占用该分支的工作树，再清理开发分支。
+查阅历史[审查报告](acceptance/RC1-REVIEW.md)用开发分支。旧标签 `v0.10.0-rc1` 属于早期版本。本轮验收期间继续使用现有开发分支。获准合并后，核对主线已包含全部变更、没有待处理 PR 和占用该分支的工作树，再清理开发分支。
 
 ## 历史路线与阶段记录
 
